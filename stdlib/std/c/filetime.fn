@@ -1,0 +1,9 @@
+// File times backing `std.fs.modified_time`.
+//
+// The compiler emits this into the prelude of any program that imports this
+// module: `stat` on POSIX, `GetFileAttributesExA` on Windows. Use
+// `std.fs.modified_time` rather than calling it directly.
+
+// When the file at `path` last changed, in nanoseconds since 1970, or -1
+// when it can't be read.
+pub fun __fun_file_mtime_ns(str path) num;

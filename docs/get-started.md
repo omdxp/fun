@@ -127,6 +127,29 @@ path = "src/main.fn"
   report. See "Code Coverage" in the tooling guide.
 - Multiple `[[exe]]` targets are supported (the Fun compiler's own
   `fun`/`fls` binaries are a real example, built from one manifest).
+- A `[[shared]]` target (`name` and `path`, like `[[exe]]`) builds a
+  shared library a program loads while it runs, into `fun-out/lib/`:
+  `libNAME.dylib` on macOS, `libNAME.so` on Linux, `NAME.dll` on
+  Windows. The entry file's `pub fun`s are exported under their own names,
+  and nothing else is; its globals are initialized as the library loads,
+  since it has no `main`. A program loads it with `std.dynlib` and calls
+  what it exports through a function type. Rebuilding it while the program
+  runs, and reloading it once `std.fs.modified_time` shows it changed, is
+  how game code is swapped in without restarting: keep the state the
+  library works on in memory the program owns, pass it in, and copy the
+  library to a fresh path before loading it, since Windows won't replace a
+  DLL that's loaded and other systems may hand back the copy already open.
+
+  ```toml
+  [[exe]]
+  name = "game"
+  path = "src/main.fn"
+
+  [[shared]]
+  name = "gameplay"
+  path = "src/gameplay.fn"
+  ```
+
 - A `[lib]` table (one `path`, no name) declares a library entry point:
   `fun build` compiles it to an object file under `fun-out/lib/` instead
   of a linked executable, with no `main` required. This is unrelated to
@@ -140,8 +163,9 @@ path = "src/main.fn"
   `[deps]` entries use below (`key = { a = "x", b = "y" }`); nothing
   deeper.
 
-`fun build` reads `./fun.toml`, compiles every `[[exe]]` target, and
-installs the resulting binaries under `fun-out/bin/`. Unlike `fun -in
+`fun build` reads `./fun.toml`, compiles every `[[exe]]` and `[[shared]]`
+target, and installs executables under `fun-out/bin/` and shared libraries
+under `fun-out/lib/`. Unlike `fun -in
 file.fn`, nothing is run afterward: `fun build` only ever compiles.
 
 ### `PACKAGE_NAME` and `PACKAGE_VERSION`

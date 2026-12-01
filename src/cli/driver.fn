@@ -37,6 +37,7 @@ use std.c.mem;
 use std.task;
 use std.sync;
 use std.time;
+use std.dynlib;
 use std.c.time;
 use std.thread_pool;
 use std.atomic;
@@ -577,7 +578,8 @@ pub fun compile_to_c(
   str out_path,
   Vec<Define>* defines,
   flag debug_info,
-  flag prune_unreachable = true
+  flag prune_unreachable = true,
+  str shared_entry = ""
 ) Result<flag, str> {
   ret compile_to_c_mode(
     input,
@@ -589,7 +591,10 @@ pub fun compile_to_c(
     "",
     debug_info,
     false,
-    prune_unreachable
+    prune_unreachable,
+    false,
+    false,
+    shared_entry
   );
 }
 
@@ -631,7 +636,8 @@ pub fun compile_to_c_mode(
   flag warn_unused_lenient,
   flag prune_unreachable = true,
   flag memcheck = false,
-  flag memcheck_leaks = false
+  flag memcheck_leaks = false,
+  str shared_entry = ""
 ) Result<flag, str> {
   ret compile_to_c_cover(
     input,
@@ -646,7 +652,8 @@ pub fun compile_to_c_mode(
     nil,
     prune_unreachable,
     memcheck,
-    memcheck_leaks
+    memcheck_leaks,
+    shared_entry
   );
 }
 
@@ -733,7 +740,8 @@ pub fun compile_to_c_cover(
   CoverPlan* cover,
   flag prune_unreachable = true,
   flag memcheck = false,
-  flag memcheck_leaks = false
+  flag memcheck_leaks = false,
+  str shared_entry = ""
 ) Result<flag, str> {
   let cc = _resolve_c_compiler_cached();
   ret lower_to_c(
@@ -754,7 +762,8 @@ pub fun compile_to_c_cover(
     true,
     false,
     memcheck,
-    memcheck_leaks
+    memcheck_leaks,
+    shared_entry
   );
 }
 
@@ -853,7 +862,7 @@ fun _push_build_sources(Vec<str>* argv_args) {
 // every source so a static library's symbols resolve. Under MSVC these
 // follow `/link`. `FUN_LDFLAGS` adds more the same way, for a build with
 // no `fun.toml`.
-fun _push_build_link_flags(Vec<str>* argv_args, flag msvc) {
+fun _push_build_link_flags(Vec<str>* argv_args, flag msvc, flag shared = false) {
   BuildSettings b = project_build_settings();
   for dir : b.lib_dirs {
     if msvc {
@@ -872,7 +881,7 @@ fun _push_build_link_flags(Vec<str>* argv_args, flag msvc) {
   for flag_text : b.ldflags {
     argv_args.push(flag_text);
   }
-  _push_main_stack_flags(argv_args, msvc);
+  _push_main_stack_flags(argv_args, msvc, shared);
   _push_env_args(argv_args, "FUN_LDFLAGS");
 }
 
@@ -881,8 +890,8 @@ fun _push_build_link_flags(Vec<str>* argv_args, flag msvc) {
 // Windows and macOS set it at link time (an MSVC link always gets it
 // already). Linux leaves it to the OS's stack limit, which a process
 // can't raise for its own first thread.
-fun _push_main_stack_flags(Vec<str>* argv_args, flag msvc) {
-  if msvc || !is_os_main_thread_build() || is_freestanding_build() {
+fun _push_main_stack_flags(Vec<str>* argv_args, flag msvc, flag shared) {
+  if msvc || shared || !is_os_main_thread_build() || is_freestanding_build() {
     ret;
   }
   if runtime_backend_is_windows() {
@@ -915,7 +924,8 @@ fun _append_compile_args(
   str c_path,
   str exe_path,
   flag debug_info,
-  flag optimize
+  flag optimize,
+  flag shared = false
 ) {
   if compiler_is_msvc(cc) {
     argv_args.push("/nologo");
@@ -932,6 +942,9 @@ fun _append_compile_args(
     if debug_info {
       argv_args.push("/Zi");
     }
+    if shared {
+      argv_args.push("/LD");
+    }
     argv_args.push(format("/Fe:{str}", exe_path));
     // Windows defaults to a 1 MB stack reserve, which this compiler's own
     // recursive-descent parser and codegen can exhaust while self-compiling
@@ -944,8 +957,10 @@ fun _append_compile_args(
     // program's own prelude, which is what a large batch of codegen tests
     // assert the exact literal text of.
     argv_args.push("/link");
-    argv_args.push("/STACK:134217728");
-    _push_build_link_flags(argv_args, true);
+    if !shared {
+      argv_args.push("/STACK:134217728");
+    }
+    _push_build_link_flags(argv_args, true, shared);
   } elif compiler_is_emscripten(cc) {
     // emcc is clang-like enough to share the optimize/debug/output flag
     // shapes below, but not the rest.
@@ -1045,6 +1060,16 @@ fun _append_compile_args(
       argv_args.push("-fms-runtime-lib=dll");
     }
     _push_build_compile_flags(argv_args, false);
+    if shared {
+      // A shared library, exporting only what its entry file marks `pub`.
+      // On Windows a DLL exports through `__declspec(dllexport)` and has no
+      // position-independent mode to ask for.
+      argv_args.push("-shared");
+      if !runtime_backend_is_windows() {
+        argv_args.push("-fPIC");
+        argv_args.push("-fvisibility=hidden");
+      }
+    }
     argv_args.push(c_path);
     _push_build_sources(argv_args);
     argv_args.push("-o");
@@ -1072,7 +1097,7 @@ fun _append_compile_args(
       argv_args.push("-ffreestanding");
       argv_args.push("-nostdlib");
       argv_args.push("-fno-stack-protector");
-      _push_build_link_flags(argv_args, false);
+      _push_build_link_flags(argv_args, false, shared);
       ret;
     }
     argv_args.push("-pthread");
@@ -1121,7 +1146,7 @@ fun _append_compile_args(
     if !runtime_backend_is_windows() && contains(read_to_string(c_path), dl_marker) {
       argv_args.push("-ldl");
     }
-    _push_build_link_flags(argv_args, false);
+    _push_build_link_flags(argv_args, false, shared);
   }
 }
 
@@ -1259,7 +1284,8 @@ fun _compile_with_msvc_bat(
   str c_path,
   str exe_path,
   flag debug_info,
-  flag optimize
+  flag optimize,
+  flag shared = false
 ) num {
   str temp_dir = env_or("TEMP", env_or("TMP", "C:\\Temp"));
   str bat_path = path_join(temp_dir, "fun_cl.bat");
@@ -1281,17 +1307,22 @@ fun _compile_with_msvc_bat(
   Vec<str> bat_link;
   bat_link.init(0);
   defer bat_link.free();
-  _push_build_link_flags(&bat_link, true);
+  _push_build_link_flags(&bat_link, true, shared);
+  // A shared library is a DLL, and its stack is whichever thread calls in.
+  str kind_flag = shared ? " /LD" : "";
+  str stack_flag = shared ? "" : " /STACK:134217728";
   if !write_string(
     bat_path,
     format(
-      "@echo off\ncall \"{str}\" x64 > NUL 2>&1\ncl.exe /nologo /std:c17{str} \"{str}\"{str}{str} \"/Fe:{str}\" /link /STACK:134217728{str}\nexit /b %ERRORLEVEL%\n",
+      "@echo off\ncall \"{str}\" x64 > NUL 2>&1\ncl.exe /nologo /std:c17{str}{str} \"{str}\"{str}{str} \"/Fe:{str}\" /link{str}{str}\nexit /b %ERRORLEVEL%\n",
       vcvarsall,
+      kind_flag,
       _quoted_args(&bat_pre),
       c_path,
       _quoted_args(&bat_sources),
       debug_flag,
       exe_path,
+      stack_flag,
       _quoted_args(&bat_link)
     )
   ) {
@@ -1421,12 +1452,19 @@ fun _strip_cl_filename_echo(str text) str {
 // than capturing it).
 // For MSVC, output is captured and filename-echo lines are filtered out
 // before printing, so only real diagnostics appear.
-fun _compile_with_cc(str cc, str c_path, str exe_path, flag debug_info, flag optimize) num {
+fun _compile_with_cc(
+  str cc,
+  str c_path,
+  str exe_path,
+  flag debug_info,
+  flag optimize,
+  flag shared = false
+) num {
   Vec<str> argv_args;
   argv_args.init(0);
   defer argv_args.free();
   argv_args.push(cc);
-  _append_compile_args(&argv_args, cc, c_path, exe_path, debug_info, optimize);
+  _append_compile_args(&argv_args, cc, c_path, exe_path, debug_info, optimize, shared);
 
   str[] argv = argv_from(&argv_args);
   if !compiler_is_msvc(cc) {
@@ -1465,7 +1503,14 @@ pub fun compile_c_to_exe(str c_path, str exe_path, flag debug_info) num {
 // (`-O2`, `/O2` for MSVC). Used by `fun build`, whose output is a program
 // that gets run many times, unlike the quick compile-and-run and test paths
 // that stay unoptimized to keep the edit loop fast.
-pub fun compile_c_to_exe_mode(str c_path, str exe_path, flag debug_info, flag optimize) num {
+// With `shared`, builds a shared library at `exe_path` instead.
+pub fun compile_c_to_exe_mode(
+  str c_path,
+  str exe_path,
+  flag debug_info,
+  flag optimize,
+  flag shared = false
+) num {
   _ensure_msvc_env();
   str override_cc = env_or("FUN_CC", "");
   if !equals(override_cc, "") {
@@ -1476,7 +1521,7 @@ pub fun compile_c_to_exe_mode(str c_path, str exe_path, flag debug_info, flag op
       );
       ret 1;
     }
-    ret _compile_with_cc(override_cc, c_path, exe_path, debug_info, optimize);
+    ret _compile_with_cc(override_cc, c_path, exe_path, debug_info, optimize, shared);
   }
 
   Vec<str> candidates = _default_cc_candidates();
@@ -1497,7 +1542,14 @@ pub fun compile_c_to_exe_mode(str c_path, str exe_path, flag debug_info, flag op
     if compiler_is_msvc(cc) && equals(env_or("INCLUDE", ""), "") {
       str vcvarsall = _find_vcvarsall();
       if !equals(vcvarsall, "") {
-        ret _compile_with_msvc_bat(vcvarsall, c_path, exe_path, debug_info, optimize);
+        ret _compile_with_msvc_bat(
+          vcvarsall,
+          c_path,
+          exe_path,
+          debug_info,
+          optimize,
+          shared
+        );
       }
     }
 
@@ -1505,7 +1557,7 @@ pub fun compile_c_to_exe_mode(str c_path, str exe_path, flag debug_info, flag op
     argv_args.init(0);
     defer argv_args.free();
     argv_args.push(cc);
-    _append_compile_args(&argv_args, cc, c_path, exe_path, debug_info, optimize);
+    _append_compile_args(&argv_args, cc, c_path, exe_path, debug_info, optimize, shared);
 
     str[] argv = argv_from(&argv_args);
     let result = run(argv);
@@ -1750,7 +1802,7 @@ pub fun help_text() str {
   `  fun bindgen <header.h> [-out <file.fn>] [-name <Name>] [-prefix <prefix>] [-D name=value]
   `                           writes Fun bindings for a C header, its functions loaded from a shared library at run time
   `  fun lint [<path>] [-summary]  reports every warning under <path> (a file or directory, default '.'), then totals; exits 1 if any
-  `  fun build [-obj]         reads ./fun.toml, installs binaries under fun-out/bin/; -obj builds objects under fun-out/obj/ instead
+  `  fun build [-obj]         reads ./fun.toml, installs binaries under fun-out/bin/ and shared libraries under fun-out/lib/; -obj builds objects under fun-out/obj/ instead
   `  fun init [lib|exe|mix]   scaffolds fun.toml and src/ (default exe)
   `  fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> | -rev <sha>] [-token-env <VAR>]
   `                           adds or updates a [deps] entry in fun.toml
@@ -2692,7 +2744,54 @@ pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects 
     println(format("built {str} -> {str}", e.name, exe));
     i = i + 1;
   }
+  i = 0;
+  for i < m.shared.len {
+    ExeTarget* lib = &m.shared.data[i];
+    i = i + 1;
+    if compiler_is_emscripten(_resolve_c_compiler_cached()) {
+      writeln_to(
+        Sink.Stderr,
+        format(
+          "[Error]\n[[shared]] `{str}`: WebAssembly builds have no shared libraries",
+          lib.name
+        )
+      );
+      ret 1;
+    }
+    make_dir_all("fun-out/lib");
+    str lib_c = path_join("fun-out/lib", format("{str}.c", lib.name));
+    let lib_lowered = compile_to_c(
+      lib.path,
+      lib_c,
+      &defines,
+      debug_info,
+      true,
+      lib.path
+    );
+    if lib_lowered.is_err() {
+      writeln_to(Sink.Stderr, format("[Error]\n{str}", lib_lowered.unwrap_err()));
+      ret 1;
+    }
+    str lib_out = path_join("fun-out/lib", shared_library_file_name(lib.name));
+    let lib_code = compile_c_to_exe_mode(lib_c, lib_out, debug_info, true, true);
+    if lib_code != 0 {
+      ret 1;
+    }
+    println(format("built {str} -> {str}", lib.name, lib_out));
+  }
   ret 0;
+}
+
+// The file a shared library named `name` is built as on this system:
+// `libname.dylib` on macOS, `name.dll` on Windows, `libname.so` elsewhere.
+pub fun shared_library_file_name(str name) str {
+  if runtime_backend_is_windows() {
+    ret format("{str}.dll", name);
+  }
+  if equals(host_os_name(), "macos") {
+    ret format("lib{str}.dylib", name);
+  }
+  ret format("lib{str}.so", name);
 }
 
 // `fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> |
@@ -5621,4 +5720,43 @@ test "a program compiles to an object file with nothing pruned, for a separate l
   assert compile_c_to_object_mode(c_path, obj_path, false, true) == 0, "expected the object to compile";
   defer remove_file(obj_path);
   assert exists(obj_path), "expected the object file written";
+}
+
+test "a shared library exports its entry file's pub functions and initializes its globals" {
+  str src = "src/cli/shared_lib_fixtures/game.fn";
+  str c_path = "src/cli/shared_lib_fixtures/game.test-out.c";
+  str lib_path = path_join(
+    "src/cli/shared_lib_fixtures",
+    shared_library_file_name("game_test")
+  );
+  Vec<Define> defines;
+  defines.init(0);
+  let lowered = compile_to_c(src, c_path, &defines, false, true, src);
+  assert lowered.is_ok(), lowered.is_err() ? lowered.unwrap_err() : "";
+  num code = compile_c_to_exe_mode(c_path, lib_path, false, true, true);
+  _ = remove_file(c_path);
+  assert code == 0, "expected the library to build";
+  let opened = library_open(lib_path);
+  assert opened.is_ok(), opened.is_err() ? opened.unwrap_err() : "";
+  Library lib = opened.unwrap();
+  let step = lib.symbol("game_step");
+  assert step.is_some(), "expected the pub function exported";
+  assert lib.symbol("helper").is_none(), "expected a private function hidden";
+  fun(num*) void f = step.unwrap() as fun(num*) void;
+  num score = 0;
+  f(&score);
+  lib.close();
+  _ = remove_file(lib_path);
+  assert score == 102, format("expected the global initialized on load, got {num}", score);
+}
+
+test "a shared library's file name follows the system's convention" {
+  str name = shared_library_file_name("game");
+  if runtime_backend_is_windows() {
+    assert equals(name, "game.dll"), name;
+  } elif equals(host_os_name(), "macos") {
+    assert equals(name, "libgame.dylib"), name;
+  } else {
+    assert equals(name, "libgame.so"), name;
+  }
 }
