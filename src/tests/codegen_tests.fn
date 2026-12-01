@@ -1126,3 +1126,46 @@ test "an operator on a field of a call's result renders the whole operand" {
   assert !contains(out, "= .inner"), "expected no temp missing its base";
   assert contains(out, "make()"), "expected the call rendered";
 }
+
+test "a call in a ternary branch runs only when its branch does" {
+  str src = `compound Counter {
+  `  num hits;
+  `}
+  `impl Counter {
+  `  pub twice() num {
+  `    ret self.hits * 2;
+  `  }
+  `}
+  `fun bump(Counter* c) Counter {
+  `  c.hits += 1;
+  `  ret *c;
+  `}
+  `fun main() num {
+  `  Counter c = Counter{hits = 0};
+  `  flag never = false;
+  `  num direct = never ? bump(&c).twice() : 0;
+  `  ret direct;
+  `}`;
+  let out = emit_c(src, "ternary branch call");
+  // The temp is declared ahead but assigned where the call belongs.
+  assert contains(out, "(*((__fun_recv_tmp"), "expected the call assigned in its branch";
+  assert !contains(out, "Counter __fun_recv_tmp1 = bump("), "expected no call hoisted ahead of the statement";
+}
+
+test "an array of a type parameter stays an array once substituted" {
+  str src = `compound Box<T> {
+  `  T[] items;
+  `}
+  `impl Box<T> {
+  `  pub same(T* other) flag {
+  `    ret other != self.items;
+  `  }
+  `}
+  `fun main() num {
+  `  Box<str> b;
+  `  b.items = nil;
+  `  ret b.same(nil) ? 1 : 0;
+  `}`;
+  let out = emit_c(src, "array of type param");
+  assert !contains(out, "__fun_str_eq(other"), "expected a pointer compare, not a string compare";
+}

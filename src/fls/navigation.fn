@@ -702,6 +702,27 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
     // trivially, but with no tree at all `_receiver_type_from_tokens`
     // (symbols.fn) reads the exact same "Type name" declaration
     // straight off the tokens instead.
+    // A function this document or one of its imports declares, called
+    // on a line still being typed.
+    if !read.parsed && !_preceded_by_dot(&tokens, t) {
+      Option<Declaration> local_fn = local_fn_declaration_from_tokens(
+        &tokens,
+        doc.text,
+        doc.path,
+        token_word(t)
+      );
+      if local_fn.is_none() {
+        local_fn = imported_fn_declaration_from_tokens(
+          &tokens,
+          doc.path,
+          cache,
+          token_word(t)
+        );
+      }
+      if local_fn.is_some() {
+        ret _hover_result(local_fn.unwrap().detail, span_of(t, doc.text));
+      }
+    }
     if !read.parsed && !_preceded_by_dot(&tokens, t) {
       str explicit_type = _receiver_type_from_tokens(&tokens, token_word(t));
       if !equals(explicit_type, "") {
@@ -982,6 +1003,25 @@ pub fun definition(AnalysisCache* cache, Document doc, num line, num character) 
     // own type from tokens, then the member's own real declaration
     // from the same fallback tier `let_call_return_type_from_tokens`
     // already draws on.
+    if !read.parsed && !_preceded_by_dot(&tokens, t) {
+      Option<Declaration> local_fn = local_fn_declaration_from_tokens(
+        &tokens,
+        doc.text,
+        doc.path,
+        token_word(t)
+      );
+      if local_fn.is_none() {
+        local_fn = imported_fn_declaration_from_tokens(
+          &tokens,
+          doc.path,
+          cache,
+          token_word(t)
+        );
+      }
+      if local_fn.is_some() {
+        ret _location_result(doc, local_fn.unwrap());
+      }
+    }
     if !read.parsed {
       str receiver = _receiver_of(&tokens, t);
       if !equals(receiver, "") {

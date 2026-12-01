@@ -1,0 +1,42 @@
+// A call in a branch that isn't taken never runs, even when its result is
+// a value a method is called on; and a vector of strings sorts.
+
+use std.io;
+use std.vec;
+
+compound Counter {
+  num hits;
+}
+
+impl Counter {
+  pub twice() num {
+    ret self.hits * 2;
+  }
+}
+
+fun bump(Counter* c) Counter {
+  c.hits += 1;
+  ret *c;
+}
+
+fun main() {
+  Counter c = Counter{hits = 0};
+  flag never = false;
+  num direct = never ? bump(&c).twice() : 0;
+  println(format("{num} {num}", direct, never ? bump(&c).twice() : -1));
+  flag always = true;
+  num taken = always ? bump(&c).twice() : 0;
+  println(format("hits {num}, taken {num}", c.hits, taken));
+  Vec<str> words;
+  words.init(3);
+  defer words.free();
+  words.push("cherry");
+  words.push("apple");
+  words.push("banana");
+  words.sort_by(fun(str a, str b) num {
+    ret a[0] < b[0] ? - 1 : (a[0] > b[0] ? 1 : 0);
+  });
+  println(
+    format("{str} {str} {str}", words.get(0), words.get(1), words.get(2))
+  );
+}

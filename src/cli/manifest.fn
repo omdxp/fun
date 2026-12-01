@@ -419,40 +419,6 @@ pub fun is_safe_dep_path(str s) flag {
   ret !starts_with(s, "/") && !contains(s, "\\") && !contains(s, "..");
 }
 
-// The strings of a one-line `["a", "b"]` array as the TOML reader leaves it
-// (the raw text, since it has no array type). Anything else reads as empty.
-pub fun _parse_string_array(str value) Vec<str> {
-  Vec<str> out;
-  out.init(0);
-  str text = trim(value);
-  if len(text) < 2 || text[0] != '[' || text[len(text) - 1] != ']' {
-    ret out;
-  }
-  str inner = substr(text, 1, len(text) - 2);
-  // Split on commas outside quotes only: a quoted item may hold commas
-  // of its own (`"-Wl,-rpath,lib"`).
-  num start = 0;
-  flag quoted = false;
-  num i = 0;
-  num n = len(inner);
-  for i <= n {
-    if i < n && inner[i] == '"' {
-      quoted = !quoted;
-    } elif i == n || inner[i] == ',' && !quoted {
-      str item = trim(substr(inner, start, i - start));
-      if len(item) >= 2 && item[0] == '"' && item[len(item) - 1] == '"' {
-        item = substr(item, 1, len(item) - 2);
-      }
-      if !equals(item, "") {
-        out.push(item);
-      }
-      start = i + 1;
-    }
-    i = i + 1;
-  }
-  ret out;
-}
-
 // Whether `v` is a plain `MAJOR.MINOR.PATCH` version - a `-`/`+`
 // suffix is allowed and ignored, matching `semver_cmp` below. This
 // project's own release tags, and so `PACKAGE_VERSION`, are always
@@ -574,7 +540,7 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
   m.description = pkg.unwrap().get_str("description");
   m.license = pkg.unwrap().get_str("license");
   m.repository = pkg.unwrap().get_str("repository");
-  m.authors = _parse_string_array(pkg.unwrap().get_str("authors"));
+  m.authors = pkg.unwrap().get_strs("authors");
   m.min_fun_version = pkg.unwrap().get_str("min_fun_version");
   if !equals(m.min_fun_version, "") && !is_valid_semver(m.min_fun_version) {
     ret .Err(
@@ -622,7 +588,7 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
       m.has_cover_min = true;
       m.cover_min_tenths = tenths;
     }
-    m.cover_exclude = _parse_string_array(cover.unwrap().get_str("exclude"));
+    m.cover_exclude = cover.unwrap().get_strs("exclude");
   }
 
   let build = doc.table("build");
@@ -643,12 +609,12 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
         }
       }
     }
-    m.build.sources = _parse_string_array(build.unwrap().get_str("sources"));
-    m.build.include_dirs = _parse_string_array(build.unwrap().get_str("include_dirs"));
-    m.build.lib_dirs = _parse_string_array(build.unwrap().get_str("lib_dirs"));
-    m.build.links = _parse_string_array(build.unwrap().get_str("links"));
-    m.build.cflags = _parse_string_array(build.unwrap().get_str("cflags"));
-    m.build.ldflags = _parse_string_array(build.unwrap().get_str("ldflags"));
+    m.build.sources = build.unwrap().get_strs("sources");
+    m.build.include_dirs = build.unwrap().get_strs("include_dirs");
+    m.build.lib_dirs = build.unwrap().get_strs("lib_dirs");
+    m.build.links = build.unwrap().get_strs("links");
+    m.build.cflags = build.unwrap().get_strs("cflags");
+    m.build.ldflags = build.unwrap().get_strs("ldflags");
     let fs_value = build.unwrap().get("freestanding");
     if fs_value.is_some() {
       let fs_flag = fs_value.unwrap().as_bool();
@@ -715,12 +681,12 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
       }
     }
     BuildSettings os_build = build_settings_new();
-    os_build.sources = _parse_string_array(t.get_str("sources"));
-    os_build.include_dirs = _parse_string_array(t.get_str("include_dirs"));
-    os_build.lib_dirs = _parse_string_array(t.get_str("lib_dirs"));
-    os_build.links = _parse_string_array(t.get_str("links"));
-    os_build.cflags = _parse_string_array(t.get_str("cflags"));
-    os_build.ldflags = _parse_string_array(t.get_str("ldflags"));
+    os_build.sources = t.get_strs("sources");
+    os_build.include_dirs = t.get_strs("include_dirs");
+    os_build.lib_dirs = t.get_strs("lib_dirs");
+    os_build.links = t.get_strs("links");
+    os_build.cflags = t.get_strs("cflags");
+    os_build.ldflags = t.get_strs("ldflags");
     let os_omt = t.get("os_main_thread");
     if os_omt.is_some() {
       let os_omt_flag = os_omt.unwrap().as_bool();
@@ -1349,15 +1315,6 @@ test "[coverage] min accepts one decimal and rejects out-of-range values" {
   assert too_big.is_err(), "expected a minimum over 100 to be rejected";
   let none = parse_manifest("[package]\nname = \"demo\"\n");
   assert none.is_ok() && !none.unwrap().has_cover_min, "expected no [coverage] to mean no minimum";
-}
-
-test "a string array reads its items and ignores anything else" {
-  Vec<str> two = _parse_string_array("[\"a\", \"b\"]");
-  assert two.len == 2 && equals(two.get(1), "b"), "expected two items";
-  Vec<str> none = _parse_string_array("not an array");
-  assert none.len == 0, "expected a non-array to read as empty";
-  Vec<str> empty = _parse_string_array("[]");
-  assert empty.len == 0, "expected an empty array to read as empty";
 }
 
 test "parses [build] settings, and rejects an unknown key there" {

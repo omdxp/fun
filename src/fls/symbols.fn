@@ -3295,6 +3295,33 @@ pub fun fn_value_type_from_tokens(Vec<Token>* tokens, str text, str name) str {
   ret "";
 }
 
+// A function this same document declares, as a `Declaration` found from
+// tokens alone: what hover and go-to-definition fall back on while the
+// document doesn't parse, the usual state while a call to it is being
+// typed. None when no `fun name` is written here.
+pub fun local_fn_declaration_from_tokens(Vec<Token>* tokens, str text, str path, str name) Option<Declaration> {
+  str sig = local_fn_signature_from_tokens(tokens, text, name);
+  if equals(sig, "") {
+    ret .None;
+  }
+  num i = 0;
+  for i < tokens.len {
+    if token_is_keyword(tokens.get(i), "fun") {
+      let name_tok = token_after(tokens, i + 1);
+      if name_tok.is_some() && name_tok.unwrap().type == .Identifier &&
+        equals(token_word(name_tok.unwrap()), name) {
+        Pos at = name_tok.unwrap().pos;
+        at.filename = path;
+        ret .Some(
+          _declaration_vis(name, .Function, format("fun {str}", sig), at, true)
+        );
+      }
+    }
+    i = i + 1;
+  }
+  ret .None;
+}
+
 // `local_method_signature_from_tokens`'s own lighter sibling: just a
 // local method's own bare return type name, with no raw `text` to
 // read exact param spelling from - a caller resolving what a chained
@@ -3540,6 +3567,22 @@ pub fun let_call_return_type_from_tokens(
   if !equals(local, "") {
     ret local;
   }
+  let imported = imported_fn_declaration_from_tokens(tokens, doc_path, cache, callee);
+  if imported.is_none() {
+    ret "";
+  }
+  ret return_type_from_detail(imported.unwrap().detail);
+}
+
+// A top-level function one of this document's imports declares, found
+// without this document parsing: each resolved import parsed on its
+// own, first match wins. None when no import declares `name`.
+pub fun imported_fn_declaration_from_tokens(
+  Vec<Token>* tokens,
+  str doc_path,
+  AnalysisCache* cache,
+  str name
+) Option<Declaration> {
   Vec<str> import_paths = resolved_import_paths(tokens, doc_path);
   defer import_paths.free();
   num k = 0;
@@ -3550,15 +3593,9 @@ pub fun let_call_return_type_from_tokens(
     if text == nil {
       continue;
     }
-    // `text` is this call's own entry source, not an import's - never
-    // cached internally (every import path here is parsed standalone,
-    // treated as its own "entry" purely to look its own top level up),
-    // so it is this loop's own to free once that lookup is done. Freed
-    // after `rtype` is extracted (a fresh `substr`, not an alias into
-    // `text`), never before - this function is called repeatedly for
-    // every degraded-parse fallback resolution, and a whole file's own
-    // text leaking on every one of those calls was adding up to real
-    // memory pressure.
+    // `text` is this call's own entry source, not an import's: parsed
+    // standalone only to look its top level up, and freed once that's
+    // done; the declaration found keeps no reference into it.
     let merged = parse_program_cached(
       path,
       text,
@@ -3571,17 +3608,13 @@ pub fun let_call_return_type_from_tokens(
       continue;
     }
     ProgramMergeResult target = merged.unwrap();
-    let f = lookup_top_level(&target.nodes, callee);
-    if f.is_some() {
-      str rtype = return_type_from_detail(f.unwrap().detail);
-      if !equals(rtype, "") {
-        free(text);
-        ret rtype;
-      }
-    }
+    let f = lookup_top_level(&target.nodes, name);
     free(text);
+    if f.is_some() && f.unwrap().kind == .Function {
+      ret f;
+    }
   }
-  ret "";
+  ret .None;
 }
 
 // `type_name`'s own `member_name` (a field or a method), resolved

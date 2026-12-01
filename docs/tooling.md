@@ -640,8 +640,12 @@ quick orientation.
 - `std.json`: typed JSON via the `JsonValue` data enum (`Null`/`Bool`/
   `Num`/`Str`/`Array`/`Object`); `parse(str) -> Result<JsonValue>`,
   Option-returning accessors, and `to_string`/`stringify`.
-- `std.toml`: typed TOML via `TomlValue`; `parse_document`, typed
-  `get`/`as_int`/`as_float`/`as_str`/`as_bool`, and `stringify`.
+- `std.toml`: typed TOML via `TomlValue`: strings, numbers, booleans,
+  arrays (which may span lines) and inline tables. `parse_document` reads
+  top-level keys, `[name]` sections and `[[name]]` entries; `get` with
+  `as_int`/`as_float`/`as_num`/`as_str`/`as_bool`/`as_array` reads them;
+  `set`, `add_table` and `add_array_table` build a document, and
+  `stringify` writes it back, keys in the order they were set.
 - `std.serde`: text-layer `to_string`/`from_string`, dispatching through
   `std.shapes`' generic `To<str>`/`From<str>`.
 - `std.log`: structured logging (`LogLevel`, `LogFormat`, a `Logger`

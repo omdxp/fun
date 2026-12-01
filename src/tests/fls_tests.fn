@@ -10165,7 +10165,7 @@ test "signature help still answers while a call's own parens aren't balanced yet
   // argument, not yet typed, the call's own closing `)` nowhere in
   // the document at all.
   str out = signature_help(&reads, doc, 8, 20);
-  assert contains(out, `"label":"divide(num a, num b) Result"`), "expected divide's own signature, bare return type";
+  assert contains(out, `"label":"fun divide(num a, num b) Result"`), "expected divide's own signature, as a parsed document labels it, bare return type";
   assert contains(out, `"activeParameter":1`), "expected the second argument (past num a) active";
 }
 
@@ -11548,4 +11548,82 @@ test "go-to-definition and hover find a file's own private name when other files
   );
   str world = hover(&reads, a_doc, 15, 3);
   assert contains(world, "World"), format("expected hover on a.fn's World, got {str}", world);
+}
+
+// A program calling a method on a call's result inside a ternary inside
+// `format(...)`, with line 15 (0-based) replaced by `editing`, a line
+// still being typed, so the document doesn't parse.
+fun ternary_call_doc(str editing, num version) Document {
+  str head = `use std.io;
+  `
+  `compound Counter {
+  `  num hits;
+  `}
+  `impl Counter {
+  `  pub twice() num {
+  `    ret self.hits * 2;
+  `  }
+  `}
+  `fun bump(Counter* c) Counter {
+  `  ret *c;
+  `}
+  `fun main() {
+  `  Counter c = Counter{hits = 0};
+  `  flag never = false;
+  `
+  `}`;
+  Vec<str> lines = split(head, '\n');
+  defer lines.free();
+  StringBuilder sb = string_builder_init(1024);
+  num i = 0;
+  for i < lines.len() {
+    sb.append(i == 15 ? editing : lines.get(i));
+    sb.append("\n");
+    i += 1;
+  }
+  Document doc;
+  doc.path = "examples/advanced/fls_ternary_call.fn";
+  doc.uri = "file:///fls_ternary_call.fn";
+  doc.text = sb.build();
+  doc.version = version;
+  ret doc;
+}
+
+test "while a ternary inside format() is typed, completion offers the members" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  str editing = "  println(format(\"{num}\", never ? bump(&c).";
+  Document doc = ternary_call_doc(editing, 1);
+  str out = completion(&reads, doc, 15, len(editing), false);
+  assert contains(out, "\"twice\"") && contains(out, "\"hits\""), out;
+  assert !contains(out, "\"println\""), "expected only members after the dot";
+}
+
+test "while a ternary inside format() is typed, signature help shows format" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  // Used to abort: a callee that is neither a local function nor a
+  // function value freed a string literal.
+  str editing = "  println(format(\"{num}\", never ? c.";
+  Document doc = ternary_call_doc(editing, 2);
+  str sig = signature_help(&reads, doc, 15, len(editing));
+  assert contains(sig, "fun format(str fmt"), sig;
+  assert contains(sig, "\"activeParameter\":1"), "expected the second argument active";
+}
+
+test "while a line is typed, hover and definition find this file's and imported functions" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  str editing = "  println(format(\"{num}\", never ? bump(&c).";
+  Document doc = ternary_call_doc(editing, 3);
+  num bump_at = index_of_str(editing, "bump") + 1;
+  str hb = hover(&reads, doc, 15, bump_at);
+  assert contains(hb, "fun bump(Counter* c) Counter"), hb;
+  str db = definition(&reads, doc, 15, bump_at);
+  assert contains(db, "\"line\":10"), db;
+  num format_at = index_of_str(editing, "format") + 1;
+  assert contains(hover(&reads, doc, 15, format_at), "fun format("), "expected the imported function's hover";
+  assert contains(definition(&reads, doc, 15, format_at), "io.fn"), "expected a jump into std.io";
+  str sig_inner = signature_help(&reads, doc, 15, index_of_str(editing, "&c"));
+  assert contains(sig_inner, "\"label\":\"fun bump(Counter* c) Counter\""), sig_inner;
 }

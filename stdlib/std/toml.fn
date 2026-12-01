@@ -1,9 +1,11 @@
-// Typed TOML values (flat `key = value` documents).
+// Typed TOML values.
 //
-// `TomlValue` is a data-carrying enum modelling a TOML scalar: a string, integer,
-// float, or boolean. `parse_document` reads `key = value` lines into a `TomlDoc`
-// (a `Map<str, TomlValue>`), auto-detecting each value's type, and `get` returns the
-// typed value.
+// `TomlValue` is a data-carrying enum modelling a TOML value: a string,
+// integer, float, boolean, array, or inline table. `parse_document` reads
+// `key = value` lines, `[name]` sections and `[[name]]` entries into a
+// `TomlDoc`, auto-detecting each value's type, and `get` returns the typed
+// value. `stringify` writes a document back, keys in the order they were
+// set.
 //
 // ```
 // let doc = parse_document("name = \"fun\"\nversion = 1\nstable = true\n");
@@ -17,6 +19,7 @@ use std.result;
 use std.error;
 use std.string;
 use std.shapes;
+use std.vec;
 
 // A TOML value: a scalar, or one level of inline table (`{ key = value,
 // ... }`, the value-position construct a manifest's own `[dependencies]`
@@ -35,6 +38,13 @@ pub enum TomlValue {
   Bool(flag),
   // An inline table (`{ key = value, ... }`).
   Table(Map<str, TomlValue>),
+  // An array (`[a, b, c]`), which may hold arrays and inline tables.
+  Array(Vec<TomlValue>),
+}
+
+// Builds an array value from `items`, which it takes over.
+pub fun toml_array(Vec<TomlValue> items) TomlValue {
+  ret .Array(items);
 }
 
 impl TomlValue {
@@ -69,6 +79,35 @@ impl TomlValue {
   pub as_bool() Option<flag> {
     fit *self {
       .Bool(b) -> { ret Option.Some(b); }
+      _ -> { ret Option.None; }
+    }
+    ret Option.None;
+  }
+
+  // The number, whole or decimal, or None when this is neither.
+  pub as_num() Option<dec> {
+    fit *self {
+      .Int(n) -> { ret Option.Some(n as dec); }
+      .Float(d) -> { ret Option.Some(d); }
+      _ -> { ret Option.None; }
+    }
+    ret Option.None;
+  }
+
+  // The array's items, borrowed, or None when this is not an Array.
+  pub as_array() Option<Vec<TomlValue>> {
+    fit *self {
+      .Array(items) -> { ret Option.Some(items); }
+      _ -> { ret Option.None; }
+    }
+    ret Option.None;
+  }
+
+  // One field of this inline table, of any type, borrowed; None when this
+  // isn't a Table or the field is absent.
+  pub field(str key) Option<TomlValue> {
+    fit *self {
+      .Table(m) -> { ret m.at(key); }
       _ -> { ret Option.None; }
     }
     ret Option.None;
@@ -115,7 +154,14 @@ impl TomlValue as Display {
       .Str(s) -> {
         let b = string_builder_init(_tv_strlen(s) + 2);
         b.append_char('"');
-        b.append(s);
+        num si = 0;
+        for s[si] != 0 {
+          if s[si] == '"' || s[si] == '\\' {
+            b.append_char('\\');
+          }
+          b.append_char(s[si]);
+          si = si + 1;
+        }
         b.append_char('"');
         let out = b.build();
         b.free();
@@ -129,11 +175,9 @@ impl TomlValue as Display {
         ret out;
       }
       .Float(d) -> {
-        let b = string_builder_init(24);
-        b.append_dec(d, 6);
-        let out = b.build();
-        b.free();
-        ret out;
+        // The shortest form reading back as the same number, with a
+        // decimal point so it reads back as a float.
+        ret format_dec_exact(d);
       }
       .Bool(x) -> {
         if x {
@@ -158,6 +202,25 @@ impl TomlValue as Display {
           i = i + 1;
         }
         b.append_char('}');
+        let out = b.build();
+        b.free();
+        ret out;
+      }
+      .Array(items) -> {
+        let b = string_builder_init(64);
+        b.append_char('[');
+        num i = 0;
+        for i < items.len {
+          if i > 0 {
+            b.append(", ");
+          }
+          TomlValue item = items.get(i);
+          str text = item.to_string();
+          b.append(text);
+          free(text);
+          i = i + 1;
+        }
+        b.append_char(']');
         let out = b.build();
         b.free();
         ret out;
@@ -190,6 +253,14 @@ fun _free_toml_value(TomlValue* v) {
   fit *v {
     .Str(s) -> { free(s); }
     .Table(m) -> { _free_toml_value_map(&m); }
+    .Array(items) -> {
+      num i = 0;
+      for i < items.len {
+        _free_toml_value(&items.data[i]);
+        i = i + 1;
+      }
+      items.free();
+    }
     _ -> {}
   }
 }
@@ -216,12 +287,16 @@ pub compound TomlTable {
   str name;
   // This section's own `key = value` pairs.
   Map<str, TomlValue> values;
+  // Its keys in the order they were set, for writing it back.
+  Vec<str> order;
 }
 
 // A parsed TOML document: keys mapped to typed values.
 pub compound TomlDoc {
   // Keys written before any section header.
   Map<str, TomlValue> values;
+  // Those keys in the order they were set.
+  Vec<str> order;
   // `[name]` sections, in the order they appear.
   Vec<TomlTable> tables;
   // `[[name]]` entries, in the order they appear, one per occurrence.
@@ -232,6 +307,7 @@ pub compound TomlDoc {
 pub fun toml_doc_init() TomlDoc {
   TomlDoc d;
   d.values.init(8);
+  d.order.init(8);
   d.tables.init(0);
   d.array_tables.init(0);
   ret d;
@@ -242,6 +318,7 @@ pub fun toml_table_init(str name) TomlTable {
   TomlTable t;
   t.name = name;
   t.values.init(8);
+  t.order.init(8);
   ret t;
 }
 
@@ -249,6 +326,35 @@ impl TomlTable {
   // Look up a key within this section.
   pub get(str key) Option<TomlValue> {
     ret self.values.at(key);
+  }
+
+  // Inserts or replaces a value; a new key goes after the others when the
+  // table is written. The table takes over `key` and `value`.
+  pub set(str key, TomlValue value) {
+    _toml_put(&self.values, &self.order, key, value);
+  }
+
+  // The strings of the array at `key`, each a fresh copy; items that
+  // aren't strings are skipped, and anything other than an array reads as
+  // empty.
+  pub get_strs(str key) Vec<str> {
+    Vec<str> out;
+    out.init(0);
+    let v = self.values.at(key);
+    if v.is_none() {
+      ret out;
+    }
+    let items = v.unwrap().as_array();
+    if items.is_none() {
+      ret out;
+    }
+    for item : items.unwrap() {
+      let s = item.as_str();
+      if s.is_some() {
+        out.push(substr(s.unwrap(), 0, len(s.unwrap())));
+      }
+    }
+    ret out;
   }
 
   // The string value for `key`, or "" when absent or not a string. A
@@ -272,6 +378,7 @@ impl TomlTable {
   pub free() {
     free(self.name);
     _free_toml_value_map(&self.values);
+    self.order.free();
   }
 }
 
@@ -281,9 +388,22 @@ impl TomlDoc {
     ret self.values.at(key);
   }
 
-  // Insert or replace a typed value.
+  // Inserts or replaces a typed value; a new key goes after the others
+  // when the document is written. The document takes over `key` and
+  // `value`.
   pub set(str key, TomlValue value) {
-    self.values.put(key, value);
+    _toml_put(&self.values, &self.order, key, value);
+  }
+
+  // Adds a `[name]` section, which the document takes over.
+  pub add_table(TomlTable t) {
+    self.tables.push(t);
+  }
+
+  // Adds one `[[name]]` entry after any others, which the document takes
+  // over.
+  pub add_array_table(TomlTable t) {
+    self.array_tables.push(t);
   }
 
   // Number of entries.
@@ -320,6 +440,7 @@ impl TomlDoc {
   // Free internal storage.
   pub free() {
     _free_toml_value_map(&self.values);
+    self.order.free();
     num i = 0;
     for i < self.tables.len {
       self.tables.data[i].free();
@@ -334,21 +455,35 @@ impl TomlDoc {
     self.array_tables.free();
   }
 
-  // Render the document back to `key = value` lines.
+  // Renders the document as TOML: its top-level keys, then each
+  // `[name]` section, then each `[[name]]` entry, keys in the order they
+  // were set.
   pub stringify() str {
     let b = string_builder_init(self.values.len() * 16 + 8);
     defer b.free();
-    let keys = self.values.keys();
-    defer keys.free();
+    _toml_write_values(&b, &self.values, &self.order);
     num i = 0;
-    for i < keys.len() {
-      let key = keys.get(i);
-      let val = self.values.get(key);
-      b.append(key);
-      b.append(" = ");
-      let vs = val.to_string();
-      b.append(vs);
-      b.append_char('\n');
+    for i < self.tables.len {
+      TomlTable* t = &self.tables.data[i];
+      if b.len() > 0 {
+        b.append_char('\n');
+      }
+      b.append_char('[');
+      b.append(t.name);
+      b.append("]\n");
+      _toml_write_values(&b, &t.values, &t.order);
+      i = i + 1;
+    }
+    i = 0;
+    for i < self.array_tables.len {
+      TomlTable* t = &self.array_tables.data[i];
+      if b.len() > 0 {
+        b.append_char('\n');
+      }
+      b.append("[[");
+      b.append(t.name);
+      b.append("]]\n");
+      _toml_write_values(&b, &t.values, &t.order);
       i = i + 1;
     }
     ret b.build();
@@ -362,6 +497,71 @@ impl TomlDoc {
     }
     ret .Ok(out);
   }
+}
+
+// Puts `key` in `values`, recording it in `order` when new. Takes over
+// `key` and `value`; a key already present keeps its place, and the
+// replaced value and the new copy of the key are freed.
+fun _toml_put(Map<str, TomlValue>* values, Vec<str>* order, str key, TomlValue value) {
+  let old = values.at(key);
+  if old.is_some() {
+    TomlValue gone = old.unwrap();
+    _free_toml_value(&gone);
+    num i = 0;
+    for i < order.len {
+      if equals(order.get(i), key) {
+        values.put(order.get(i), value);
+        free(key);
+        ret;
+      }
+      i = i + 1;
+    }
+    values.put(key, value);
+    ret;
+  }
+  values.put(key, value);
+  order.push(key);
+}
+
+// Writes `key = value` lines for `values`: the keys in `order` first, in
+// that order, then any set some other way.
+fun _toml_write_values(
+  StringBuilder* b,
+  Map<str,
+  TomlValue>* values,
+  Vec<str>* order
+) {
+  num i = 0;
+  for i < order.len {
+    str key = order.get(i);
+    let v = values.at(key);
+    if v.is_some() {
+      _toml_write_line(b, key, v.unwrap());
+    }
+    i = i + 1;
+  }
+  let keys = values.keys();
+  defer keys.free();
+  for key : keys {
+    flag listed = false;
+    for known : *order {
+      if equals(known, key) {
+        listed = true;
+      }
+    }
+    if !listed {
+      _toml_write_line(b, key, values.get(key));
+    }
+  }
+}
+
+fun _toml_write_line(StringBuilder* b, str key, TomlValue value) {
+  b.append(key);
+  b.append(" = ");
+  str text = value.to_string();
+  b.append(text);
+  free(text);
+  b.append_char('\n');
 }
 
 // --- Value classification ------------------------------------------------------------
@@ -464,6 +664,55 @@ fun _classify_inline_table(str text) TomlValue {
   ret .Table(out);
 }
 
+// How much deeper `c` takes the brackets and braces around it, outside
+// quotes: 1 for an opening one, -1 for a closing one.
+fun _toml_nesting(chr c) num {
+  if c == '[' || c == '{' {
+    ret 1;
+  }
+  if c == ']' || c == '}' {
+    ret -1;
+  }
+  ret 0;
+}
+
+// `[a, b, c]`: strips the brackets, splits on the commas not inside quotes
+// or a nested array or table, and classifies each item. A trailing comma
+// is allowed. Consumes `text`.
+fun _classify_array(str text) TomlValue {
+  Vec<TomlValue> items;
+  items.init(4);
+  str inner = substr(text, 1, len(text) - 2);
+  free(text);
+  num n = len(inner);
+  num i = 0;
+  num start = 0;
+  num depth = 0;
+  flag in_quotes = false;
+  for i <= n {
+    flag at_end = i == n;
+    chr c = at_end ? ',' : inner[i];
+    if !at_end && c == '"' && (i == 0 || inner[i - 1] != '\\') {
+      in_quotes = !in_quotes;
+    } elif !in_quotes && !at_end && c != ',' {
+      depth = depth + _toml_nesting(c);
+    } elif !in_quotes && depth == 0 && c == ',' {
+      str piece_cut = substr(inner, start, i - start);
+      str piece = trim(piece_cut);
+      free(piece_cut);
+      if len(piece) > 0 {
+        items.push(_classify(piece));
+      } else {
+        free(piece);
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  free(inner);
+  ret .Array(items);
+}
+
 // Classify a raw (trimmed) TOML value string into a typed TomlValue.
 // Consumes `raw_text`.
 fun _classify(str raw_text) TomlValue {
@@ -476,6 +725,11 @@ fun _classify(str raw_text) TomlValue {
   // Inline table: `{ key = value, ... }`, one level deep.
   if text[0] == '{' && text[n - 1] == '}' {
     ret _classify_inline_table(text);
+  }
+
+  // Array: `[a, b, c]`, each item classified the same way.
+  if text[0] == '[' && text[n - 1] == ']' {
+    ret _classify_array(text);
   }
 
   // Quoted string: strip the surrounding quotes.
@@ -504,7 +758,7 @@ fun _classify(str raw_text) TomlValue {
     num has_dot = 0;
     num i = 0;
     for i < n {
-      if text[i] == '.' {
+      if text[i] == '.' || text[i] == 'e' || text[i] == 'E' {
         has_dot = 1;
       }
       i = i + 1;
@@ -545,6 +799,26 @@ fun _parse_line_into(TomlDoc* out, str line) {
   out.set(key, _classify(value_text));
 }
 
+// True when `line` opens more brackets or braces than it closes, outside
+// quotes and before any comment: a value carried onto the next line.
+fun _toml_still_open(str line) flag {
+  num depth = 0;
+  flag in_quotes = false;
+  num i = 0;
+  for line[i] != 0 {
+    chr c = line[i];
+    if c == '"' && (i == 0 || line[i - 1] != '\\') {
+      in_quotes = !in_quotes;
+    } elif !in_quotes && c == '#' {
+      break;
+    } elif !in_quotes {
+      depth = depth + _toml_nesting(c);
+    }
+    i = i + 1;
+  }
+  ret depth > 0;
+}
+
 // True for a `[name]` header, including the `[[name]]` form.
 fun _is_header(str line) flag {
   ret starts_with(line, "[") && ends_with(line, "]");
@@ -573,9 +847,9 @@ fun _route_line(TomlDoc* out, str line, num section, num index) {
     ret;
   }
   if section == 1 {
-    out.tables.data[index].values.put(key, _classify(value_text));
+    out.tables.data[index].set(key, _classify(value_text));
   } else {
-    out.array_tables.data[index].values.put(key, _classify(value_text));
+    out.array_tables.data[index].set(key, _classify(value_text));
   }
 }
 
@@ -599,10 +873,37 @@ pub fun parse_document(str s) TomlDoc {
     }
     lines.free();
   }
+  // A value whose brackets are still open joins the lines after it.
+  str pending = "";
+  defer {
+    if len(pending) > 0 {
+      free(pending);
+    }
+  }
   for raw_line : lines {
     let line = trim(raw_line);
+    if len(pending) > 0 || (len(line) > 0 && line[0] != '#' && !_is_header(line)) {
+      // A comment ends at its own line, so it goes before lines join.
+      line = _strip_trailing_comment(line);
+    }
+    if len(pending) > 0 {
+      let jb = string_builder_init(len(pending) + len(line) + 2);
+      jb.append(pending);
+      jb.append_char(' ');
+      jb.append(line);
+      str joined = jb.build();
+      jb.free();
+      free(pending);
+      free(line);
+      line = joined;
+      pending = "";
+    }
     if len(line) == 0 {
       free(line);
+      continue;
+    }
+    if line[0] != '#' && !_is_header(line) && _toml_still_open(line) {
+      pending = line;
       continue;
     }
     if line[0] == '#' {
@@ -763,4 +1064,80 @@ test "an inline table field value keeps its quotes stripped and a plain scalar r
   let entry = doc.get("plain").unwrap();
   assert !entry.is_table(), "expected a plain scalar to not be an inline table";
   assert equals(entry.table_field("anything"), ""), "expected table_field on a non-table to report an empty string";
+}
+
+test "arrays parse, nest, and span lines" {
+  let doc = parse_document(
+    "at = [0, -0.5, 2.25]\nnames = [\"a\", \"b, c\"]\nrows = [\n  [1, 2],\n  [3, 4], # the last row\n]\nfar = 1e3\n"
+  );
+  defer doc.free();
+  let at = doc.get("at").unwrap().as_array().unwrap();
+  assert at.len == 3, "expected three numbers";
+  assert at.get(1).as_num().unwrap_or(0) == -0.5 &&
+    at.get(0).as_num().unwrap_or(1) == 0, "expected whole and decimal numbers both read as numbers";
+  let names = doc.get("names").unwrap().as_array().unwrap();
+  assert names.len == 2 && equals(names.get(1).as_str().unwrap_or(""), "b, c"), "expected a comma in quotes kept";
+  let rows = doc.get("rows").unwrap().as_array().unwrap();
+  assert rows.len == 2, "expected the array carried over lines";
+  assert rows.get(1).as_array().unwrap().get(0).as_int().unwrap_or(0) == 3, "expected nested arrays";
+  assert doc.get("far").unwrap().as_float().unwrap_or(0) == 1000, "expected an exponent read as a float";
+}
+
+test "a document writes back every key, section and entry in order" {
+  TomlDoc doc = toml_doc_init();
+  defer doc.free();
+  doc.set(_tv_dup("zeta"), .Int(1));
+  doc.set(_tv_dup("alpha"), .Str(_tv_dup("say \"hi\"")));
+  Vec<TomlValue> v;
+  v.init(3);
+  v.push(.Float(0.1));
+  v.push(.Int(2));
+  v.push(.Float(-3.5));
+  doc.set(_tv_dup("at"), toml_array(v));
+  TomlTable pkg = toml_table_init(_tv_dup("package"));
+  pkg.set(_tv_dup("name"), .Str(_tv_dup("demo")));
+  doc.add_table(pkg);
+  num k = 0;
+  for k < 2 {
+    TomlTable entry = toml_table_init(_tv_dup("box"));
+    entry.set(_tv_dup("moves"), .Bool(k == 1));
+    entry.set(_tv_dup("mass"), .Float(2.5));
+    doc.add_array_table(entry);
+    k = k + 1;
+  }
+  str text = doc.stringify();
+  defer free(text);
+  str want = "zeta = 1\nalpha = \"say \\\"hi\\\"\"\nat = [0.1, 2, -3.5]\n\n[package]\nname = \"demo\"\n\n[[box]]\nmoves = false\nmass = 2.5\n\n[[box]]\nmoves = true\nmass = 2.5\n";
+  assert equals(text, want), text;
+  let back = parse_document(text);
+  defer back.free();
+  assert equals(
+    back.get("alpha").unwrap().as_str().unwrap_or(""),
+    "say \\\"hi\\\""
+  ), "expected the escaped string to read back";
+  let boxes = back.array("box");
+  defer boxes.free();
+  assert boxes.len == 2 &&
+    boxes.get(1).get("moves").unwrap().as_bool().unwrap_or(false), "expected both entries back";
+}
+
+test "setting a key again keeps its place and replaces its value" {
+  TomlDoc doc = toml_doc_init();
+  defer doc.free();
+  doc.set(_tv_dup("a"), .Int(1));
+  doc.set(_tv_dup("b"), .Int(2));
+  doc.set(_tv_dup("a"), .Int(3));
+  str text = doc.stringify();
+  defer free(text);
+  assert equals(text, "a = 3\nb = 2\n"), text;
+}
+
+test "a table's string array reads as strings, and anything else as empty" {
+  let doc = parse_document("[build]\nlinks = [\"m\", \"GL\", 3]\nname = \"x\"\n");
+  defer doc.free();
+  TomlTable t = doc.table("build").unwrap();
+  Vec<str> links = t.get_strs("links");
+  assert links.len == 2 && equals(links.get(1), "GL"), "expected the strings, the number skipped";
+  assert t.get_strs("name").len == 0, "expected a string to read as no items";
+  assert t.get_strs("absent").len == 0, "expected an absent key to read as no items";
 }
