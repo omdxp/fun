@@ -107,17 +107,31 @@ pub fun signature_help(AnalysisCache* cache, Document doc, num line, num charact
       }
       ret _signature_result(local_sig, c.active_param + 1);
     }
-    str sig = local_fn_signature_from_tokens(&tokens, doc.text, c.callee);
-    if equals(sig, "") {
-      str value_type = fn_value_type_from_tokens(&tokens, doc.text, c.callee);
-      str value_label = _fn_value_label(c.callee, value_type, c.indexed);
-      free(value_type);
-      if equals(value_label, "") {
-        ret NO_SIGNATURE;
-      }
-      ret _signature_result(value_label, c.active_param);
+    // A function this document declares, or one of its imports does
+    // (`format`, `println`).
+    Option<Declaration> callee_fn = local_fn_declaration_from_tokens(
+      &tokens,
+      doc.text,
+      doc.path,
+      c.callee
+    );
+    if callee_fn.is_none() {
+      callee_fn = imported_fn_declaration_from_tokens(&tokens, doc.path, cache, c.callee);
     }
-    ret _signature_result(sig, c.active_param);
+    if callee_fn.is_some() {
+      ret _signature_result(callee_fn.unwrap().detail, c.active_param);
+    }
+    // A function-typed value (`handlers[i](`).
+    str value_type = fn_value_type_from_tokens(&tokens, doc.text, c.callee);
+    str value_label = _fn_value_label(c.callee, value_type, c.indexed);
+    // "" when nothing matched is a literal, not a copy to free.
+    if len(value_type) > 0 {
+      free(value_type);
+    }
+    if equals(value_label, "") {
+      ret NO_SIGNATURE;
+    }
+    ret _signature_result(value_label, c.active_param);
   }
 
   ProgramMergeResult program = read.program;
