@@ -655,6 +655,9 @@ pub compound Codegen {
   // Native code is linked in (`[build] sources`), which may call any of
   // the program's own `pub` functions by name, so none is pruned.
   flag keep_public_roots;
+  // The entry file of a shared library being built, or "": its `pub fun`s
+  // are exported, and its globals initialize when the library loads.
+  str shared_lib_entry;
   // A bare-metal build (see `is_freestanding_build`): no C library, no
   // runtime, no `main` wrapper.
   flag freestanding;
@@ -921,6 +924,7 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.aligned_compound_names.init(0);
   g.aligned_compound_values.init(0);
   g.keep_public_roots = false;
+  g.shared_lib_entry = "";
   g.freestanding = false;
   g.os_main_thread = false;
   g.host_arch = "";
@@ -17634,6 +17638,11 @@ impl Codegen {
         // `fun(T) R` value, not `R` alone), so it's suppressed the same
         // way `main`'s own forced `int` suppresses its real Fun rtype.
         flag suppress_direct_rtype_write = is_main || f.rtype.has_fn_sig;
+        // A shared library exports what its entry file makes `pub`.
+        if !is_main && !equals(self.shared_lib_entry, "") && node.flags.is_public &&
+          node.has_pos && equals(node.pos.filename, self.shared_lib_entry) {
+          self.state.write("__FUN_EXPORT ");
+        }
         CodegenState rtype_scratch = self.new_scratch_state();
         CodegenState* saved_rtype_state = self.state;
         let saved_rtype_hoist_pos = self.hoist_insert_pos;
@@ -23162,6 +23171,9 @@ impl Codegen {
     if program_uses_std_c_header(self.all_nodes, "dynlib.fn") {
       self.emit_dynlib_runtime();
     }
+    if program_uses_std_c_header(self.all_nodes, "filetime.fn") {
+      self.emit_filetime_runtime();
+    }
     // `std.c.sys`'s `__fun_cpu_count` binding (behind `std.sys.cpu_count`),
     // always emitted like the atomic wrappers above rather than gated on
     // program contents, since worker-pool sizing (`fun test`'s parallel
@@ -23360,6 +23372,26 @@ impl Codegen {
   // `std.c.dynlib`'s shared-library loading: `dlopen` and friends on POSIX,
   // `LoadLibraryA` and friends on Windows. The link marker asks for `-ldl`,
   // which older C libraries keep apart from libc.
+  // `__fun_file_mtime_ns`: when a file last changed, to the nanosecond
+  // where the system keeps that (100 ns on Windows).
+  emit_filetime_runtime() {
+    self.state.write(
+      `#ifdef _WIN32
+      `static inline int64_t __fun_file_mtime_ns(const char* path) { WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return -1; ULARGE_INTEGER t; t.LowPart = d.ftLastWriteTime.dwLowDateTime; t.HighPart = d.ftLastWriteTime.dwHighDateTime; return (int64_t)((t.QuadPart - 116444736000000000ULL) * 100ULL); }
+      `#else
+      `#include <sys/stat.h>
+      `static inline int64_t __fun_file_mtime_ns(const char* path) { struct stat st; if (stat(path, &st) != 0) return -1;
+      `#if defined(__APPLE__)
+      `return (int64_t)st.st_mtimespec.tv_sec * 1000000000LL + (int64_t)st.st_mtimespec.tv_nsec;
+      `#else
+      `return (int64_t)st.st_mtim.tv_sec * 1000000000LL + (int64_t)st.st_mtim.tv_nsec;
+      `#endif
+      `}
+      `#endif
+      ``
+    );
+  }
+
   emit_dynlib_runtime() {
     self.state.write(format("/* __fun_link: -l{str} */\n", "dl"));
     self.state.write(
@@ -24040,6 +24072,18 @@ impl Codegen {
       );
     }
     self.write_prelude();
+    if !equals(self.shared_lib_entry, "") {
+      // What a shared library's exported functions are marked with: the
+      // build hides every other symbol.
+      self.state.write(
+        `#if defined(_WIN32)
+        `#define __FUN_EXPORT __declspec(dllexport)
+        `#else
+        `#define __FUN_EXPORT __attribute__((visibility("default")))
+        `#endif
+        ``
+      );
+    }
     // Windows headers define a few plain words as macros (`near` and `far`
     // as nothing at all), and MSVC still reads `near`, `far` and `cdecl`
     // as keywords. With every Windows header already in, each word is
@@ -24421,6 +24465,22 @@ impl Codegen {
     }
     if self.fuzz_mode {
       ret self.emit_fuzz_harness(nodes);
+    }
+    if !equals(self.shared_lib_entry, "") {
+      // A library has no `main`: its globals initialize as it loads.
+      if self.pending_global_runtime_inits.len > 0 {
+        self.state.write(
+          `#if defined(_MSC_VER)
+          `#pragma section(".CRT$XCU", read)
+          `static void __cdecl __fun_lib_init(void) { __fun_init_globals(); }
+          `__declspec(allocate(".CRT$XCU")) void (__cdecl *__fun_lib_init_ptr)(void) = __fun_lib_init;
+          `#else
+          `__attribute__((constructor)) static void __fun_lib_init(void) { __fun_init_globals(); }
+          `#endif
+          ``
+        );
+      }
+      ret .None;
     }
     if saw_real_main && !self.freestanding {
       ret self.emit_main_thread_wrapper();

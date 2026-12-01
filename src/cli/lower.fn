@@ -183,7 +183,8 @@ pub fun lower_to_c(
   flag parallel_preload,
   flag reject_concurrency,
   flag memcheck = false,
-  flag memcheck_leaks = false
+  flag memcheck_leaks = false,
+  str shared_entry = ""
 ) Result<flag, str> {
   ProgramMergeResult merged;
   str entry_path = input;
@@ -348,7 +349,11 @@ pub fun lower_to_c(
   cg.emscripten_mode = emscripten_mode;
   cg.freestanding = is_freestanding_build();
   cg.os_main_thread = is_os_main_thread_build();
-  cg.keep_public_roots = project_build_settings().sources.len > 0;
+  cg.shared_lib_entry = shared_entry;
+  // A library's `pub` functions are what loads it, which no Fun read can
+  // show, as are those native `[build]` sources call.
+  cg.keep_public_roots = project_build_settings().sources.len > 0 ||
+    !equals(cg.shared_lib_entry, "");
   cg.host_arch = host_arch;
   // A freestanding entry point is called from the program's own startup
   // code, never from Fun, so nothing can be pruned as unreachable.

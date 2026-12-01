@@ -101,6 +101,9 @@ pub compound Manifest {
   flag has_lib;
   LibTarget lib;
   Vec<ExeTarget> exes;
+  // `[[shared]]`: shared libraries a program loads while it runs, such as
+  // gameplay code reloaded without restarting.
+  Vec<ExeTarget> shared;
   Vec<Dependency> deps;
   // `[coverage]`: the minimum total coverage `fun test -cover` enforces, in
   // tenths of a percent, and the paths left out of its report.
@@ -322,6 +325,7 @@ impl Manifest {
   pub free() {
     self.authors.free();
     self.exes.free();
+    self.shared.free();
     self.deps.free();
     self.build.free();
   }
@@ -518,6 +522,7 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
   m.lib.name = "";
   m.lib.path = "";
   m.exes.init(0);
+  m.shared.init(0);
   m.deps.init(0);
   m.has_cover_min = false;
   m.cover_min_tenths = 0;
@@ -564,7 +569,7 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
   num ai = 0;
   for ai < doc.array_tables.len {
     str aname = doc.array_tables.get(ai).name;
-    if !equals(aname, "exe") {
+    if !equals(aname, "exe") && !equals(aname, "shared") {
       ret .Err(format("unknown table `[[{str}]]`", aname));
     }
     ai = ai + 1;
@@ -729,6 +734,25 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
     i = i + 1;
   }
 
+  let shared = doc.array("shared");
+  defer shared.free();
+  num si = 0;
+  for si < shared.len {
+    str name = shared.get(si).get_str("name");
+    str path = shared.get(si).get_str("path");
+    if equals(name, "") {
+      ret .Err("a [[shared]] is missing a `name`");
+    }
+    if equals(path, "") {
+      ret .Err(format("[[shared]] `{str}` is missing a `path`", name));
+    }
+    ExeTarget e;
+    e.name = name;
+    e.path = path;
+    m.shared.push(e);
+    si = si + 1;
+  }
+
   let deps_table = doc.table("deps");
   if deps_table.is_some() {
     let dt = deps_table.unwrap();
@@ -855,7 +879,7 @@ pub fun resolve_targets(Manifest* m, str root) {
     }
   }
 
-  if !m.has_lib && m.exes.len == 0 {
+  if !m.has_lib && m.exes.len == 0 && m.shared.len == 0 {
     if exists(lib_path) {
       m.has_lib = true;
       m.lib.name = m.package_name;
@@ -1440,4 +1464,20 @@ test "[build] c_runtime takes static or dll, and [build.windows] overrides it" {
   `c_runtime = "shared"`);
   assert bad.is_err() &&
     contains(bad.unwrap_err(), "`c_runtime` must be \"static\" or \"dll\""), "expected an unknown runtime rejected";
+}
+
+test "[[shared]] targets parse, and each needs a name and a path" {
+  let ok = parse_manifest(
+    "[package]\nname = \"game\"\n\n[[exe]]\nname = \"host\"\npath = \"src/host.fn\"\n\n[[shared]]\nname = \"gameplay\"\npath = \"src/gameplay.fn\"\n"
+  );
+  assert ok.is_ok(), ok.is_err() ? ok.unwrap_err() : "";
+  Manifest m = ok.unwrap();
+  assert m.shared.len == 1 && equals(m.shared.get(0).name, "gameplay"), "expected the shared target";
+  assert equals(m.shared.get(0).path, "src/gameplay.fn"), "expected its path";
+  assert m.exes.len == 1, "expected the executable kept alongside";
+  let unnamed = parse_manifest("[package]\nname = \"g\"\n\n[[shared]]\npath = \"src/a.fn\"\n");
+  assert unnamed.is_err() &&
+    contains(unnamed.unwrap_err(), "[[shared]] is missing a `name`"), "expected a nameless target refused";
+  let pathless = parse_manifest("[package]\nname = \"g\"\n\n[[shared]]\nname = \"a\"\n");
+  assert pathless.is_err() && contains(pathless.unwrap_err(), "`a` is missing a `path`"), "expected a pathless target refused";
 }

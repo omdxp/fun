@@ -1,0 +1,21 @@
+// A shared library for driver.fn's own test: one exported function, a
+// helper that stays private, and a global initialized as the library loads.
+
+use std.vec;
+
+Vec<num> bonus = make_bonus();
+
+fun make_bonus() Vec<num> {
+  Vec<num> v;
+  v.init(1);
+  v.push(100);
+  ret v;
+}
+
+fun helper(num x) num {
+  ret x * 2;
+}
+
+pub fun game_step(num* score) {
+  *score = *score + helper(1) + bonus.get(0);
+}
