@@ -1062,9 +1062,13 @@ fun _append_compile_args(
     _push_build_compile_flags(argv_args, false);
     if shared {
       // A shared library, exporting only what its entry file marks `pub`.
+      // On Windows a DLL exports through `__declspec(dllexport)` and has no
+      // position-independent mode to ask for.
       argv_args.push("-shared");
-      argv_args.push("-fPIC");
-      argv_args.push("-fvisibility=hidden");
+      if !runtime_backend_is_windows() {
+        argv_args.push("-fPIC");
+        argv_args.push("-fvisibility=hidden");
+      }
     }
     argv_args.push(c_path);
     _push_build_sources(argv_args);
