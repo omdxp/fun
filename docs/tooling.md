@@ -632,7 +632,8 @@ quick orientation.
   `*_backend_posix`/`*_backend_windows` modules: the backend-selection
   machinery covered in [Platforms & Compilers](#platforms).
 - `std.fs`: files and directories; `read_binary`/`write_binary` read and
-  write whole binary files as bytes, zeros included.
+  write whole binary files as bytes, zeros included; `modified_time` says
+  when a file last changed, so a program can reload what it watches.
 - `std.base64`: `encode` bytes as base64 text and `decode` it back.
 - `std.zlib`: `inflate` for raw DEFLATE data and `zlib_decompress` for zlib
   streams (header and checksum checked), as PNG images and HTTP bodies hold
