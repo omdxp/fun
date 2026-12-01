@@ -1359,6 +1359,28 @@ fun _is_name_chain(Node* n) flag {
 }
 
 // True for a `str` value, not a pointer to one or an array of them.
+// Gives `out`, a type parameter's argument put in its place, the array
+// dimensions the parameter was written with: `T[]` with `T = str` is still
+// an array, of `str`.
+fun _keep_array_shape(DataType* out, DataType written) {
+  if !written.is_array {
+    ret;
+  }
+  out.is_array = true;
+  out.array_depth = out.array_depth + written.array_depth;
+  if written.array_brackets.len > 0 {
+    Vec<Node*> brackets;
+    brackets.init(out.array_brackets.len + written.array_brackets.len);
+    for b : out.array_brackets {
+      brackets.push(b);
+    }
+    for b : written.array_brackets {
+      brackets.push(b);
+    }
+    out.array_brackets = brackets;
+  }
+}
+
 fun _dtype_is_str_value(DataType dt) flag {
   ret equals(dt.type_str, "str") && !dtype_is_pointer(dt) && !dt.is_array;
 }
@@ -1671,6 +1693,7 @@ impl Codegen {
             let arg_dt = self.type_subst_arg_dtypes.get(i);
             DataType out2 = *arg_dt;
             out2.pointer_depth = out2.pointer_depth + dt.pointer_depth;
+            _keep_array_shape(&out2, dt);
             ret out2;
           }
           DataType out = dtype_new();
@@ -1681,6 +1704,7 @@ impl Codegen {
             extra = 1;
           }
           out.pointer_depth = dt.pointer_depth + extra;
+          _keep_array_shape(&out, dt);
           ret out;
         }
       }
@@ -7528,13 +7552,18 @@ impl Codegen {
         if cerr.is_some() {
           ret cerr;
         }
+        // Only one branch runs, so a call either makes runs in its place
+        // rather than ahead of the whole statement.
         self.state.write(") ? (");
+        self.cond_eval_depth = self.cond_eval_depth + 1;
         let therr = self.emit_expr(*t.then_val);
         if therr.is_some() {
+          self.cond_eval_depth = self.cond_eval_depth - 1;
           ret therr;
         }
         self.state.write(") : (");
         let eerr = self.emit_expr(*t.else_val);
+        self.cond_eval_depth = self.cond_eval_depth - 1;
         if eerr.is_some() {
           ret eerr;
         }
@@ -8110,6 +8139,48 @@ impl Codegen {
       }
       _ -> { ret _is_name_chain(n); }
     }
+  }
+
+  // The type a method call returns, read from declarations alone, when its
+  // receiver can be typed that way too (`v.unwrap().to_string()`): what a
+  // type question needs without rendering the receiver, which would hoist
+  // a call running whether or not the expression does. None for anything
+  // else, or a return type naming a type parameter of the method's own.
+  _method_call_dtype_without_rendering(Node* n) Option<DataType> {
+    fit n.kind {
+      .Expression(e) -> {
+        if !equals(e.op, "()") || !e.has_left {
+          ret .None;
+        }
+        fit e.left.kind {
+          .Expression(callee) -> {
+            if !equals(callee.op, ".") || !callee.has_left || !callee.has_right {
+              ret .None;
+            }
+            str method = "";
+            fit callee.right.kind {
+              .Identifier(m) -> { method = m; }
+              _ -> { ret .None; }
+            }
+            Option<DataType> recv_dt = .None;
+            if self._types_without_rendering(callee.left) {
+              recv_dt = self._dtype_without_rendering(callee.left);
+            } else {
+              recv_dt = self._method_call_dtype_without_rendering(callee.left);
+            }
+            let recv_name = self.resolve_type_name(recv_dt?)?;
+            if self.impl_method_has_own_type_params(recv_name, method) {
+              ret .None;
+            }
+            let rt = self.lookup_impl_method_rtype(recv_name, method)?;
+            ret .Some(self.resolve_type_subst(*rt));
+          }
+          _ -> { ret .None; }
+        }
+      }
+      _ -> { ret .None; }
+    }
+    ret .None;
   }
 
   // Resolves whether `expr` (a variadic `format`/`println_fmt` `{}`
@@ -19459,9 +19530,16 @@ impl Codegen {
             ret .None;
           }
           _ -> {
-            // Method call (`receiver.method(args)`): resolve via the chain
-            // resolver, which handles the dot-then-call shape and returns
-            // the method's declared return type.
+            // Method call (`receiver.method(args)`): its declared return
+            // type, read without rendering anything when the receiver
+            // allows, else through the chain resolver.
+            let pure = self._method_call_dtype_without_rendering(arg);
+            if pure.is_some() {
+              let pure_name = self.resolve_type_name(pure.unwrap());
+              if pure_name.is_some() {
+                ret pure_name;
+              }
+            }
             ret .Some(self.resolve_field_chain(arg)?.type_name);
           }
         }
@@ -20069,7 +20147,31 @@ impl Codegen {
               .Identifier(n) -> { method_name = n; }
               _ -> { ret .None; }
             }
-            let recv_r_opt = self.resolve_field_chain(recv_e.left);
+            // Typed from declarations when it can be, since resolving a
+            // call's result as a receiver renders it, hoisting a temp that
+            // would run the call whether or not this expression does.
+            Option<ChainResolution> recv_r_opt = .None;
+            Option<DataType> pure_dt = .None;
+            if self._types_without_rendering(recv_e.left) {
+              pure_dt = self._dtype_without_rendering(recv_e.left);
+            } else {
+              pure_dt = self._method_call_dtype_without_rendering(recv_e.left);
+            }
+            if pure_dt.is_some() {
+              let pure_name = self.resolve_type_name(pure_dt.unwrap());
+              if pure_name.is_some() {
+                ChainResolution pure_r;
+                pure_r.text = "";
+                pure_r.type_name = pure_name.unwrap();
+                pure_r.is_pointer = dtype_is_pointer(pure_dt.unwrap());
+                pure_r.dtype = pure_dt;
+                pure_r.is_call_result = true;
+                recv_r_opt = .Some(pure_r);
+              }
+            }
+            if recv_r_opt.is_none() {
+              recv_r_opt = self.resolve_field_chain(recv_e.left);
+            }
             if recv_r_opt.is_none() {
               // Receiver is a module alias or an unresolvable chain; the
               // callee may still be a plain registered function (e.g.

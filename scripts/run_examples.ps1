@@ -185,6 +185,7 @@ try {
     'examples\test.fn'                            = @('The factorial of')
     'examples\advanced\array_copies.fn'           = @('0.5 0.5 0.25', '0.5 0.25 5')
     'examples\advanced\operator_operands.fn'      = @('picked 20', 'lane 3')
+    'examples\advanced\conditional_calls.fn'      = @('0 -1', 'hits 1, taken 2', 'apple banana cherry')
     'examples\advanced\callable_collections.fn'   = @('8 7', '105 100')
     'examples\advanced\custom_functions.fn'       = @('The result of subtracting')
     'examples\advanced\fit_exhaustive_ok.fn'      = @('x was true')
