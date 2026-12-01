@@ -1,14 +1,14 @@
 id = "fun-lang"
 name = "Fun"
 description = "Fun language support: syntax highlighting, outline, run buttons and the fls language server."
-version = "0.1.7"
+version = "0.1.8"
 schema_version = 1
 authors = ["omdxp"]
 repository = "https://github.com/omdxp/fun"
 
 [grammars.fun]
 repository = "https://github.com/omdxp/tree-sitter-fun"
-rev = "dd678f248e752b64bd4ccbda7e69f8abb3c7637e"
+rev = "11603c14f9a6b5365d43d540e3e38d5c6be91710"
 
 [language_servers.fls]
 name = "fls"
