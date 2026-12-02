@@ -4001,3 +4001,37 @@ test "a closure capturing a fixed-size array holds its own copy, or shares it by
   assert contains(out, "shared 9"), "expected the shared array's later write seen";
   assert contains(out, "after 7"), "expected the closure's write through the reference kept";
 }
+
+test "integer constants fold where C needs a constant: array sizes and constants made from others" {
+  str src = `use std.c.io;
+  `const num BASE = 2;
+  `const num TOTAL = (BASE + 3) * 2 - BASE / 2;
+  `const u32 MASK = (1 << 4) | 3;
+  `const f64 HALF = 1.0 / 2.0;
+  `compound Holder {
+  `  u32[BASE] a;
+  `  u32[TOTAL] b;
+  `}
+  `fun main() num {
+  `  Holder h;
+  `  u32[TOTAL - 1] local;
+  `  local[7] = 3;
+  `  h.b[8] = 7;
+  `  h.a[1] = 1;
+  `  printf("%lld %lld %lld", TOTAL, h.a[1] as num, h.b[8] as num);
+  `  printf(" %lld %u %.1f\n", local[7] as num, MASK, HALF);
+  `  ret 0;
+  `}`;
+  str label = "integer constants fold where C needs a constant";
+  str c = emit_c(src, label);
+  assert contains(c, "const int64_t TOTAL = 9;"), "expected the constant written as its value";
+  assert contains(c, "const uint32_t MASK = 19;"), "expected shifts and ors folded";
+  assert contains(c, "uint32_t a[2];"), "expected a field sized by its number";
+  assert contains(c, "uint32_t b[9];"), "expected a field sized by a folded constant";
+  assert contains(c, "local[8]"), "expected a local sized by a folded expression";
+  assert !contains(c, "HALF = 0;"), "expected a float constant left as written";
+  // Strict C, as MSVC compiles: a named constant as an array size is
+  // only an extension there.
+  str out = run_source_forcing_msvc(src, "const_folding_msvc", label);
+  assert contains(out, "9 1 7 3 19 0.5"), "expected the folded values at run time";
+}

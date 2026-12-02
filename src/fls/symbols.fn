@@ -4375,9 +4375,10 @@ pub fun call_paren_is_declaration(Vec<Token>* tokens, num name_idx, num lparen_i
   if prev.is_some() {
     Token p = prev.unwrap();
     if p.type == .Keyword &&
-      (equals(token_word(p), "fun") || equals(token_word(p), "pub") || equals(
-      token_word(p),
-      "async"
+      (equals(token_word(p), "fun") || equals(token_word(p), "pub") ||
+      equals(
+        token_word(p),
+        "async"
     )) {
       ret true;
     }

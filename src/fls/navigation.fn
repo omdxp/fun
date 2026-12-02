@@ -1136,7 +1136,8 @@ pub fun definition_workspace_wide(
     // Restrict to true top-level declarations only (what
     // lookup_top_level itself would have matched), not a field,
     // variant, or method the table also indexes.
-    flag is_top_level = (d.kind == .Function || d.kind == .Compound || d.kind == .Enum || d.kind == .Shape ||
+    flag is_top_level = (d.kind == .Function || d.kind == .Compound || d.kind == .Enum ||
+      d.kind == .Shape ||
       d.kind == .Global || d.kind == .TypeAlias) &&
       equals(
       d.container,
@@ -3020,8 +3021,10 @@ pub fun warning_id_doc(WarningId id) str {
       `starting with _ is exempt, signaling the value is discarded on
       `purpose.`;
     }
-    .UnusedImport -> { ret `Flags a use statement naming a module nothing in the file
-    `reads from.`; }
+    .UnusedImport -> {
+      ret `Flags a use statement naming a module nothing in the file
+      `reads from.`;
+    }
     .UnusedFunction -> {
       ret `Flags a private (non-pub), non-main function with a body
       `that nothing in the file calls.`;

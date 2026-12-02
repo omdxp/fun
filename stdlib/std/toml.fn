@@ -527,8 +527,7 @@ fun _toml_put(Map<str, TomlValue>* values, Vec<str>* order, str key, TomlValue v
 // that order, then any set some other way.
 fun _toml_write_values(
   StringBuilder* b,
-  Map<str,
-  TomlValue>* values,
+  Map<str, TomlValue>* values,
   Vec<str>* order
 ) {
   num i = 0;

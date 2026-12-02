@@ -13,9 +13,7 @@ fun main() num {
   Result<num, Error> r = err_error(e, 0);
   fit r {
     Result.Ok(v) -> { printf("ok val=%lld\n", v); }
-    Result.Err(err) -> {
-      printf("err=%lld %s ctx=%s\n", err.code, err.message, err.context);
-    }
+    Result.Err(err) -> { printf("err=%lld %s ctx=%s\n", err.code, err.message, err.context); }
   }
   ret 0;
 }

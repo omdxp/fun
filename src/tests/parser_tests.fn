@@ -604,9 +604,7 @@ test "free_node_tree frees a tree touching every major node shape without corrup
   ParseState other = parse_ok(other_src);
   assert other.nodes.len == 1, "expected the unrelated program to still parse correctly";
   fit other.nodes.get(0).kind {
-    .Function(f) -> {
-      assert equals(f.name, "add"), "expected its own name read back correctly";
-    }
+    .Function(f) -> { assert equals(f.name, "add"), "expected its own name read back correctly"; }
     _ -> {
       allow assert_constant, "reports the wrong node kind if parsing regresses";
       assert false, "expected a function declaration";

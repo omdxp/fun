@@ -1237,10 +1237,8 @@ impl Analysis {
   // closure leaving the function.
   check_closure_escape(
     Node* st,
-    Map<str,
-    str>* last_address_of,
-    Map<str,
-    str>* tracked
+    Map<str, str>* last_address_of,
+    Map<str, str>* tracked
   ) {
     if st == nil {
       ret;
@@ -3035,10 +3033,8 @@ fun _stack_closure(Node* n, Map<str, str>* last_address_of, Map<str, str>* track
 // `args` that is such a closure.
 fun _args_stack_closure(
   Node* args,
-  Map<str,
-  str>* last_address_of,
-  Map<str,
-  str>* tracked
+  Map<str, str>* last_address_of,
+  Map<str, str>* tracked
 ) str {
   if args == nil {
     ret "";

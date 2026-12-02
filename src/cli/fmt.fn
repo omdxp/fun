@@ -23,8 +23,11 @@ pub compound FmtState {
   // lines keeps its continuation lines indented under the line that
   // opened it.
   num open_delims;
-  // The line each still-open delimiter was opened on, innermost last.
+  // The line each still-open delimiter was opened on, innermost last,
+  // and whether it's a plain grouping parenthesis, as opposed to a
+  // call's, an index's or a literal's.
   Vec<num> delim_lines;
+  Vec<flag> delim_grouping;
   // Extra indent levels for a line continuing constructs opened on
   // earlier lines: one per earlier line that still has one open.
   num continuation;
@@ -135,6 +138,7 @@ pub fun fmt_state_new() FmtState {
   s.literal_open_lines.init(0);
   s.open_delims = 0;
   s.delim_lines.init(8);
+  s.delim_grouping.init(8);
   s.force_break = false;
   s.continuation = 0;
   s.pending_newlines = 0;
@@ -356,10 +360,31 @@ impl FmtState {
     self.col = self.col + 1;
   }
 
-  // Records a delimiter opening on the current line.
-  pub open_delim() {
+  // Records a delimiter opening on the current line, `grouping` when
+  // it's a plain parenthesis around part of an expression.
+  pub open_delim(flag grouping) {
     self.open_delims = self.open_delims + 1;
     self.delim_lines.push(self.line_count);
+    self.delim_grouping.push(grouping);
+  }
+
+  // True when every delimiter still open inside the current block is a
+  // grouping parenthesis, so an expression's own top level reaches here:
+  // a chain written in parentheses is still the expression's, while one
+  // in a call's arguments belongs to that call.
+  pub only_grouping_open() flag {
+    num from = 0;
+    if self.open_delims_at_block.len > 0 {
+      from = self.open_delims_at_block.get(self.open_delims_at_block.len - 1);
+    }
+    num k = from;
+    for k < self.delim_grouping.len {
+      if !self.delim_grouping.get(k) {
+        ret false;
+      }
+      k = k + 1;
+    }
+    ret true;
   }
 
   pub close_delim() {
@@ -368,6 +393,9 @@ impl FmtState {
     }
     if self.delim_lines.len > 0 {
       _ = self.delim_lines.pop();
+    }
+    if self.delim_grouping.len > 0 {
+      _ = self.delim_grouping.pop();
     }
   }
 
@@ -961,9 +989,10 @@ fun _is_union_head(Vec<Token>* tokens, num idx) flag {
   }
   num after = _next_significant(tokens, name + 1);
   ret after >= 0 &&
-    (equals(token_text(tokens.get(after)), "{") || equals(
-    token_text(tokens.get(after)),
-    "<"
+    (equals(token_text(tokens.get(after)), "{") ||
+    equals(
+      token_text(tokens.get(after)),
+      "<"
   ));
 }
 
@@ -1116,9 +1145,10 @@ fun _needs_space_at(
     ret false;
   }
   if equals(c, "<") &&
-    (angle_depth > 0 || _is_generic_open(tokens, idx, in_decl_only) || _looks_like_call_generic_open(
-    tokens,
-    idx
+    (angle_depth > 0 || _is_generic_open(tokens, idx, in_decl_only) ||
+    _looks_like_call_generic_open(
+      tokens,
+      idx
   )) {
     ret false;
   }
@@ -1404,13 +1434,15 @@ fun _leading_closers(Vec<Token>* tokens, num i) num {
 }
 
 // The width the tokens in `[from, to]` occupy when written on one line,
-// counting a separator after each one.
+// with a little room to spare.
 fun _inline_width(Vec<Token>* tokens, num from, num to) num {
   num width = 2;
+  flag has_prev = false;
+  Token prev = tokens.get(from);
   num i = from;
   for i <= to {
     Token t = tokens.get(i);
-    if t.type == .NewLine {
+    if t.type == .NewLine || t.type == .Comment {
       i = i + 1;
       continue;
     }
@@ -1421,7 +1453,17 @@ fun _inline_width(Vec<Token>* tokens, num from, num to) num {
         continue;
       }
     }
-    width = width + len(token_text(t)) + 1;
+    // Spaced as the formatter will write it, not a space after every
+    // token, which counted `a.b.c` five columns wider than it is.
+    // A comma or colon is followed by a space the writer adds itself.
+    str before = token_text(prev);
+    flag separated = equals(before, ",") || equals(before, ":");
+    if has_prev && (separated || _needs_space_at(tokens, i, prev, 0, false, false, false)) {
+      width = width + 1;
+    }
+    width = width + len(token_text(t));
+    prev = t;
+    has_prev = true;
     i = i + 1;
   }
   ret width;
@@ -1613,9 +1655,10 @@ fun _bool_chain_operand_end(Vec<Token>* tokens, num from) num {
         ret i;
       }
     } elif depth == 0 &&
-      (_is_bool_chain_op(text) || equals(text, ";") || equals(text, ",") || equals(text, "->") || equals(
-      text,
-      "{"
+      (_is_bool_chain_op(text) || equals(text, ";") || equals(text, ",") ||
+      equals(text, "->") || equals(
+        text,
+        "{"
     )) {
       ret i;
     }
@@ -2182,6 +2225,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
   FmtState s = fmt_state_new();
   defer s.literal_open_lines.free();
   defer s.delim_lines.free();
+  defer s.delim_grouping.free();
   defer s.brace_kinds.free();
   defer s.fit_body_depth_at_start.free();
   defer s.call_arg_wrap.free();
@@ -2374,7 +2418,10 @@ pub fun format_source(str src, str filename) Result<str, str> {
         if s.at_line_start {
           start = s.indent * 2;
         }
-        num width = start + _inline_width(&tokens, i, close);
+        // The width leaves out braces and semicolons and allows two
+        // columns to spare; joined, the arm writes `{ `, its `;` and
+        // ` }`, five more.
+        num width = start + _inline_width(&tokens, i, close) + 3;
         if width <= MAX_LINE_WIDTH {
           s.flush_newlines();
           num j = i;
@@ -2391,23 +2438,25 @@ pub fun format_source(str src, str filename) Result<str, str> {
             flag pad = !empty && (equals(last, "{") || equals(itext, "}"));
             flag separated = equals(last, ",") || equals(last, ":");
             if !s.at_line_start && s.has_prev &&
-              (pad || separated || _needs_space_at(
-              &tokens,
-              j,
-              s.prev,
-              s.angle_depth,
-              _in_decl_only(&s),
-              arm_unary,
-              true
+              (pad || separated ||
+              _needs_space_at(
+                &tokens,
+                j,
+                s.prev,
+                s.angle_depth,
+                _in_decl_only(&s),
+                arm_unary,
+                true
             )) {
               s.space();
             }
             s.write(itext);
-            arm_unary = !(equals(itext, "*") && _is_pointer_star(
-              &tokens,
-              j,
-              s.prev,
-              _in_decl_only(&s)
+            arm_unary = !(equals(itext, "*") &&
+              _is_pointer_star(
+                &tokens,
+                j,
+                s.prev,
+                _in_decl_only(&s)
             )) && _is_unary_prefix(&tokens, j, s.prev, s.has_prev);
             s.has_prev = true;
             s.prev = it;
@@ -2438,7 +2487,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
       s.write(text);
       s.brace_kinds.push(1);
       s.literal_open_lines.push(s.line_count);
-      s.open_delim();
+      s.open_delim(false);
       flag wraps = _literal_wrap_decision(&tokens, i, s.col);
       s.call_arg_wrap.push(wraps);
       if wraps {
@@ -2612,7 +2661,12 @@ pub fun format_source(str src, str filename) Result<str, str> {
       flag opens_call = equals(text, "(") && s.has_prev && s.prev.type == .Identifier;
       flag wraps = _call_arg_wrap_decision(&tokens, i, opens_call, s.col);
       s.call_arg_wrap.push(wraps);
-      s.open_delim();
+      // Grouping unless it follows what a call or index follows: a name,
+      // or something closed just before it.
+      flag after_value = s.has_prev &&
+        (s.prev.type == .Identifier || equals(token_text(s.prev), ")") ||
+        equals(token_text(s.prev), "]"));
+      s.open_delim(equals(text, "(") && !after_value);
       if wraps {
         // The first argument gets its own line too, the same as every
         // one after an interior comma (below) - without this, only
@@ -2631,7 +2685,9 @@ pub fun format_source(str src, str filename) Result<str, str> {
     if (equals(text, ")") || equals(text, "]")) && s.open_delims == 0 {
       num next_idx = _next_significant(&tokens, i + 1);
       if next_idx >= 0 && _is_chain_continuation_dot(&tokens, next_idx) {
-        flag chain_fill_break = s.method_chain_wrap;
+        // A break the source already has before the next call wraps the
+        // chain just the same, as it does a `||`/`&&` chain.
+        flag chain_fill_break = s.method_chain_wrap || _has_newline(&tokens, i + 1, next_idx);
         if !chain_fill_break {
           num chain_end = _method_chain_end(&tokens, next_idx);
           if chain_end >= 0 {
@@ -2698,7 +2754,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
       // whatever wrapping that construct already does for its
       // contents.
       flag chain_fill_break = false;
-      if s.open_delims == 0 {
+      if s.only_grouping_open() {
         num next_end = _bool_chain_operand_end(&tokens, i + 1);
         if sum_op {
           next_end = _sum_operand_end(&tokens, i + 1);
@@ -2783,9 +2839,10 @@ pub fun format_source(str src, str filename) Result<str, str> {
     }
 
     if equals(text, "<") &&
-      (_is_generic_open(&tokens, i, _in_decl_only(&s)) || _looks_like_call_generic_open(
-      &tokens,
-      i
+      (_is_generic_open(&tokens, i, _in_decl_only(&s)) ||
+      _looks_like_call_generic_open(
+        &tokens,
+        i
     )) {
       s.angle_depth = s.angle_depth + 1;
     }

@@ -10,6 +10,7 @@ use codegen_state;
 use ..ast.coverage_lines;
 use typedefs;
 use ..ast.ast;
+use ..ast.constant;
 use ..lexer.token;
 use ..parser.datatype_defs;
 use std.string;
@@ -341,6 +342,10 @@ pub compound Codegen {
   // scope everywhere, not just the one function that happened to be
   // compiling first.
   Vec<str> top_level_const_names;
+  // Each integer constant's value expression, by name, for folding
+  // constant expressions (array sizes, constants made from others) to
+  // the number C needs there.
+  Map<str, Node*> const_values;
   Vec<str> top_level_const_type_names;
   // Every impl method's owning type, bare name, and fully mangled
   // call-site name. A plain impl's method mangles to `Type__method`; a
@@ -790,6 +795,7 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.compound_field_is_pointer.init(0);
   g.compound_field_dtype.init(0);
   g.top_level_const_names.init(0);
+  g.const_values.init(8);
   g.top_level_const_type_names.init(0);
   g.impl_method_owner_type.init(0);
   g.impl_method_bare_name.init(0);
@@ -7869,8 +7875,9 @@ impl Codegen {
         }
         flag widen_left = _is_int_literal_node(e.left) && e.has_right &&
           (equals(e.op, "<<") || equals(e.op, ">>") ||
-          ((equals(e.op, "*") || equals(e.op, "+") || equals(e.op, "-")) && _is_int_literal_node(
-            e.right
+          ((equals(e.op, "*") || equals(e.op, "+") || equals(e.op, "-")) &&
+            _is_int_literal_node(
+              e.right
         )));
         if widen_left {
           self.state.write("(int64_t)");
@@ -8656,9 +8663,7 @@ impl Codegen {
         (equals(callee_name, "format") || equals(callee_name, "print_fmt") ||
         equals(callee_name, "println_fmt")) {
         fit args.get(0).kind {
-          .String(fmt_str0) -> {
-            va_placeholder_types = self._format_placeholder_types(fmt_str0);
-          }
+          .String(fmt_str0) -> { va_placeholder_types = self._format_placeholder_types(fmt_str0); }
           _ -> {}
         }
       }
@@ -12950,9 +12955,10 @@ impl Codegen {
         // `str` value uses, which is what every str-returning function
         // and str-taking parameter expects.
         flag const_is_ptr_binding = !is_let &&
-          (dtype_is_pointer(*v.var_type) || arr_as_ptr || equals(
-          v.var_type.type_str,
-          "str"
+          (dtype_is_pointer(*v.var_type) || arr_as_ptr ||
+          equals(
+            v.var_type.type_str,
+            "str"
         ));
         // A `const`-bound compound value skips the C qualifier
         // entirely, not just its placement: Fun's own typechecker
@@ -13956,9 +13962,7 @@ impl Codegen {
         ret false;
       }
       .Variable(v) -> { ret v.has_val && self._contains_nested_dotted_call(v.val); }
-      .StatementReturn(inner) -> {
-        ret inner != nil && self._contains_nested_dotted_call(inner);
-      }
+      .StatementReturn(inner) -> { ret inner != nil && self._contains_nested_dotted_call(inner); }
       .StatementIf(s) -> {
         ret self._contains_nested_dotted_call(s.condition) ||
           self._contains_nested_dotted_call(s.body);
@@ -17046,6 +17050,14 @@ impl Codegen {
   _write_array_brackets(DataType dt) Option<CodegenErrorKind> {
     for bnode : dt.array_brackets {
       self.state.write("[");
+      // A size made of literals and constants is written as its number:
+      // C takes a named constant there only as an extension, if at all.
+      let size = constant_int(bnode, &self.const_values);
+      if size.is_some() {
+        self.state.write(format_num(size.unwrap()));
+        self.state.write("]");
+        continue;
+      }
       fit bnode.kind {
         .Bracket(inner) -> {
           let err = self.emit_expr(*inner);
@@ -17222,9 +17234,7 @@ impl Codegen {
   // arguments" rather than "no arguments".
   pub emit_function(Node node) Option<CodegenErrorKind> {
     fit node.kind {
-      .Function(f) -> {
-        ret self.emit_function_named(node, self.effective_function_name(f.name));
-      }
+      .Function(f) -> { ret self.emit_function_named(node, self.effective_function_name(f.name)); }
       _ -> { ret .Some(.InvalidNode); }
     }
   }
@@ -18751,7 +18761,14 @@ impl Codegen {
         // when it applies - `__auto_type` needs an initializer right
         // there to infer from, which a runtime-deferred global's own
         // declarator no longer has.
-        flag needs_runtime = v.has_val && self._global_init_needs_runtime(*v.val);
+        // An integer constant made of literals and other constants is
+        // written as its value, a constant C accepts anywhere.
+        Option<num> folded = .None;
+        if v.is_const && v.has_val && self.const_values.has(v.name) {
+          folded = constant_int(v.val, &self.const_values);
+        }
+        flag needs_runtime = v.has_val && folded.is_none() &&
+          self._global_init_needs_runtime(*v.val);
         // A fixed-size C array can never be assigned as a whole -
         // `arr = {...}` is illegal regardless of any cast, array
         // types simply aren't assignable - so a top-level array
@@ -18795,9 +18812,10 @@ impl Codegen {
         // `str` needs the same "pointer for const-placement purposes"
         // treatment `dtype_is_pointer` alone doesn't give it.
         flag const_is_ptr_binding = !is_let &&
-          (dtype_is_pointer(*v.var_type) || arr_as_ptr || equals(
-          v.var_type.type_str,
-          "str"
+          (dtype_is_pointer(*v.var_type) || arr_as_ptr ||
+          equals(
+            v.var_type.type_str,
+            "str"
         ));
         // Same compound exclusion as the local-variable site: a real C
         // `const` on the value conflicts with every method's plain,
@@ -19196,7 +19214,12 @@ impl Codegen {
               }
             }
           }
-          let verr = self.emit_expr(*v.val);
+          Option<CodegenErrorKind> verr = .None;
+          if folded.is_some() {
+            self.state.write(format_num(folded.unwrap()));
+          } else {
+            verr = self.emit_expr(*v.val);
+          }
           self.in_array_initializer = prev_arr_init;
           self.in_bare_initializer_context = prev_bare_init;
           self.in_global_constant_initializer = prev_global_const_init;
@@ -19375,6 +19398,16 @@ impl Codegen {
               }
             }
             self.top_level_const_type_names.push(registered_type);
+            // Only integer constants fold: a float constant written
+            // `1 / 2` isn't integer division.
+            if v.has_val &&
+              (_is_integer_type_name(registered_type) ||
+              equals(
+                registered_type,
+                "__let_infer__"
+            )) {
+              self.const_values.put(v.name, v.val);
+            }
           }
         }
         _ -> {}
@@ -20152,11 +20185,12 @@ impl Codegen {
         if !equals(op_method, "") && !equals(e.op, "[]") && e.has_left {
           let op_recv = self.resolve_operator_operand(e.left);
           flag op_dispatches = op_recv.is_some() &&
-            (!e.has_right || self.operator_receiver_dispatches(
-            e.op,
-            op_recv.unwrap(),
-            e.left,
-            .Some(e.right)
+            (!e.has_right ||
+            self.operator_receiver_dispatches(
+              e.op,
+              op_recv.unwrap(),
+              e.left,
+              .Some(e.right)
           ));
           if op_dispatches {
             let op_rt = self.lookup_impl_method_rtype(
@@ -20788,9 +20822,7 @@ impl Codegen {
             param_types.init(0);
             for parg : f.args {
               fit parg.kind {
-                .Variable(v) -> {
-                  param_types.push(self.resolve_type_subst(*v.var_type));
-                }
+                .Variable(v) -> { param_types.push(self.resolve_type_subst(*v.var_type)); }
                 _ -> {}
               }
             }
@@ -31566,6 +31598,16 @@ fun _decayed_array_dtype(DataType dt) DataType {
   p.array_depth = 0;
   p.array_brackets.init(0);
   ret _pointer_to_dtype(p);
+}
+
+// True for the name of an integer type.
+fun _is_integer_type_name(str name) flag {
+  for t : ["num", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] {
+    if equals(name, t) {
+      ret true;
+    }
+  }
+  ret false;
 }
 
 // True for a fixed-size array type (`f32[4]`), not a pointer or a slice.

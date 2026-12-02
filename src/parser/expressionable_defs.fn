@@ -218,9 +218,7 @@ pub fun is_postfix_propagation_operator(Token t) flag {
     ret false;
   }
   fit t.data {
-    .Sval(s) -> {
-      ret equals(s, "?") || equals(s, "!") || equals(s, "?!") || equals(s, "!?");
-    }
+    .Sval(s) -> { ret equals(s, "?") || equals(s, "!") || equals(s, "?!") || equals(s, "!?"); }
     _ -> {}
   }
   ret false;

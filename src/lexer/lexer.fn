@@ -1296,9 +1296,7 @@ test "lexes a multi-line raw string block, explicitly closed on the last line" {
   let toks = _lex("`line A\n  `line B`;");
   assert toks.len == 2, "expected 2 tokens (the string, then ';')";
   fit toks.get(0).data {
-    .Sval(s) -> {
-      assert equals(s, "line A\nline B"), "expected lines joined with a real newline";
-    }
+    .Sval(s) -> { assert equals(s, "line A\nline B"), "expected lines joined with a real newline"; }
     _ -> { panic("expected Sval"); }
   }
   assert token_is_symbol(toks.get(1), ';'), "expected the trailing ';' as its own token, not swallowed";

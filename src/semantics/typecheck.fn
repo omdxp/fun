@@ -7,6 +7,7 @@
 // type, so a gap in the checker never rejects a correct program.
 
 use ..ast.ast;
+use ..ast.constant;
 use ..lexer.token;
 use ..parser.datatype_defs;
 use std.string;
@@ -2597,7 +2598,8 @@ fun _c_format_specs(str fmt) Option<Vec<str>> {
       }
     }
     for i < n &&
-      (fmt[i] == 'l' || fmt[i] == 'h' || fmt[i] == 'z' || fmt[i] == 'j' || fmt[i] == 't' || fmt[i] == 'L') {
+      (fmt[i] == 'l' || fmt[i] == 'h' || fmt[i] == 'z' || fmt[i] == 'j' || fmt[i] == 't' ||
+      fmt[i] == 'L') {
       i = i + 1;
     }
     if i >= n {
@@ -5260,59 +5262,10 @@ fun _array_sizes_shifted(Vec<num> sizes) Vec<num> {
 }
 
 // The value an expression is known to hold when it is written out of
-// literals. Only the shapes a divisor is plausibly written as are folded:
-// a literal, a parenthesized one, a leading `-`/`+`, and the arithmetic
-// between two of them.
+// literals alone. Named constants aren't followed here: a local can hide
+// one's name.
 fun _constant_value(Node* node) Option<num> {
-  if node == nil {
-    ret .None;
-  }
-  fit node.kind {
-    .Number(data) -> {
-      fit data {
-        .Num(v) -> { ret .Some(v); }
-        _ -> {}
-      }
-    }
-    .ExpressionParenthesis(inner) -> { ret _constant_value(inner); }
-    .Bracket(inner) -> { ret _constant_value(inner); }
-    .Unary(u) -> {
-      let operand = _constant_value(u.operand);
-      if operand.is_none() {
-        ret .None;
-      }
-      if equals(u.op, "-") {
-        ret .Some(0 - operand.unwrap());
-      }
-      if equals(u.op, "+") {
-        ret .Some(operand.unwrap());
-      }
-      ret .None;
-    }
-    .Expression(e) -> {
-      if !e.has_left || !e.has_right {
-        ret .None;
-      }
-      let left = _constant_value(e.left);
-      let right = _constant_value(e.right);
-      if left.is_none() || right.is_none() {
-        ret .None;
-      }
-      num l = left.unwrap();
-      num r = right.unwrap();
-      if equals(e.op, "+") {
-        ret .Some(l + r);
-      }
-      if equals(e.op, "-") {
-        ret .Some(l - r);
-      }
-      if equals(e.op, "*") {
-        ret .Some(l * r);
-      }
-    }
-    _ -> {}
-  }
-  ret .None;
+  ret constant_int(node, nil);
 }
 
 // True when `node` is written as a zero, however it is spelled.
