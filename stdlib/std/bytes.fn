@@ -76,12 +76,7 @@ impl ByteWriter {
 
   // The `n` bytes at `data`, as they are.
   pub put_bytes(raw* data, num n) {
-    u8* p = data as u8*;
-    num i = 0;
-    for i < n {
-      self.data.push(p[i]);
-      i += 1;
-    }
+    self.data.push_many(data as u8*, n);
   }
 
   // A string, as its length in a u16 and then its bytes.
@@ -266,4 +261,21 @@ test "reading past the end gives 0 and marks the reader failed" {
   assert r.get_u8() == 0, "expected it to stay failed";
   ByteReader s = byte_reader(&three[0], 3);
   assert equals(s.get_str(), "") && !s.ok(), "expected a string longer than what's left refused";
+}
+
+test "a large block of bytes goes in whole" {
+  num n = 100000;
+  u8* block = malloc(n);
+  defer free(block);
+  num i = 0;
+  for i < n {
+    block[i] = (i % 251) as u8;
+    i += 1;
+  }
+  ByteWriter w = byte_writer(16);
+  defer w.free();
+  w.put_u8(7);
+  w.put_bytes(block as raw*, n);
+  assert w.len() == n + 1, "expected every byte";
+  assert w.ptr()[1] == 0 && w.ptr()[n] == ((n - 1) % 251) as u8, "expected them in order";
 }
