@@ -59,6 +59,12 @@ pub fun library_open_any(str[] paths, num count) Result<Library, str> {
   ret .Err(format("could not open any of {str}", tried.build()));
 }
 
+// The file a shared library named `name` is on this system:
+// `libname.dylib` on macOS, `name.dll` on Windows, `libname.so` elsewhere.
+pub fun library_file_name(str name) str {
+  ret format("{str}{str}{str}", __fun_dl_prefix(), name, __fun_dl_suffix());
+}
+
 impl Library {
   // The address of `name`, or nothing when the library doesn't export it.
   pub symbol(str name) Option<raw*> {
@@ -98,4 +104,12 @@ test "a library that doesn't exist reports why" {
   let lib = library_open("no-such-library-anywhere.so");
   assert lib.is_err(), "expected the open to fail";
   assert contains(lib.unwrap_err(), "no-such-library-anywhere.so"), "expected the path in the error";
+}
+
+test "a library's file name follows the system's convention" {
+  str name = library_file_name("game");
+  defer free(name);
+  assert equals(name, "game.dll") || equals(name, "libgame.dylib") ||
+    equals(name, "libgame.so"), name;
+  assert contains(name, "game"), name;
 }
