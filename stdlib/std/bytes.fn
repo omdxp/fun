@@ -1,0 +1,269 @@
+// Packing numbers into bytes and reading them back, for file formats and
+// network packets. Little-endian unless a name ends in `_be`, the same
+// bytes on every machine.
+//
+// ```
+// ByteWriter w = byte_writer(64);
+// w.put_u16(7);
+// w.put_f32(1.5);
+// ByteReader r = byte_reader(w.ptr(), w.len());
+// num id = r.get_u16();
+// f32 x = r.get_f32();
+// assert r.ok();
+// ```
+//
+// A reader never reads past its end: a read that would returns 0 and
+// marks the reader failed, so a parser checks `ok()` once when it's done
+// instead of after every field.
+
+use std.vec;
+use std.c.mem;
+use std.string;
+
+// Bytes written one value after another.
+pub compound ByteWriter {
+  Vec<u8> data;
+}
+
+// An empty writer with room for `cap` bytes before it grows.
+pub fun byte_writer(num cap) ByteWriter {
+  ByteWriter w;
+  w.data.init(cap);
+  ret w;
+}
+
+impl ByteWriter {
+  pub put_u8(num v) {
+    self.data.push((v & 255) as u8);
+  }
+
+  pub put_u16(num v) {
+    self.put_u8(v);
+    self.put_u8(v >> 8);
+  }
+
+  pub put_u32(num v) {
+    self.put_u16(v);
+    self.put_u16(v >> 16);
+  }
+
+  pub put_u64(num v) {
+    self.put_u32(v);
+    self.put_u32(v >> 32);
+  }
+
+  pub put_u16_be(num v) {
+    self.put_u8(v >> 8);
+    self.put_u8(v);
+  }
+
+  pub put_u32_be(num v) {
+    self.put_u16_be(v >> 16);
+    self.put_u16_be(v);
+  }
+
+  pub put_f32(f32 v) {
+    u32 bits = 0;
+    memcpy(&bits, &v, 4);
+    self.put_u32(bits as num);
+  }
+
+  pub put_f64(f64 v) {
+    num bits = 0;
+    memcpy(&bits, &v, 8);
+    self.put_u64(bits);
+  }
+
+  // The `n` bytes at `data`, as they are.
+  pub put_bytes(raw* data, num n) {
+    u8* p = data as u8*;
+    num i = 0;
+    for i < n {
+      self.data.push(p[i]);
+      i += 1;
+    }
+  }
+
+  // A string, as its length in a u16 and then its bytes.
+  pub put_str(str s) {
+    num n = len(s);
+    self.put_u16(n);
+    self.put_bytes(s as raw*, n);
+  }
+
+  // How many bytes have been written.
+  pub len() num {
+    ret self.data.len();
+  }
+
+  // The bytes written so far; moved if the writer grows.
+  pub ptr() u8* {
+    ret self.data.data;
+  }
+
+  // Starts over, keeping the room it has.
+  pub clear() {
+    self.data.clear();
+  }
+
+  pub free() {
+    self.data.free();
+  }
+}
+
+// Reads values back from `len` bytes, in the order they were written.
+pub compound ByteReader {
+  u8* data;
+  num len;
+  // The next byte to read.
+  num at;
+  // Set once a read ran past the end.
+  flag failed;
+}
+
+pub fun byte_reader(u8* data, num len) ByteReader {
+  ret ByteReader{data = data, len = len, at = 0, failed = false};
+}
+
+impl ByteReader {
+  // True while every read so far had its bytes.
+  pub ok() flag {
+    ret !self.failed;
+  }
+
+  // Bytes not read yet.
+  pub remaining() num {
+    ret self.len - self.at;
+  }
+
+  // Claims `n` bytes, or marks the reader failed.
+  take(num n) flag {
+    if self.failed || n < 0 || self.at + n > self.len {
+      self.failed = true;
+      ret false;
+    }
+    ret true;
+  }
+
+  pub get_u8() num {
+    if !self.take(1) {
+      ret 0;
+    }
+    num v = self.data[self.at] as num;
+    self.at += 1;
+    ret v;
+  }
+
+  pub get_u16() num {
+    if !self.take(2) {
+      ret 0;
+    }
+    num lo = self.get_u8();
+    ret lo | (self.get_u8() << 8);
+  }
+
+  pub get_u32() num {
+    if !self.take(4) {
+      ret 0;
+    }
+    num lo = self.get_u16();
+    ret lo | (self.get_u16() << 16);
+  }
+
+  pub get_u64() num {
+    if !self.take(8) {
+      ret 0;
+    }
+    num lo = self.get_u32();
+    ret lo | (self.get_u32() << 32);
+  }
+
+  pub get_u16_be() num {
+    if !self.take(2) {
+      ret 0;
+    }
+    num hi = self.get_u8();
+    ret (hi << 8) | self.get_u8();
+  }
+
+  pub get_u32_be() num {
+    if !self.take(4) {
+      ret 0;
+    }
+    num hi = self.get_u16_be();
+    ret (hi << 16) | self.get_u16_be();
+  }
+
+  pub get_f32() f32 {
+    u32 bits = self.get_u32() as u32;
+    f32 v = 0;
+    memcpy(&v, &bits, 4);
+    ret v;
+  }
+
+  pub get_f64() f64 {
+    num bits = self.get_u64();
+    f64 v = 0;
+    memcpy(&v, &bits, 8);
+    ret v;
+  }
+
+  // Copies the next `n` bytes to `out`; false, copying nothing, when
+  // fewer are left.
+  pub get_bytes(raw* out, num n) flag {
+    if !self.take(n) {
+      ret false;
+    }
+    memcpy(out, (self.data + self.at) as raw*, n);
+    self.at += n;
+    ret true;
+  }
+
+  // A string written by `put_str`, as a new string; "" when it doesn't
+  // fit what's left.
+  pub get_str() str {
+    num n = self.get_u16();
+    if !self.take(n) {
+      ret "";
+    }
+    str s = substr((self.data + self.at) as str, 0, n);
+    self.at += n;
+    ret s;
+  }
+}
+
+test "numbers and strings read back as they were written" {
+  ByteWriter w = byte_writer(8);
+  defer w.free();
+  w.put_u8(200);
+  w.put_u16(0xBEEF);
+  w.put_u32(0xDEADBEEF);
+  w.put_u64(0x0123456789ABCDEF);
+  w.put_u16_be(0x1234);
+  w.put_u32_be(0x89ABCDEF);
+  w.put_f32(-1.5);
+  w.put_f64(3.141592653589793);
+  w.put_str("hello");
+  assert w.len() == 1 + 2 + 4 + 8 + 2 + 4 + 4 + 8 + 2 + 5, "expected every byte counted";
+  assert w.ptr()[1] == 0xEF && w.ptr()[2] == 0xBE, "expected little-endian";
+  assert w.ptr()[15] == 0x12 && w.ptr()[16] == 0x34, "expected big-endian for _be";
+  ByteReader r = byte_reader(w.ptr(), w.len());
+  assert r.get_u8() == 200 && r.get_u16() == 0xBEEF, "expected the small numbers";
+  assert r.get_u32() == 0xDEADBEEF && r.get_u64() == 0x0123456789ABCDEF, "expected the large numbers";
+  assert r.get_u16_be() == 0x1234 && r.get_u32_be() == 0x89ABCDEF, "expected the big-endian ones";
+  assert r.get_f32() == -1.5 && r.get_f64() == 3.141592653589793, "expected the floats exactly";
+  str s = r.get_str();
+  defer free(s);
+  assert equals(s, "hello"), s;
+  assert r.ok() && r.remaining() == 0, "expected everything read";
+}
+
+test "reading past the end gives 0 and marks the reader failed" {
+  u8[3] three = [1, 2, 3];
+  ByteReader r = byte_reader(&three[0], 3);
+  assert r.get_u16() == 0x0201, "expected the first two bytes";
+  assert r.get_u32() == 0 && !r.ok(), "expected a short read refused";
+  assert r.get_u8() == 0, "expected it to stay failed";
+  ByteReader s = byte_reader(&three[0], 3);
+  assert equals(s.get_str(), "") && !s.ok(), "expected a string longer than what's left refused";
+}
