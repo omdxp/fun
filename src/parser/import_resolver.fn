@@ -399,6 +399,28 @@ pub fun _entry_nodes(str path, str source) Vec<Node> {
   ret state.nodes;
 }
 
+// Why the file `use` statement `n` names, resolved to `resolved`, can't be
+// read, pointing at the statement itself; none when it exists.
+fun _missing_import(Node* n, str resolved) Option<str> {
+  if exists(resolved) {
+    ret .None;
+  }
+  str shown = _normalize_path(resolved);
+  defer free(shown);
+  if !n.has_pos {
+    ret .Some(format("import not found: {str}", shown));
+  }
+  ret .Some(
+    format(
+      "import not found: {str}\nLocation: {str}:{num}:{num}",
+      shown,
+      n.pos.filename,
+      n.pos.line,
+      n.pos.col
+    )
+  );
+}
+
 // The import statements among `nodes`, which is what survives when the
 // rest could not be read on its own.
 fun _import_nodes_only(Vec<Node> nodes) Vec<Node> {
@@ -1009,6 +1031,18 @@ fun _preload_one_file(PreloadShared* shared, str path, str source) Option<str> {
     fit n.kind {
       .Import(imp_node) -> {
         str resolved = resolve_import_path(path, imp_node.path);
+        let missing = _missing_import(&n, resolved);
+        if missing.is_some() {
+          free(resolved);
+          for mine : my_imports {
+            free(mine);
+          }
+          my_imports.free();
+          shared.mu.lock();
+          shared.all_tokens.push(state.tokens);
+          shared.mu.unlock();
+          ret missing;
+        }
         _preload_claim(shared, resolved);
         my_imports.push(resolved);
       }
@@ -1499,6 +1533,11 @@ fun _parse_and_merge_source(
           next_alias = imp_node.alias;
         }
         str resolved = resolve_import_path(path, imp_node.path);
+        let missing = _missing_import(&n, resolved);
+        if missing.is_some() {
+          free(resolved);
+          ret missing;
+        }
         let ierr = _parse_and_merge(
           resolved,
           merged,

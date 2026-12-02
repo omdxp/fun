@@ -2002,6 +2002,31 @@ test "a document whose own imports failed to resolve shows the real reason, not 
   assert contains(msg, "this_module_does_not_exist_anywhere"), "expected the real import error naming what failed to resolve";
 }
 
+test "an import that isn't found is marked on its own line" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  DiagnosticsCache dcache = diagnostics_cache_new();
+  defer dcache.free();
+  Document doc;
+  doc.uri = "file:///missing_import_line.fn";
+  doc.path = "src/tests/fixtures/_missing_import_line_probe.fn";
+  doc.text = `use std.io;
+  `
+  `use no_such_module_here;
+  `fun main() {}`;
+  doc.version = 1;
+
+  let diags = diagnose(&reads, &dcache, doc);
+  assert diags.len == 1, "expected one diagnostic for the missing import";
+  Diagnostic d = diags.get(0);
+  assert d.line == 2 && d.col == 0, format(
+    "expected line 3, got line {num} col {num}",
+    d.line + 1,
+    d.col
+  );
+  assert !contains(d.message, "Location:"), d.message;
+}
+
 test "a bare capitalized condition isn't mistaken for a compound-init literal" {
   str src = `const flag Ready = true;
   `fun check() num {

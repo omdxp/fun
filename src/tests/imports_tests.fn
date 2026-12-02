@@ -9,6 +9,7 @@ use ..semantics.typecheck;
 use ..semantics.alias_expand;
 use std.string;
 use std.result;
+use std.fs;
 
 // Resolves `path`'s import graph and transpiles the merged program.
 fun transpile_file(str path) Result<str, str> {
@@ -254,5 +255,19 @@ test "another file's public constants and globals are readable by name" {
   );
   for name : ["squares[", "origin.x", "answer", "scale"] {
     assert contains(out, name), format("expected {str} in the generated C", name);
+  }
+}
+
+test "an import that isn't found says where it was written" {
+  make_dir_all("fun-out/_missing_import");
+  str entry = "fun-out/_missing_import/main.fn";
+  write_string(entry, "use std.io;\n\nuse no_such_module_here;\n\nfun main() {}\n");
+  defer remove_file(entry);
+  for parallel : [true, false] {
+    let parsed = parse_program_with_imports(entry, parallel);
+    assert parsed.is_err(), "expected the missing import refused";
+    str why = parsed.unwrap_err();
+    assert contains(why, "import not found: fun-out/_missing_import/no_such_module_here.fn"), why;
+    assert contains(why, "Location: fun-out/_missing_import/main.fn:3:1"), why;
   }
 }
