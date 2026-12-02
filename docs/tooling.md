@@ -661,6 +661,8 @@ quick orientation.
 - `std.dynlib`: loads shared libraries while a program runs:
   `library_open`/`library_open_any`, `symbol` to look up a function's
   address (convert it with `as fun(...) R` to call it), and `close`.
+  `library_file_name("game")` is the file a library named `game` is on
+  this system (`libgame.dylib`, `libgame.so` or `game.dll`).
   `dlopen` on macOS and Linux, `LoadLibrary` on Windows.
 - `std.mock_time`: `Clock`/`SystemClock`/`MockClock`, see Testing above.
 - `std.sys`: environment and process helpers (`env`/`env_or`/`set_env`/

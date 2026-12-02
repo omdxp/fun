@@ -15,3 +15,11 @@ pub fun __fun_dl_close(raw* lib) num;
 
 // Why the last load or lookup failed, or "".
 pub fun __fun_dl_error() str;
+
+// What a shared library's file name starts with on this system: "lib",
+// or "" on Windows.
+pub fun __fun_dl_prefix() str;
+
+// What a shared library's file name ends with on this system: ".dll",
+// ".dylib" or ".so".
+pub fun __fun_dl_suffix() str;

@@ -23401,12 +23401,20 @@ impl Codegen {
       `static inline int64_t __fun_dl_close(void* lib) { return FreeLibrary((HMODULE)lib) ? 0 : -1; }
       `static char __fun_dl_error_buf[64];
       `static inline char* __fun_dl_error(void) { DWORD e = GetLastError(); if (!e) return (char*)""; snprintf(__fun_dl_error_buf, sizeof __fun_dl_error_buf, "Windows error %lu", (unsigned long)e); return __fun_dl_error_buf; }
+      `static inline char* __fun_dl_prefix(void) { return (char*)""; }
+      `static inline char* __fun_dl_suffix(void) { return (char*)".dll"; }
       `#else
       `#include <dlfcn.h>
       `static inline void* __fun_dl_open(const char* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
       `static inline void* __fun_dl_sym(void* lib, const char* name) { return dlsym(lib, name); }
       `static inline int64_t __fun_dl_close(void* lib) { return dlclose(lib) == 0 ? 0 : -1; }
       `static inline char* __fun_dl_error(void) { const char* e = dlerror(); return (char*)(e ? e : ""); }
+      `static inline char* __fun_dl_prefix(void) { return (char*)"lib"; }
+      `#ifdef __APPLE__
+      `static inline char* __fun_dl_suffix(void) { return (char*)".dylib"; }
+      `#else
+      `static inline char* __fun_dl_suffix(void) { return (char*)".so"; }
+      `#endif
       `#endif
       ``
     );
