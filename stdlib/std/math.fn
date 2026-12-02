@@ -343,6 +343,22 @@ pub fun max_f32(f32 a, f32 b) f32 {
   ret b;
 }
 
+// Smaller of two `f64` values.
+pub fun min_f64(f64 a, f64 b) f64 {
+  if a < b {
+    ret a;
+  }
+  ret b;
+}
+
+// Larger of two `f64` values.
+pub fun max_f64(f64 a, f64 b) f64 {
+  if a > b {
+    ret a;
+  }
+  ret b;
+}
+
 // Linearly interpolate between `a` and `b` by factor `t`, in single
 // precision.
 pub fun lerp_f32(f32 a, f32 b, f32 t) f32 {
@@ -520,4 +536,10 @@ test "abs, sign and clamp take f32 too" {
   f32 hi = 1;
   f32 over = 3;
   assert clamp(over, lo, hi) == 1, "expected an f32 clamped";
+}
+
+test "min_f64 and max_f64 pick the smaller and larger" {
+  f64 a = 0.25;
+  f64 b = 1.5;
+  assert min_f64(a, b) == 0.25 && max_f64(a, b) == 1.5, "expected f64 min and max";
 }
