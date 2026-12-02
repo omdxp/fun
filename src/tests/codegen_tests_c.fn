@@ -1843,6 +1843,45 @@ test "a private name in one file does not collide with the same name in another"
   assert contains(out, "from_b"), "expected the second file's function";
 }
 
+test "a private constant or global in one file does not collide with one in another" {
+  assert write_string(
+    "src/tests/fixtures/priv_const_a.fn",
+    `const num SIZE = 256;
+    `num count = 0;
+    `pub fun a_size() num {
+    `  count += 1;
+    `  ret SIZE + count;
+    `}
+    `// A parameter spelled like the constant hides it.
+    `pub fun a_hidden(num SIZE) num { ret SIZE; }`
+  ), "expected to stage the first file";
+  defer remove_file("src/tests/fixtures/priv_const_a.fn");
+  assert write_string(
+    "src/tests/fixtures/priv_const_b.fn",
+    `const num SIZE = 4;
+    `num count = 10;
+    `pub fun b_size() num {
+    `  count += 1;
+    `  ret SIZE + count;
+    `}`
+  ), "expected to stage the second file";
+  defer remove_file("src/tests/fixtures/priv_const_b.fn");
+
+  str src = `use priv_const_a;
+  `use priv_const_b;
+  `use std.c.io;
+  `fun main() num {
+  `  printf("%lld %lld %lld\n", a_size(), b_size(), a_hidden(7));
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "priv_const_main",
+    "a private constant or global in one file does not collide with one in another"
+  );
+  assert contains(out, "257 15 7"), "expected each file to read its own constant and global";
+}
+
 test "fit statement with an explicit catch-all branch compiles and evaluates correctly" {
   str src = `use std.c.io;
   `enum Token { Num(num), Ident, Plus, Minus, Star, Slash, LParen, RParen, Eof }

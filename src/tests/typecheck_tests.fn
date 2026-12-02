@@ -5320,3 +5320,16 @@ test "sizeof measures what an alias stands for" {
     "expected sizeof of an alias to measure its type"
   );
 }
+
+test "a function returning a fixed-size array is rejected, an unsized one isn't" {
+  assert contains(
+    check(`fun corners() f32[4] { f32[4] a = [1, 2, 3, 4]; ret a; }
+    `fun main() { }`),
+    "'corners' can't return a fixed-size array; return a compound holding it instead"
+  ), "expected a sized array return refused";
+  assert equals(
+    check(`fun names() str[] { ret nil; }
+    `fun main() { }`),
+    ""
+  ), "expected an unsized array return, a pointer, accepted";
+}
