@@ -130,7 +130,7 @@ path = "src/main.fn"
 - A `[[shared]]` target (`name` and `path`, like `[[exe]]`) builds a
   shared library a program loads while it runs, into `fun-out/lib/`:
   `libNAME.dylib` on macOS, `libNAME.so` on Linux, `NAME.dll` on
-  Windows. The entry file's `pub fun`s are exported under their own names,
+  Windows (`std.dynlib.library_file_name` gives that name). The entry file's `pub fun`s are exported under their own names,
   and nothing else is; its globals are initialized as the library loads,
   since it has no `main`. A program loads it with `std.dynlib` and calls
   what it exports through a function type. Rebuilding it while the program
@@ -165,8 +165,10 @@ path = "src/main.fn"
 
 `fun build` reads `./fun.toml`, compiles every `[[exe]]` and `[[shared]]`
 target, and installs executables under `fun-out/bin/` and shared libraries
-under `fun-out/lib/`. Unlike `fun -in
-file.fn`, nothing is run afterward: `fun build` only ever compiles.
+under `fun-out/lib/`. Naming targets builds just those: `fun build
+gameplay` rebuilds one shared library in a moment, without relinking the
+program that has it loaded. Unlike `fun -in file.fn`, nothing is run
+afterward: `fun build` only ever compiles.
 
 ### `PACKAGE_NAME` and `PACKAGE_VERSION`
 

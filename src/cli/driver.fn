@@ -103,6 +103,8 @@ pub compound Options {
   flag upgrade_check;
   // Arguments after `--`, passed to the compiled program.
   Vec<str> program_args;
+  // `fun build <name>...`: the targets to build, or every one when empty.
+  Vec<str> build_targets;
   // Constants injected into the program, from `-D name=value`.
   Vec<Define> defines;
   // `fun deps <action> [name]`'s own action word ("update", so far the
@@ -179,6 +181,7 @@ fun _options_new() Options {
   o.fmt_check_all = false;
   o.lint_summary = false;
   o.program_args.init(0);
+  o.build_targets.init(0);
   o.defines.init(0);
   o.deps_action = "";
   o.dep_git = "";
@@ -198,6 +201,7 @@ fun _options_new() Options {
 impl Options {
   pub free() {
     self.program_args.free();
+    self.build_targets.free();
     self.defines.free();
     self.cover.formats.free();
     self.cover.paths.free();
@@ -429,6 +433,8 @@ pub fun parse_args(str[] argv) Options {
     flag looks_like_flag = len(arg) > 0 && arg[0] == '-';
     if equals(o.subcommand, "deps") && equals(o.deps_action, "") {
       o.deps_action = arg;
+    } elif equals(o.subcommand, "build") && !looks_like_flag {
+      o.build_targets.push(arg);
     } elif equals(o.input, "") {
       o.input = arg;
     } elif equals(o.subcommand, "fuzz") && equals(o.fuzz_target, "") && !looks_like_flag {
@@ -1802,7 +1808,7 @@ pub fun help_text() str {
   `  fun bindgen <header.h> [-out <file.fn>] [-name <Name>] [-prefix <prefix>] [-D name=value]
   `                           writes Fun bindings for a C header, its functions loaded from a shared library at run time
   `  fun lint [<path>] [-summary]  reports every warning under <path> (a file or directory, default '.'), then totals; exits 1 if any
-  `  fun build [-obj]         reads ./fun.toml, installs binaries under fun-out/bin/ and shared libraries under fun-out/lib/; -obj builds objects under fun-out/obj/ instead
+  `  fun build [name...] [-obj]  reads ./fun.toml, installs binaries under fun-out/bin/ and shared libraries under fun-out/lib/, only the named targets when any are given; -obj builds objects under fun-out/obj/ instead
   `  fun init [lib|exe|mix]   scaffolds fun.toml and src/ (default exe)
   `  fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> | -rev <sha>] [-token-env <VAR>]
   `                           adds or updates a [deps] entry in fun.toml
@@ -1912,6 +1918,35 @@ test "recognizes a build subcommand" {
   a.push("build");
   let o = parse_args(_argv(&a));
   assert equals(o.subcommand, "build"), "expected the build subcommand";
+}
+
+test "fun build takes the names of the targets to build" {
+  Vec<str> a;
+  a.init(0);
+  defer a.free();
+  a.push("build");
+  a.push("host");
+  a.push("gameplay");
+  let o = parse_args(_argv(&a));
+  defer o.free();
+  assert o.build_targets.len == 2 && equals(o.build_targets.get(1), "gameplay"), "expected both names";
+  assert equals(o.input, ""), "expected no input file";
+  let parsed = parse_manifest(
+    "[package]\nname = \"game\"\n\n[[exe]]\nname = \"host\"\npath = \"src/host.fn\"\n\n[[shared]]\nname = \"gameplay\"\npath = \"src/gameplay.fn\"\n"
+  );
+  assert parsed.is_ok(), "expected the manifest to parse";
+  Manifest m = parsed.unwrap();
+  defer m.free();
+  assert equals(_unknown_build_target(&m, &o.build_targets), ""), "expected both targets known";
+  assert _builds(&o.build_targets, "gameplay") && !_builds(&o.build_targets, "tools"), "expected only the named targets";
+  assert _builds(nil, "tools"), "expected every target built when none is named";
+  Vec<str> typo;
+  typo.init(1);
+  defer typo.free();
+  typo.push("gameplya");
+  str why = _unknown_build_target(&m, &typo);
+  defer free(why);
+  assert contains(why, "no target named `gameplya` (it has: host, gameplay)"), why;
 }
 
 test "-fmt-check-all with more than one path is an error, not a partial check" {
@@ -2625,7 +2660,12 @@ fun ensure_deps_resolved() Option<str> {
 // object under `fun-out/lib` to prove it builds, never linked. `objects`
 // (`fun build -obj`) builds objects the way `[build] output = "object"`
 // does, whatever the manifest says.
-pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects = false) num {
+pub fun build_project(
+  flag debug_info,
+  Vec<Define>* extra_defines,
+  flag objects = false,
+  Vec<str>* only = nil
+) num {
   let loaded = load_manifest();
   if loaded.is_err() {
     writeln_to(Sink.Stderr, format("[Error]\n{str}", loaded.unwrap_err()));
@@ -2633,6 +2673,12 @@ pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects 
   }
   Manifest m = loaded.unwrap();
   defer m.free();
+  str unknown = _unknown_build_target(&m, only);
+  if len(unknown) > 0 {
+    writeln_to(Sink.Stderr, format("[Error]\n{str}", unknown));
+    free(unknown);
+    ret 1;
+  }
 
   if !equals(m.min_fun_version, "") && semver_cmp(PACKAGE_VERSION, m.min_fun_version) < 0 {
     writeln_to(
@@ -2671,7 +2717,7 @@ pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects 
   Vec<Define> defines = resolved_defines(extra_defines);
   defer defines.free();
 
-  if m.has_lib {
+  if m.has_lib && _builds(only, m.lib.name) {
     make_dir_all("fun-out/lib");
     str c_path = path_join("fun-out/lib", format("{str}.c", m.lib.name));
     // A library build: code outside this compilation may link against
@@ -2698,6 +2744,9 @@ pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects 
   if objects || equals(m.build.output, "object") {
     make_dir_all("fun-out/obj");
     for e : m.exes {
+      if !_builds(only, e.name) {
+        continue;
+      }
       str obj_c = path_join("fun-out/obj", format("{str}.c", e.name));
       let obj_lowered = compile_to_c(e.path, obj_c, &defines, debug_info, false);
       if obj_lowered.is_err() {
@@ -2729,6 +2778,10 @@ pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects 
   num i = 0;
   for i < m.exes.len {
     ExeTarget* e = &m.exes.data[i];
+    if !_builds(only, e.name) {
+      i = i + 1;
+      continue;
+    }
     make_dir_all("fun-out/bin");
     str c_path = path_join("fun-out/bin", format("{str}.c", e.name));
     let lowered = compile_to_c(e.path, c_path, &defines, debug_info);
@@ -2748,6 +2801,9 @@ pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects 
   for i < m.shared.len {
     ExeTarget* lib = &m.shared.data[i];
     i = i + 1;
+    if !_builds(only, lib.name) {
+      continue;
+    }
     if compiler_is_emscripten(_resolve_c_compiler_cached()) {
       writeln_to(
         Sink.Stderr,
@@ -2780,6 +2836,61 @@ pub fun build_project(flag debug_info, Vec<Define>* extra_defines, flag objects 
     println(format("built {str} -> {str}", lib.name, lib_out));
   }
   ret 0;
+}
+
+// True when `fun build` was asked for the target `name`: by name, or by
+// naming none.
+fun _builds(Vec<str>* only, str name) flag {
+  if only == nil || only.len == 0 {
+    ret true;
+  }
+  for wanted : *only {
+    if equals(wanted, name) {
+      ret true;
+    }
+  }
+  ret false;
+}
+
+// Why a target `fun build` was asked for isn't one fun.toml declares, or
+// "" when each is.
+fun _unknown_build_target(Manifest* m, Vec<str>* only) str {
+  if only == nil {
+    ret "";
+  }
+  for wanted : *only {
+    flag found = m.has_lib && equals(m.lib.name, wanted);
+    for e : m.exes {
+      found = found || equals(e.name, wanted);
+    }
+    for lib : m.shared {
+      found = found || equals(lib.name, wanted);
+    }
+    if !found {
+      StringBuilder names = string_builder_init(64);
+      if m.has_lib {
+        names.append(m.lib.name);
+      }
+      for e : m.exes {
+        if names.len() > 0 {
+          names.append(", ");
+        }
+        names.append(e.name);
+      }
+      for lib : m.shared {
+        if names.len() > 0 {
+          names.append(", ");
+        }
+        names.append(lib.name);
+      }
+      str listed = names.build();
+      names.free();
+      str why = format("fun.toml has no target named `{str}` (it has: {str})", wanted, listed);
+      free(listed);
+      ret why;
+    }
+  }
+  ret "";
 }
 
 // The file a shared library named `name` is built as on this system:
