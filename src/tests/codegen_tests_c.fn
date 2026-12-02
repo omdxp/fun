@@ -3875,3 +3875,20 @@ test "a temp hoisted inside a closure's body stays in the body, in order" {
   str out = run_source(src, "closure_body_temp", "a temp hoisted inside a closure's body");
   assert contains(out, "closure 25"), format("expected the closure's own temp, got {str}", out);
 }
+
+test "an array literal passed to a call inside a closure declared by let is a compound literal" {
+  str src = `fun show(str[] lines, num count) num {
+  `  ret count;
+  `}
+  `fun main() {
+  `  str a = "one";
+  `  str b = "two";
+  `  let later = fun() {
+  `    _ = show([a, b], 2);
+  `  };
+  `  later();
+  `  later.free();
+  `}`;
+  assert_emits(src, "show((char*[]){", "the closure's array literal argument");
+  assert_not_emits(src, "show({", "a bare brace list in the closure's call");
+}

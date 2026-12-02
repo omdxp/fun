@@ -10353,7 +10353,31 @@ impl Codegen {
         self.closure_stmt_depth = self.hoist_scratch_depth;
         Set<str> saved_alias_names = self.closure_alias_names;
         self.closure_alias_names = deref_names;
+        // The body is a function of its own: nothing about the expression
+        // the closure sits in (a declaration's initializer, a type it is
+        // expected to have) applies to the statements inside it.
+        flag saved_in_array_init = self.in_array_initializer;
+        str saved_copied_elem = self.copied_literal_elem_c_type;
+        str saved_elem_shape = self.expected_array_elem_shape_type;
+        flag saved_elem_shape_const = self.expected_array_elem_shape_coerce_as_constant;
+        let saved_let_dt = self.expected_let_dt;
+        str saved_enum_type = self.expected_enum_type;
+        str saved_compound_type = self.expected_compound_type;
+        self.in_array_initializer = false;
+        self.copied_literal_elem_c_type = "";
+        self.expected_array_elem_shape_type = "";
+        self.expected_array_elem_shape_coerce_as_constant = false;
+        self.expected_let_dt = .None;
+        self.expected_enum_type = "";
+        self.expected_compound_type = "";
         let body_err = self.emit_function_named(synth_node, body_name);
+        self.in_array_initializer = saved_in_array_init;
+        self.copied_literal_elem_c_type = saved_copied_elem;
+        self.expected_array_elem_shape_type = saved_elem_shape;
+        self.expected_array_elem_shape_coerce_as_constant = saved_elem_shape_const;
+        self.expected_let_dt = saved_let_dt;
+        self.expected_enum_type = saved_enum_type;
+        self.expected_compound_type = saved_compound_type;
         self.closure_alias_names = saved_alias_names;
         self.closure_stmt_state = saved_closure_stmt_state;
         self.closure_stmt_pos = saved_closure_stmt_pos;
