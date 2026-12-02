@@ -19499,11 +19499,31 @@ impl Codegen {
           ) || equals(e.op, ">=") || equals(e.op, "&&") || equals(e.op, "||") {
             ret .Some("flag");
           }
-          if e.has_left {
+          // Arithmetic takes the type C would: a literal takes the other
+          // operand's (`2 * dt` is `dt`'s `f32`), and a float beats an
+          // integer.
+          if e.has_left && e.has_right {
             let left_type = self.infer_arg_type_name(e.left);
-            if left_type.is_some() {
+            let right_type = self.infer_arg_type_name(e.right);
+            if left_type.is_none() {
+              ret right_type;
+            }
+            if right_type.is_none() {
               ret left_type;
             }
+            if _is_number_literal(e.left) && !_is_number_literal(e.right) {
+              ret right_type;
+            }
+            if _is_number_literal(e.right) && !_is_number_literal(e.left) {
+              ret left_type;
+            }
+            if _number_rank(right_type.unwrap()) > _number_rank(left_type.unwrap()) {
+              ret right_type;
+            }
+            ret left_type;
+          }
+          if e.has_left {
+            ret self.infer_arg_type_name(e.left);
           }
           if e.has_right {
             ret self.infer_arg_type_name(e.right);
@@ -20518,6 +20538,9 @@ impl Codegen {
               str found_name = "";
               flag found_is_pointer = false;
               Option<DataType> found_dtype = .None;
+              // Whether the binding so far came from a bare literal, which
+              // any typed argument for the same param overrides.
+              flag found_from_literal = false;
               num ai = 0;
               for parg : f.args {
                 fit parg.kind {
@@ -20526,7 +20549,16 @@ impl Codegen {
                       ai < args.len {
                       let arg_node = args.get(ai);
                       let inferred = self.infer_arg_type_name(arg_node);
-                      if inferred.is_some() {
+                      // Several arguments may bind the same param
+                      // (`min(1, x)`): a typed one beats a literal, and
+                      // among the same kind the wider number wins, as C's
+                      // arithmetic conversions would have it.
+                      flag literal = _is_number_literal(arg_node);
+                      flag better = !found || (found_from_literal && !literal) ||
+                        (found_from_literal == literal && inferred.is_some() &&
+                        _number_rank(inferred.unwrap()) > _number_rank(found_name));
+                      if inferred.is_some() && better {
+                        found_from_literal = literal;
                         found_name = inferred.unwrap();
                         // A pointer argument needs the generated param
                         // to be a pointer too, but `infer_arg_type_name`
@@ -31408,6 +31440,28 @@ test "typedef_declared_before remembers a hit and stays correct when a later spl
   g.hoist_insert_pos = splice_in_decl;
   g.emit_hoisted("XX");
   assert !g.typedef_declared_before("typedef struct Foo", 36), "expected a splice through the declaration to make a remembered hit stale, not still true";
+}
+
+// True for a bare number literal, or one negated (`-1`), whose type adapts
+// to what it's used with.
+fun _is_number_literal(Node* n) flag {
+  fit n.kind {
+    .Number(_) -> { ret true; }
+    .Unary(u) -> { ret equals(u.op, "-") && _is_number_literal(u.operand); }
+    _ -> { ret false; }
+  }
+}
+
+// How wide a number type is for picking between two: integers below `f32`,
+// below `f64` and `dec`. Anything else ranks with the integers.
+fun _number_rank(str name) num {
+  if equals(name, "f64") || equals(name, "dec") {
+    ret 2;
+  }
+  if equals(name, "f32") {
+    ret 1;
+  }
+  ret 0;
 }
 
 // True when `sig` returns exactly the bare type parameter `tp`.
