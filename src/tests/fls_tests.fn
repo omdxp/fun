@@ -11666,3 +11666,22 @@ test "hover keeps a sized number's own name in a type parameter's bounds" {
   str shown = hover(&reads, doc, 0, 5);
   assert contains(shown, "T: num | dec | f32 | i16"), shown;
 }
+
+test "inlay hints name the parameters of a call through a module alias" {
+  str src = `use std.math as m;
+  `fun main() num {
+  `  num first = 4;
+  `  num second = 9;
+  `  ret m.min(first + 1, second);
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///aliashints.fn";
+  doc.path = "aliashints.fn";
+  doc.text = src;
+  doc.version = 1;
+  str hints = inlay_hints(&reads, doc, 0, 10);
+  assert contains(hints, `"label":"a:"`), hints;
+  assert contains(hints, `"label":"b:"`), hints;
+}
