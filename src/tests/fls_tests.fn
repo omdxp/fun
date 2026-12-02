@@ -11685,3 +11685,23 @@ test "inlay hints name the parameters of a call through a module alias" {
   assert contains(hints, `"label":"a:"`), hints;
   assert contains(hints, `"label":"b:"`), hints;
 }
+
+test "a parameter hint sits at the start of an argument that opens with a bracket" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///casthint.fn";
+  doc.path = "casthint.fn";
+  doc.text = `fun take(u64 size, num count) num {
+  `  ret count;
+  `}
+  `fun main() num {
+  `  ret take((3 * 4) as u64, [1, 2][0]);
+  `}`;
+  doc.version = 1;
+  str hints = inlay_hints(&reads, doc, 0, 10);
+  // `  ret take(` is 11 characters, so the first argument's `(` is at 11
+  // and its `as` much further on; the second argument's `[` is at 27.
+  assert contains(hints, `"character":11},"label":"size:"`), "expected the hint before the opening bracket, not at as";
+  assert contains(hints, `"character":27},"label":"count:"`), "expected the hint before the array literal's bracket";
+}
