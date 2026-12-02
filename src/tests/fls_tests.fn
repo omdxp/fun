@@ -11652,3 +11652,17 @@ test "while a line is typed, hover and definition find this file's and imported 
   str sig_inner = signature_help(&reads, doc, 15, index_of_str(editing, "&c"));
   assert contains(sig_inner, "\"label\":\"fun bump(Counter* c) Counter\""), sig_inner;
 }
+
+test "hover keeps a sized number's own name in a type parameter's bounds" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///sizedbounds.fn";
+  doc.path = "sizedbounds.fn";
+  doc.text = `fun magnitude<T: num | dec | f32 | i16>(T x) T {
+  `  ret x;
+  `}`;
+  doc.version = 1;
+  str shown = hover(&reads, doc, 0, 5);
+  assert contains(shown, "T: num | dec | f32 | i16"), shown;
+}

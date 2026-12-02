@@ -97,17 +97,24 @@ pub fun render_datatype_bound(DataType* dt) str {
     ret "";
   }
   str base = "unknown";
-  fit dt.kind {
-    .Void -> { base = "void"; }
-    .Raw -> { base = "raw"; }
-    .Chr -> { base = "chr"; }
-    .Str -> { base = "str"; }
-    .Dec -> { base = "dec"; }
-    .Num -> { base = "num"; }
-    .Bin -> { base = "flag"; }
-    .Unknown -> {
-      if !equals(dt.type_str, "") {
-        base = dt.type_str;
+  // A fixed-width number (`u16`, `f32`) keeps the spelling it was written
+  // with rather than reading as plain `num`/`dec`.
+  flag sized = (dt.kind == .Num || dt.kind == .Dec) && !equals(dt.type_str, "");
+  if sized {
+    base = dt.type_str;
+  } else {
+    fit dt.kind {
+      .Void -> { base = "void"; }
+      .Raw -> { base = "raw"; }
+      .Chr -> { base = "chr"; }
+      .Str -> { base = "str"; }
+      .Dec -> { base = "dec"; }
+      .Num -> { base = "num"; }
+      .Bin -> { base = "flag"; }
+      .Unknown -> {
+        if !equals(dt.type_str, "") {
+          base = dt.type_str;
+        }
       }
     }
   }
