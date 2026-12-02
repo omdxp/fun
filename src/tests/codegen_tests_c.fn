@@ -3972,3 +3972,32 @@ test "a generic's type comes from a typed argument over a literal beside it" {
   assert_emits(src, "pick__f32((2 * dt), 1)", "a literal giving way to the f32 before it");
   assert_not_emits(src, "pick__num(", "an integer instantiation for f32 arguments");
 }
+
+test "a closure capturing a fixed-size array holds its own copy, or shares it by reference" {
+  str src = `use std.c.io;
+  `fun main() num {
+  `  num[3] xs = [1, 2, 3];
+  `  let copy = fun() {
+  `    printf("copy %lld\n", xs[0]);
+  `  };
+  `  let shared = fun[&xs]() {
+  `    printf("shared %lld\n", xs[0]);
+  `    xs[1] = 7;
+  `  };
+  `  xs[0] = 9;
+  `  copy();
+  `  shared();
+  `  printf("after %lld\n", xs[1]);
+  `  copy.free();
+  `  shared.free();
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "closure_array_capture",
+    "a closure capturing a fixed-size array holds its own copy, or shares it by reference"
+  );
+  assert contains(out, "copy 1"), "expected the copy taken when the closure was made";
+  assert contains(out, "shared 9"), "expected the shared array's later write seen";
+  assert contains(out, "after 7"), "expected the closure's write through the reference kept";
+}

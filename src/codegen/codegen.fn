@@ -10262,6 +10262,15 @@ impl Codegen {
             self.state = saved_state_env;
             ret ewt;
           }
+          // A fixed-size array captured by value is held whole, its
+          // sizes after the field's name.
+          if _is_fixed_array_dtype(env_dtypes.get(ei)) && !env_dtypes.get(ei).has_fn_sig {
+            let ebr = self._write_array_brackets(env_dtypes.get(ei));
+            if ebr.is_some() {
+              self.state = saved_state_env;
+              ret ebr;
+            }
+          }
           self.state.write(";\n");
           ei = ei + 1;
         }
@@ -10511,6 +10520,20 @@ impl Codegen {
         cl_sb.append("));\n");
         num wi = 0;
         for wi < cap_names.len {
+          // An array held whole is copied in; C can't assign one.
+          if _is_fixed_array_dtype(env_dtypes.get(wi)) && !env_dtypes.get(wi).has_fn_sig {
+            str field = format("__fun_closure_envp_{num}->{str}", n, cap_names.get(wi));
+            cl_sb.append(
+              format(
+                "memcpy({str}, {str}, sizeof({str}));\n",
+                field,
+                cap_names.get(wi),
+                field
+              )
+            );
+            wi = wi + 1;
+            continue;
+          }
           cl_sb.append("__fun_closure_envp_");
           cl_sb.append(format_num(n));
           cl_sb.append("->");

@@ -360,6 +360,10 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
       k = k + 1;
       flag is_open = token_is_operator(at, "(") || token_is_operator(at, "[");
       flag is_close = token_is_symbol(at, ')') || token_is_symbol(at, ']');
+      // The depth the token sits at: an opening bracket at the
+      // arguments' own depth is where its argument starts, as in
+      // `(a * b) as u64`.
+      num at_depth = depth;
       if is_open {
         depth = depth + 1;
         if depth == 1 {
@@ -376,7 +380,7 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
         expecting_arg = true;
         continue;
       }
-      if depth != 1 || !expecting_arg {
+      if at_depth != 1 || !expecting_arg {
         continue;
       }
       if at.type == .Comment || at.type == .NewLine {
