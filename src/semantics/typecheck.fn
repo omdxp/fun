@@ -526,6 +526,9 @@ pub compound FnSig {
   Vec<str> type_params;
   Vec<Vec<str>> bounds;
   Vec<str> arg_params;
+  // How many pointers each such argument wraps its type param in: 1 for
+  // `T* items`, so a `num*` argument stands for `T = num`.
+  Vec<num> arg_param_pointers;
   // Each type param's own declared default (`E = Error`), index-
   // aligned with `type_params`; `checked_unknown()` for one with none.
   // What a call explicitly naming fewer type arguments than `type_
@@ -828,6 +831,7 @@ fun _free_fn_sig(FnSig* sig) {
   sig.type_params.free();
   sig.bounds.free();
   sig.arg_params.free();
+  sig.arg_param_pointers.free();
 }
 
 // Frees a whole `Map<str, FnSig>`: every signature's own scratch
@@ -1279,6 +1283,14 @@ fun _without_self(FnSig sig, FunctionNode f) FnSig {
     a = a + 1;
   }
   old_arg_params.free();
+  Vec<num> old_pointers = out.arg_param_pointers;
+  out.arg_param_pointers.init(sig.arg_param_pointers.len);
+  a = 1;
+  for a < sig.arg_param_pointers.len {
+    out.arg_param_pointers.push(sig.arg_param_pointers.get(a));
+    a = a + 1;
+  }
+  old_pointers.free();
   out.min_args = sig.min_args;
   if out.min_args > 0 {
     out.min_args = out.min_args - 1;
@@ -1361,6 +1373,7 @@ fun _signature_of_shape_method(ShapeMethodSig m) FnSig {
   sig.type_params.init(0);
   sig.bounds.init(0);
   sig.arg_params.init(0);
+  sig.arg_param_pointers.init(0);
   for a : m.args {
     sig.args.push(checked_from_dtype(a.dtype));
   }
@@ -2207,6 +2220,28 @@ fun _is_type_param(FunctionNode f, str name) flag {
   ret false;
 }
 
+// What argument `at`'s type `supplied` says its type param stands for:
+// itself, or with the pointers the parameter wraps the param in taken
+// off (`T* items` given a `num*` or a `num[]` stands for `num`).
+fun _through_param_pointers(FnSig* sig, num at, CheckedType supplied) CheckedType {
+  if at >= sig.arg_param_pointers.len {
+    ret supplied;
+  }
+  num pointers = sig.arg_param_pointers.get(at);
+  // An array passed for the outermost pointer decays to its element.
+  if pointers > 0 && supplied.pointer_depth < pointers && supplied.is_array &&
+    supplied.array_depth > 0 {
+    supplied.array_depth = supplied.array_depth - 1;
+    supplied.is_array = supplied.array_depth > 0;
+    supplied.array_sizes.clear();
+    pointers = pointers - 1;
+  }
+  if pointers > 0 && supplied.pointer_depth >= pointers {
+    supplied.pointer_depth = supplied.pointer_depth - pointers;
+  }
+  ret supplied;
+}
+
 fun _erase_type_params(FunctionNode f, CheckedType t) CheckedType {
   if _is_type_param(f, t.name) {
     // `t` is owned outright by every caller (see each call site's own
@@ -2290,6 +2325,7 @@ fun _signature_of(FunctionNode f) FnSig {
   sig.type_params.init(0);
   sig.bounds.init(0);
   sig.arg_params.init(f.args.len);
+  sig.arg_param_pointers.init(f.args.len);
   sig.type_param_defaults.init(0);
   if f.has_type_params {
     for p : f.type_params {
@@ -2319,10 +2355,13 @@ fun _signature_of(FunctionNode f) FnSig {
       .Variable(v) -> {
         CheckedType declared = checked_from_dtype(v.var_type);
         str written = "";
+        num pointers = 0;
         if _is_type_param(f, declared.name) {
           written = declared.name;
+          pointers = declared.pointer_depth;
         }
         sig.arg_params.push(written);
+        sig.arg_param_pointers.push(pointers);
         sig.args.push(_erase_type_params(f, declared));
         // A parameter with a default value, and everything after it,
         // may be left out by the caller.
@@ -2334,6 +2373,7 @@ fun _signature_of(FunctionNode f) FnSig {
       }
       _ -> {
         sig.arg_params.push("");
+        sig.arg_param_pointers.push(0);
         sig.args.push(checked_unknown());
       }
     }
@@ -3920,6 +3960,12 @@ impl Checker {
           }
           ea = ea + 1;
         }
+        // The caller's own type param (`later<T>(x)` inside a generic)
+        // is accepted when its bound allows nothing this one doesn't.
+        if !explicit_listed &&
+          self.active_type_param_bound_entails(explicit_name, &sig.bounds, this_param) {
+          explicit_listed = true;
+        }
         if !explicit_listed {
           self.fail(
             format("'{str}' does not accept {str} for '{str}'", name, explicit_name, param),
@@ -3938,7 +3984,11 @@ impl Checker {
         if !equals(written, param) {
           continue;
         }
-        CheckedType supplied = self.infer(args.get(at), env);
+        CheckedType supplied = _through_param_pointers(
+          &sig,
+          at,
+          self.infer(args.get(at), env)
+        );
         if is_unknown(supplied) {
           break;
         }
@@ -3997,7 +4047,7 @@ impl Checker {
         if !equals(written, param) {
           continue;
         }
-        resolved = self.infer(args.get(at), env);
+        resolved = _through_param_pointers(&sig, at, self.infer(args.get(at), env));
         break;
       }
       out.push(resolved);
@@ -5002,7 +5052,11 @@ impl Checker {
       flag reachable = _checked_type_references_param(sig.rtype_template, tp);
       num ai = 0;
       for !reachable && ai < sig.args.len {
-        if _checked_type_references_param(sig.args.get(ai), tp) {
+        // A bare `T x` or `T* x` argument is erased from `sig.args`, and
+        // only `arg_params` still says which param it is written as.
+        flag written_as = ai < sig.arg_params.len &&
+          equals(sig.arg_params.get(ai), tp);
+        if written_as || _checked_type_references_param(sig.args.get(ai), tp) {
           reachable = true;
         }
         ai = ai + 1;

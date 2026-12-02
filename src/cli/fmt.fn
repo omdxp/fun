@@ -1624,6 +1624,53 @@ fun _bool_chain_operand_end(Vec<Token>* tokens, num from) num {
   ret i;
 }
 
+// True when a line break sits between `from` and `to`, `to` excluded.
+fun _has_newline(Vec<Token>* tokens, num from, num to) flag {
+  num i = from;
+  for i < to && i < tokens.len {
+    if tokens.get(i).type == .NewLine {
+      ret true;
+    }
+    i = i + 1;
+  }
+  ret false;
+}
+
+// The index just past the single term starting at `from` in a sum: the
+// next top-level binary `+` or `-`, an operator binding looser than them,
+// or whatever ends the enclosing expression, the same way
+// `_bool_chain_operand_end` finds a `||`/`&&` chain's operands.
+fun _sum_operand_end(Vec<Token>* tokens, num from) num {
+  num end = _bool_chain_operand_end(tokens, from);
+  num depth = 0;
+  flag after_value = false;
+  num i = from;
+  for i < end {
+    Token t = tokens.get(i);
+    if t.type == .NewLine || t.type == .Comment {
+      i = i + 1;
+      continue;
+    }
+    str text = token_text(t);
+    if equals(text, "(") || equals(text, "[") {
+      depth = depth + 1;
+    } elif equals(text, ")") || equals(text, "]") {
+      depth = depth - 1;
+    } elif depth == 0 {
+      if after_value && (equals(text, "+") || equals(text, "-")) {
+        ret i;
+      }
+      fit text {
+        "==", "!=", "<=", ">=", "?", ":", "=", "+=", "-=", "*=", "/=", "%=" -> { ret i; }
+        _ -> {}
+      }
+    }
+    after_value = _is_word_like(t) || _is_closing(text);
+    i = i + 1;
+  }
+  ret end;
+}
+
 // True for an operator that joins two operands and so ends a method
 // chain written as one of them. `<` and `>` are left out, since they
 // also spell a generic call's own type arguments.
@@ -2640,7 +2687,12 @@ pub fun format_source(str src, str filename) Result<str, str> {
       i = i + 1;
       continue;
     }
-    if _is_bool_chain_op(text) {
+    // A binary `+` or `-` wraps an over-long sum the same way as a
+    // `||`/`&&` chain, before any call inside it has to break its own
+    // arguments apart to fit.
+    flag sum_op = (equals(text, "+") || equals(text, "-")) && s.angle_depth == 0 &&
+      !_is_unary_prefix(&tokens, i, s.prev, s.has_prev);
+    if _is_bool_chain_op(text) || sum_op {
       // Only a chain at the top level of its own expression wraps -
       // one nested inside a call's or index's own parens defers to
       // whatever wrapping that construct already does for its
@@ -2648,8 +2700,16 @@ pub fun format_source(str src, str filename) Result<str, str> {
       flag chain_fill_break = false;
       if s.open_delims == 0 {
         num next_end = _bool_chain_operand_end(&tokens, i + 1);
+        if sum_op {
+          next_end = _sum_operand_end(&tokens, i + 1);
+        }
         num next_width = _inline_width(&tokens, i + 1, next_end - 1);
         chain_fill_break = s.col + 1 + next_width > MAX_LINE_WIDTH;
+        // A term its author already broke across lines keeps that
+        // layout, rather than having a second break added before it.
+        if sum_op && _has_newline(&tokens, i + 1, next_end) {
+          chain_fill_break = false;
+        }
       }
       if chain_fill_break {
         // Breaks only once the next operand would not fit, packing as

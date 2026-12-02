@@ -1649,11 +1649,12 @@ impl ParseState {
     self._prescan_forward_global_names();
   }
 
-  // Every depth-0 statement's own declared variable name: the identifier
-  // right before its first top-level `=` or `;` (`num g = 1;`, `let g =
-  // 2;`, `Vec<str> names;`). Statements that never declare a variable
-  // (`use`, `als`, a `fun` prototype, and any whose head opens a `{`
-  // body) are skipped.
+  // Every depth-0 statement's own declared name: a variable's, the
+  // identifier right before its first top-level `=` or `;` (`num g = 1;`,
+  // `let g = 2;`, `Vec<str> names;`), and a function's, so one can be
+  // passed as a value above its definition. Statements that declare
+  // neither (`use`, `als`, and any other whose head opens a `{` body) are
+  // skipped.
   _prescan_forward_global_names() {
     num depth = 0;
     flag at_start = true;
@@ -1689,10 +1690,17 @@ impl ParseState {
       if depth != 0 {
         continue;
       }
-      // `fun name(...) R;`, a bodyless prototype, declares no variable;
-      // `fun(num) num cb = f;` (a function-typed global) still does.
+      // `fun name(...)` declares the function `name` and no variable;
+      // `fun(num) num cb = f;` (a function-typed global) declares `cb`.
       if token_is_keyword(t, "fun") && i < self.tokens.len &&
         self.tokens.get(i).type == .Identifier {
+        fit self.tokens.get(i).data {
+          .Sval(name) -> {
+            self.forward_global_names.put(name, true);
+            self.forward_function_names.put(name, true);
+          }
+          _ -> {}
+        }
         skip_stmt = true;
       }
       flag ends_head = token_is_operator(t, "=") || token_is_symbol(t, ';');
@@ -1761,7 +1769,7 @@ impl ParseState {
     if self.global_symbols.has(name) {
       ret self.global_symbols.get(name).is_function;
     }
-    ret false;
+    ret self.forward_function_names.has(name);
   }
 }
 

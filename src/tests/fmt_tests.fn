@@ -422,6 +422,34 @@ test "wraps an over-long boolean chain, filling each line rather than one operan
   assert !over_width, "expected every wrapped line to stay within the width budget";
 }
 
+test "wraps an over-long sum at its own operators, not inside a call within it" {
+  str src = `fun f(Vec<u32>* v, num t) num {
+  `  ret (v.get(t * 3) as num) * 7 + (v.get(t * 3 + 1) as num) * 13 + (v.get(t * 3 + 2) as num) * 31 - 1;
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  assert contains(got, "(v.get(t * 3) as num) * 7 + (v.get(t * 3 + 1) as num) * 13 +\n"), "expected the break after a `+`";
+  assert contains(got, "    (v.get(t * 3 + 2) as num) * 31 - 1;"), "expected the last terms on a continuation line";
+  assert !contains(got, "v.get(\n"), "expected no call broken apart to make room";
+  // Formatting again changes nothing.
+  str again = format_source(got, "t.fn").unwrap();
+  assert equals(again, got), "expected the wrapped sum to stay as it is";
+}
+
+test "a sum's unary minus and author-broken terms stay as written" {
+  str src = `fun f(num a, num b) num {
+  `  ret -a + -b - -a;
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  assert contains(got, "ret -a + -b - -a;"), "expected the unary minuses untouched";
+  str broken = `fun f(num first_long_value, num second_long_value) num {
+  `  ret first_long_value + measure_something_long(second_long_value) + measure_something_else(
+  `    first_long_value
+  `  ) + 10;
+  `}`;
+  str kept = format_source(broken, "t.fn").unwrap();
+  assert contains(kept, "+ measure_something_else(\n"), "expected the author's own break kept as the only one";
+}
+
 test "a boolean chain that already fits stays on one line" {
   str src = `fun f(flag a, flag b) flag {
   `  ret a || b;

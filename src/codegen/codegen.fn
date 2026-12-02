@@ -19603,7 +19603,9 @@ impl Codegen {
         if equals(u.op, "!") {
           ret .Some("flag");
         }
-        if equals(u.op, "-") || equals(u.op, "+") || equals(u.op, "~") {
+        // `&x` points at `x`: the bare name is `x`'s own, its pointer-ness
+        // told apart by `infer_arg_is_pointer`.
+        if equals(u.op, "-") || equals(u.op, "+") || equals(u.op, "~") || equals(u.op, "&") {
           ret self.infer_arg_type_name(u.operand);
         }
         // A pointer dereference `*ptr` infers the pointee's type by
@@ -19645,8 +19647,11 @@ impl Codegen {
         ret false;
       }
       .ExpressionParenthesis(inner) -> { ret self.infer_arg_is_pointer(inner); }
-      // `*p` is still a pointer when `p` points at one.
+      // `&x` is a pointer, and `*p` still is one when `p` points at one.
       .Unary(u) -> {
+        if equals(u.op, "&") && !u.is_left_operanded_unary {
+          ret true;
+        }
         if equals(u.op, "*") && !u.is_left_operanded_unary {
           let pointed = self.infer_arg_dtype(u.operand);
           ret pointed.is_some() && dtype_is_pointer(_pointee_dtype(pointed.unwrap()));
@@ -20567,6 +20572,21 @@ impl Codegen {
                         // the loop ends, having passed every param.
                         found_is_pointer = self.infer_arg_is_pointer(arg_node);
                         found_dtype = self.infer_arg_dtype(arg_node);
+                        // A param written `T* items` takes the argument's
+                        // first pointer as its own: a `num*` stands for
+                        // `T = num`.
+                        if dtype_is_pointer(*v.var_type) {
+                          found_is_pointer = false;
+                          if found_dtype.is_some() {
+                            DataType given = found_dtype.unwrap();
+                            if given.is_array && !dtype_is_pointer(given) {
+                              given = _decayed_array_dtype(given);
+                            }
+                            DataType pointee = _pointee_dtype(given);
+                            found_is_pointer = dtype_is_pointer(pointee);
+                            found_dtype = .Some(pointee);
+                          }
+                        }
                         found = true;
                       }
                     }
