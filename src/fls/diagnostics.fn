@@ -349,8 +349,8 @@ fun _located(num severity, str message, str path) Diagnostic {
   }
   Diagnostic d = _at_start(severity, substr(message, 0, at));
   free(message);
-  d.line = max_num(parse_int(line_text) - 1, 0);
-  d.col = max_num(parse_int(col_text) - 1, 0);
+  d.line = max(parse_int(line_text) - 1, 0);
+  d.col = max(parse_int(col_text) - 1, 0);
   d.end_line = d.line;
   d.end_col = d.col + 3;
   ret d;

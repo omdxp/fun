@@ -221,19 +221,16 @@ pub fun sign_of<T: num | dec>(T x) Sign {
   ret Sign.Zero;
 }
 
-// Smaller of two numbers. Kept as a separate `_num`/`_dec` overload rather
-// than a generic `min<T>` because `Vec<T: num | dec>` already has an
-// instance method named `min()`, and a same-named free function would
-// collide with it when both `std.vec` and `std.math` are imported together.
-pub fun min_num(num a, num b) num {
+// The smaller of `a` and `b`, of any number type.
+pub fun min<T: num | dec | f32 | f64>(T a, T b) T {
   if a < b {
     ret a;
   }
   ret b;
 }
 
-// Larger of two numbers.
-pub fun max_num(num a, num b) num {
+// The larger of `a` and `b`, of any number type.
+pub fun max<T: num | dec | f32 | f64>(T a, T b) T {
   if a > b {
     ret a;
   }
@@ -327,58 +324,10 @@ pub fun hypot_f32(f32 x, f32 y) f32 {
   ret cmath.hypotf(x, y);
 }
 
-// Smaller of two `f32` values.
-pub fun min_f32(f32 a, f32 b) f32 {
-  if a < b {
-    ret a;
-  }
-  ret b;
-}
-
-// Larger of two `f32` values.
-pub fun max_f32(f32 a, f32 b) f32 {
-  if a > b {
-    ret a;
-  }
-  ret b;
-}
-
-// Smaller of two `f64` values.
-pub fun min_f64(f64 a, f64 b) f64 {
-  if a < b {
-    ret a;
-  }
-  ret b;
-}
-
-// Larger of two `f64` values.
-pub fun max_f64(f64 a, f64 b) f64 {
-  if a > b {
-    ret a;
-  }
-  ret b;
-}
-
 // Linearly interpolate between `a` and `b` by factor `t`, in single
 // precision.
 pub fun lerp_f32(f32 a, f32 b, f32 t) f32 {
   ret a + (b - a) * t;
-}
-
-// Smaller of two decimals.
-pub fun min_dec(dec a, dec b) dec {
-  if a < b {
-    ret a;
-  }
-  ret b;
-}
-
-// Larger of two decimals.
-pub fun max_dec(dec a, dec b) dec {
-  if a > b {
-    ret a;
-  }
-  ret b;
 }
 
 // Clamp a number, decimal or f32 to `[lo, hi]`.
@@ -483,9 +432,10 @@ test "abs, sign, min, max and clamp" {
   assert sign(-9) == -1 && sign(0) == 0 && sign(9) == 1, "expected -1, 0 or 1";
   assert sign_of(-1) == Sign.Negative && sign_of(0) == Sign.Zero &&
     sign_of(1.5) == Sign.Positive, "expected the typed sign";
-  assert min_num(2, 5) == 2 && min_num(5, 2) == 2 && max_num(2, 5) == 5 && max_num(5, 2) == 5, "expected the smaller and larger number";
-  assert min_dec(0.5, 1.5) == 0.5 && min_dec(1.5, 0.5) == 0.5 &&
-    max_dec(0.5, 1.5) == 1.5 && max_dec(1.5, 0.5) == 1.5, "expected the smaller and larger decimal";
+  assert min(2, 5) == 2 && min(5, 2) == 2 && max(2, 5) == 5 && max(5, 2) == 5, "expected the smaller and larger number";
+  dec half = 0.5;
+  dec more = 1.5;
+  assert min(half, more) == 0.5 && max(half, more) == 1.5, "expected the smaller and larger decimal";
   assert clamp(15, 0, 10) == 10 && clamp(-5, 0, 10) == 0 && clamp(5, 0, 10) == 5, "expected a value held inside its range";
 }
 
@@ -525,7 +475,9 @@ test "single-precision math stays in f32" {
   assert pow_f32(2.0, 10.0) == 1024.0, "expected pow in f32";
   assert floor_f32(2.7) == 2.0 && ceil_f32(2.1) == 3.0, "expected floor and ceil";
   assert lerp_f32(0.0, 10.0, 0.25) == 2.5, "expected lerp";
-  assert min_f32(1.5, -2.0) == -2.0 && max_f32(1.5, -2.0) == 1.5, "expected min and max";
+  f32 x = 1.5;
+  f32 y = -2.0;
+  assert min(x, y) == -2.0 && max(x, y) == 1.5, "expected min and max";
   assert abs(atan2_f32(1.0, 1.0) - 0.7853982) < 0.0001, "expected atan2";
 }
 
@@ -538,8 +490,12 @@ test "abs, sign and clamp take f32 too" {
   assert clamp(over, lo, hi) == 1, "expected an f32 clamped";
 }
 
-test "min_f64 and max_f64 pick the smaller and larger" {
+test "min and max take any number type" {
   f64 a = 0.25;
   f64 b = 1.5;
-  assert min_f64(a, b) == 0.25 && max_f64(a, b) == 1.5, "expected f64 min and max";
+  f32 c = -2;
+  f32 d = 3;
+  assert min(a, b) == 0.25 && max(a, b) == 1.5, "expected f64 min and max";
+  assert min(c, d) == -2 && max(c, d) == 3, "expected f32 min and max";
+  assert min(4, 9) == 4 && max(4, 9) == 9, "expected num min and max";
 }
