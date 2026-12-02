@@ -9,6 +9,7 @@
 use ..ast.ast;
 use ..lexer.token;
 use ..parser.import_resolver;
+use ..parser.private_names;
 use ..parser.datatype_defs;
 use std.string;
 use std.vec;
@@ -2201,7 +2202,8 @@ impl Analysis {
           // A function with no body declares something that exists
           // elsewhere, a C binding among them. Nothing here can be
           // deleted by not calling it, so there is nothing to report.
-          if !node.flags.is_public && f.has_name && f.has_body && !read.has(f.name) &&
+          if !node.flags.is_public && f.has_name && f.has_body &&
+            !_read_as_declared(&read, f.name, self.file) &&
             !equals(
             f.name,
             "main"
@@ -2214,7 +2216,7 @@ impl Analysis {
           }
         }
         .Compound(c) -> {
-          if !node.flags.is_public && !read.has(c.name) {
+          if !node.flags.is_public && !_read_as_declared(&read, c.name, self.file) {
             self.report(
               .UnusedCompound,
               format("unused compound '{str}'", c.name),
@@ -2223,7 +2225,8 @@ impl Analysis {
           }
         }
         .Variable(v) -> {
-          if v.is_const && !node.flags.is_public && !read.has(v.name) {
+          if v.is_const && !node.flags.is_public &&
+            !_read_as_declared(&read, v.name, self.file) {
             self.report(
               .UnusedVariable,
               format("unused constant '{str}'", v.name),
@@ -2343,6 +2346,40 @@ pub fun c_builtin_owner(str name) str {
     i = i + 1;
   }
   ret "";
+}
+
+// True when the program reads `name`, declared in `file`, either as
+// written or as the file-specific name it was given when another file
+// declares the same name publicly (`Input__netwalk` for a private `Input`
+// in netwalk.fn).
+fun _read_as_declared(Set<str>* read, str name, str file) flag {
+  if read.has(name) {
+    ret true;
+  }
+  str tag = file_tag_base(file);
+  str prefix = format("{str}__{str}", name, tag);
+  defer free(prefix);
+  defer free(tag);
+  Vec<str> names = read.keys();
+  defer names.free();
+  for r : names {
+    if starts_with(r, prefix) && _digits_from(r, len(prefix)) {
+      ret true;
+    }
+  }
+  ret false;
+}
+
+// True when everything in `s` from `start` on is a digit.
+fun _digits_from(str s, num start) flag {
+  num i = start;
+  for i < len(s) {
+    if s[i] < '0' || s[i] > '9' {
+      ret false;
+    }
+    i += 1;
+  }
+  ret true;
 }
 
 // True when any name the file reads is a C builtin the imported module

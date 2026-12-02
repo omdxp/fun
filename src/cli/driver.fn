@@ -5917,3 +5917,42 @@ test "a lint failure with a location leads with it" {
   defer free(plain);
   assert equals(plain, "a.fn: error: parse error in a.fn"), plain;
 }
+
+test "a private name another file also declares publicly is still seen as used" {
+  make_dir_all("fun-out/_lint_renamed");
+  str lib = "fun-out/_lint_renamed/lib.fn";
+  write_string(
+    lib,
+    "pub compound Input {\n  num key;\n}\n\npub fun press(Input i) num {\n  ret i.key;\n}\n"
+  );
+  defer remove_file(lib);
+  str used = "fun-out/_lint_renamed/used.fn";
+  write_string(
+    used,
+    "use lib;\n\ncompound Input {\n  num seq;\n}\n\nfun main() {\n  Input x = Input{seq = 1};\n  _ = x.seq;\n  _ = press;\n}\n"
+  );
+  defer remove_file(used);
+  str idle = "fun-out/_lint_renamed/idle.fn";
+  write_string(
+    idle,
+    "use lib;\n\ncompound Input {\n  num seq;\n}\n\nfun main() {\n  _ = press;\n}\n"
+  );
+  defer remove_file(idle);
+  let a = lint_paths(used);
+  let b = lint_paths(idle);
+  assert a.is_ok() && b.is_ok(), "expected both files to lint";
+  LintOutcome first = a.unwrap();
+  defer first.findings.free();
+  defer first.failures.free();
+  LintOutcome second = b.unwrap();
+  defer second.findings.free();
+  defer second.failures.free();
+  for f : first.findings {
+    assert !contains(f.message, "unused compound"), f.message;
+  }
+  flag flagged = false;
+  for f : second.findings {
+    flagged = flagged || contains(f.message, "unused compound 'Input'");
+  }
+  assert flagged, "expected a private Input nothing uses still reported";
+}
