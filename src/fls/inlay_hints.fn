@@ -17,6 +17,7 @@ use documents;
 use analysis;
 use positions;
 use symbols;
+use imports;
 use protocol;
 use ..lexer.token;
 use std.string;
@@ -24,6 +25,7 @@ use std.vec;
 use std.option;
 use std.ctype;
 use std.c.mem;
+use std.io;
 
 // Appends one type hint, `: type`, right after the name ending at byte
 // column `end_col` (0-indexed) of 0-indexed `line0`.
@@ -249,6 +251,27 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
         Vec<str> no_args;
         no_args.init(0);
         found = lookup_method(&program.nodes, type_name, callee_name, no_args);
+      } elif name_idx >= 2 {
+        // `m.min(...)` through a module alias: the module's own top-level
+        // function, renamed `m__min` when its name clashed in the merge.
+        Token qualifier = tokens.get(name_idx - 2);
+        if qualifier.type == .Identifier {
+          str alias_target = import_alias_target_from_tokens(
+            &tokens,
+            doc.path,
+            token_word(qualifier)
+          );
+          if !equals(alias_target, "") {
+            found = lookup_top_level(&program.nodes, callee_name);
+            if found.is_none() {
+              str renamed = format("{str}__{str}", token_word(qualifier), callee_name);
+              found = lookup_top_level(&program.nodes, renamed);
+              free(renamed);
+            }
+            is_method = false;
+            free(alias_target);
+          }
+        }
       }
     } else {
       found = lookup_top_level(&program.nodes, callee_name);
