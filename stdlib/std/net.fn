@@ -4,6 +4,9 @@ use std.string;
 use std.vec;
 use std.c.mem;
 use std.c.net;
+use std.c.udp;
+use std.option;
+use std.io;
 use std.channel;
 use std.thread_runtime;
 use std.result;
@@ -289,6 +292,143 @@ pub fun tcp_close(num fd) {
   close(fd);
 }
 
+// Switches a socket, such as a TCP connection, between waiting for data
+// and returning at once. A non-blocking read or write that would have
+// waited fails, and `socket_would_block()` says that was why. False when
+// the mode couldn't be changed.
+pub fun socket_set_nonblocking(num fd, flag on) flag {
+  ret __fun_socket_set_nonblocking(fd, on ? 1 : 0) == 0;
+}
+
+// True when the socket call that just failed did so only because it would
+// have had to wait: nothing to read yet, or no room to write.
+pub fun socket_would_block() flag {
+  ret __fun_socket_would_block() == 1;
+}
+
+// An IPv4 address and port, where a datagram goes or came from.
+pub compound NetAddr {
+  // The address in host byte order: 127.0.0.1 is 0x7F000001.
+  num ip;
+  num port;
+}
+
+// The address of `host` (a name, looked up, or dotted numbers) at `port`.
+pub fun net_addr(str host, num port) Result<NetAddr, Error> {
+  str resolved = __fun_resolve_host(host);
+  if resolved == nil {
+    ret err_kind(
+      .Io,
+      format("can't find the address of {str}", host),
+      NetAddr{ip = 0, port = 0}
+    );
+  }
+  num ip = inet_addr(resolved);
+  free(resolved);
+  ret .Ok(NetAddr{ip = ntohl(ip) & 0xFFFFFFFF, port = port});
+}
+
+impl NetAddr {
+  // Dotted numbers and port: "127.0.0.1:4000".
+  pub to_string() str {
+    ret format(
+      "{num}.{num}.{num}.{num}:{num}",
+      (self.ip >> 24) & 255,
+      (self.ip >> 16) & 255,
+      (self.ip >> 8) & 255,
+      self.ip & 255,
+      self.port
+    );
+  }
+
+  // True when `other` is the same address and port.
+  pub is(NetAddr other) flag {
+    ret self.ip == other.ip && self.port == other.port;
+  }
+}
+
+// One datagram received: how many bytes landed in the buffer, and who
+// sent it.
+pub compound Datagram {
+  num len;
+  NetAddr from;
+}
+
+// A UDP socket: datagrams sent to and received from any address, each
+// arriving whole or not at all, in no promised order.
+pub compound UdpSocket {
+  num fd;
+}
+
+// A UDP socket bound to `port` on every interface; 0 picks a free port,
+// which `port()` then reads.
+pub fun udp_bind(num port) Result<UdpSocket, Error> {
+  num fd = __fun_udp_open(port);
+  if fd < 0 {
+    ret err_kind(
+      .Io,
+      format("can't bind a UDP socket to port {num}", port),
+      UdpSocket{fd = -1}
+    );
+  }
+  ret .Ok(UdpSocket{fd = fd});
+}
+
+impl UdpSocket {
+  // The port it's bound to.
+  pub port() num {
+    ret tcp_local_port(self.fd);
+  }
+
+  // Makes `recv_from` return at once with nothing when no datagram is
+  // waiting, as a game loop wants; false when it couldn't.
+  pub set_nonblocking(flag on) flag {
+    ret socket_set_nonblocking(self.fd, on);
+  }
+
+  // Makes a waiting `recv_from` give up after `ms` milliseconds; 0 waits
+  // for ever. False when it couldn't.
+  pub set_timeout(num ms) flag {
+    ret __fun_socket_set_timeout(self.fd, ms) == 0;
+  }
+
+  // Sends the `len` bytes at `data` to `to` as one datagram; how many
+  // were sent.
+  pub send_to(NetAddr to, raw* data, num len) Result<num, Error> {
+    num n = __fun_udp_send_to(self.fd, data, len, to.ip, to.port);
+    if n == -2 {
+      ret err_kind(.Io, "the send would have waited", 0);
+    }
+    if n < 0 {
+      ret err_kind(.Io, format("can't send to {str}", to.to_string()), 0);
+    }
+    ret .Ok(n);
+  }
+
+  // Receives one datagram into the `cap` bytes at `buf`, or nothing when
+  // none is waiting (non-blocking) or the timeout passed. A datagram
+  // longer than `cap` is cut short.
+  pub recv_from(raw* buf, num cap) Result<Option<Datagram>, Error> {
+    num ip = 0;
+    num port = 0;
+    num n = __fun_udp_recv_from(self.fd, buf, cap, &ip, &port);
+    if n == -2 {
+      ret .Ok(.None);
+    }
+    if n < 0 {
+      ret err_kind(.Io, "can't receive a datagram", .None);
+    }
+    ret .Ok(.Some(Datagram{len = n, from = NetAddr{ip = ip, port = port}}));
+  }
+
+  pub close() {
+    if self.fd >= 0 {
+      close(self.fd);
+      self.fd = -1;
+    }
+  }
+}
+
 compound TcpRoundtripOffloadJob {
   num fd;
   str send_buf;
@@ -554,4 +694,56 @@ test "tcp_listen/tcp_connect/tcp_accept round-trip real bytes over loopback" {
   assert n == len(msg), "expected to read back as many bytes as were sent";
   buf[n] = '\0';
   assert equals(buf, msg), "expected the server to read exactly what the client sent";
+}
+
+test "UDP datagrams travel between two sockets, and an empty socket says so at once" {
+  let a_bound = udp_bind(0);
+  let b_bound = udp_bind(0);
+  assert a_bound.is_ok() && b_bound.is_ok(), "expected both sockets bound";
+  UdpSocket a = a_bound.unwrap();
+  defer a.close();
+  UdpSocket b = b_bound.unwrap();
+  defer b.close();
+  assert a.port() > 0 && a.port() != b.port(), "expected two free ports";
+  let to_b = net_addr("127.0.0.1", b.port());
+  assert to_b.is_ok(), "expected the loopback address";
+  assert equals(to_b.unwrap().to_string(), format("127.0.0.1:{num}", b.port())), to_b.unwrap()
+    .to_string();
+  u8[5] hello = [104, 0, 108, 108, 111];
+  let sent = a.send_to(to_b.unwrap(), &hello[0] as raw*, 5);
+  assert sent.is_ok() && sent.unwrap() == 5, "expected all 5 bytes sent";
+  assert b.set_timeout(2000), "expected a timeout set";
+  u8[16] buf = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  let got = b.recv_from(&buf[0] as raw*, 16);
+  assert got.is_ok() && got.unwrap().is_some(), "expected the datagram";
+  Datagram d = got.unwrap().unwrap();
+  assert d.len == 5 && buf[1] == 0 && buf[4] == 111, "expected every byte, the zero too";
+  assert d.from.port == a.port() && d.from.ip == 0x7F000001, d.from.to_string();
+  assert b.set_nonblocking(true), "expected non-blocking mode";
+  let none = b.recv_from(&buf[0] as raw*, 16);
+  assert none.is_ok() && none.unwrap().is_none(), "expected nothing waiting, at once";
+}
+
+test "an address that can't be found is an error" {
+  assert net_addr("no.such.host.invalid", 1).is_err(), "expected the lookup to fail";
+}
+
+test "a non-blocking TCP read with nothing to read fails at once and says it would block" {
+  num server = tcp_listen(0);
+  assert server >= 0, "expected a listening socket";
+  defer tcp_close(server);
+  num client = tcp_connect("127.0.0.1", tcp_local_port(server));
+  assert client >= 0, "expected a connection";
+  defer tcp_close(client);
+  num accepted = tcp_accept(server);
+  assert accepted >= 0, "expected the connection accepted";
+  defer tcp_close(accepted);
+  assert socket_set_nonblocking(client, true), "expected non-blocking mode";
+  str buf = "................";
+  str room = substr(buf, 0, 16);
+  defer free(room);
+  assert tcp_read(client, room, 16) < 0 && socket_would_block(), "expected an empty read to fail as would-block";
+  assert tcp_write(accepted, "ping", 4) == 4, "expected the reply written";
+  assert socket_set_nonblocking(client, false), "expected blocking mode back";
+  assert tcp_read(client, room, 16) == 4, "expected the bytes once they arrive";
 }

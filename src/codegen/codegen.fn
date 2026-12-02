@@ -23300,6 +23300,9 @@ impl Codegen {
       `}
       ``
     );
+    if program_uses_std_c_header(self.all_nodes, "udp.fn") {
+      self.emit_udp_runtime();
+    }
     // A non-fork program can still deadlock on a channel wait, and
     // `std/channel.fn` calls `__fun_wd_enter_wait`/`__fun_wd_leave_wait`
     // around every blocking wait, so these three symbols must always
@@ -23374,6 +23377,62 @@ impl Codegen {
   // which older C libraries keep apart from libc.
   // `__fun_file_mtime_ns`: when a file last changed, to the nanosecond
   // where the system keeps that (100 ns on Windows).
+  // Datagram sockets and non-blocking mode for `std.net`, over the socket
+  // headers the prelude already includes. A receive that would wait, or
+  // one that timed out, reports -2 rather than -1 so a game loop can tell
+  // "nothing yet" from a real failure.
+  emit_udp_runtime() {
+    self.state.write(
+      `#ifdef _WIN32
+      `#ifndef SIO_UDP_CONNRESET
+      `#define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+      `#endif
+      `#define __FUN_SOCK(fd) ((SOCKET)(uintptr_t)(fd))
+      `static inline int64_t __fun_socket_would_block(void) { int e = WSAGetLastError(); return (e == WSAEWOULDBLOCK || e == WSAETIMEDOUT || e == WSAECONNRESET) ? 1 : 0; }
+      `static inline int64_t __fun_socket_set_nonblocking(int64_t fd, int64_t on) { u_long mode = on ? 1 : 0; return ioctlsocket(__FUN_SOCK(fd), FIONBIO, &mode) == 0 ? 0 : -1; }
+      `#else
+      `#include <fcntl.h>
+      `#include <errno.h>
+      `#define __FUN_SOCK(fd) ((int)(fd))
+      `static inline int64_t __fun_socket_would_block(void) { return (errno == EAGAIN || errno == EWOULDBLOCK) ? 1 : 0; }
+      `static inline int64_t __fun_socket_set_nonblocking(int64_t fd, int64_t on) { int fl = fcntl((int)fd, F_GETFL, 0); if (fl < 0) return -1; fl = on ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK); return fcntl((int)fd, F_SETFL, fl) == 0 ? 0 : -1; }
+      `#endif
+      `static int64_t __fun_udp_open(int64_t port) {
+      `  int64_t fd = (int64_t)socket(AF_INET, SOCK_DGRAM, 0);
+      `  if (fd < 0) return -1;
+      `  struct sockaddr_in a; memset(&a, 0, sizeof a);
+      `  a.sin_family = AF_INET; a.sin_port = htons((unsigned short)port); a.sin_addr.s_addr = htonl(INADDR_ANY);
+      `  if (bind(__FUN_SOCK(fd), (struct sockaddr*)&a, sizeof a) != 0) { close(fd); return -1; }
+      `#ifdef _WIN32
+      `  BOOL off = FALSE; DWORD got = 0;
+      `  WSAIoctl(__FUN_SOCK(fd), SIO_UDP_CONNRESET, &off, sizeof off, NULL, 0, &got, NULL, NULL);
+      `#endif
+      `  return fd;
+      `}
+      `static int64_t __fun_udp_send_to(int64_t fd, const void* data, int64_t len, int64_t ip, int64_t port) {
+      `  struct sockaddr_in a; memset(&a, 0, sizeof a);
+      `  a.sin_family = AF_INET; a.sin_port = htons((unsigned short)port); a.sin_addr.s_addr = htonl((uint32_t)ip);
+      `  int64_t n = (int64_t)sendto(__FUN_SOCK(fd), (const char*)data, (int)len, 0, (struct sockaddr*)&a, sizeof a);
+      `  if (n < 0) return __fun_socket_would_block() ? -2 : -1;
+      `  return n;
+      `}
+      `static int64_t __fun_udp_recv_from(int64_t fd, void* buf, int64_t cap, int64_t* ip, int64_t* port) {
+      `  struct sockaddr_in a; memset(&a, 0, sizeof a);
+      `#ifdef _WIN32
+      `  int alen = (int)sizeof a;
+      `#else
+      `  socklen_t alen = (socklen_t)sizeof a;
+      `#endif
+      `  int64_t n = (int64_t)recvfrom(__FUN_SOCK(fd), (char*)buf, (int)cap, 0, (struct sockaddr*)&a, &alen);
+      `  if (n < 0) return __fun_socket_would_block() ? -2 : -1;
+      `  *ip = (int64_t)ntohl(a.sin_addr.s_addr);
+      `  *port = (int64_t)ntohs(a.sin_port);
+      `  return n;
+      `}
+      ``
+    );
+  }
+
   emit_filetime_runtime() {
     self.state.write(
       `#ifdef _WIN32
