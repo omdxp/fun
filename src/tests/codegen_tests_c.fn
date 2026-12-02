@@ -1734,6 +1734,29 @@ test "'{ptr}' skips Display even nested inside a raw (backtick) format string" {
   assert contains(out, "fmt_raw("), "expected the inner '{ptr}' (in a backtick-delimited format string) to skip Display too";
 }
 
+test "a pointer argument to println_fmt keeps its pointer type when MSVC hoists it" {
+  str src = `use std.io;
+  `use std.shapes;
+  `compound Point {
+  `  num x;
+  `}
+  `impl Point as Display {
+  `  pub to_string() str { ret "point"; }
+  `}
+  `fun main() num {
+  `  Point p;
+  `  p.x = 1;
+  `  println_fmt("{}", &p);
+  `  ret 0;
+  `}`;
+  str out = emit_c_with_imports_forcing_msvc(
+    src,
+    "ptr_arg_msvc_hoist",
+    "a pointer argument to println_fmt keeps its pointer type when MSVC hoists it"
+  );
+  assert contains(out, "Point* __fun_va_"), "expected the hoisted `&p` declared as the pointer it is";
+}
+
 test "'{ptr}' vs Display renders correctly at runtime" {
   str src = `use std.io;
   `use std.shapes;
