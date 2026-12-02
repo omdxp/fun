@@ -1,0 +1,40 @@
+// Two UDP sockets on this machine: one sends a datagram, the other echoes
+// it back, and a non-blocking receive with nothing waiting returns at once.
+
+use std.net;
+use std.io;
+use std.string;
+use std.option;
+use std.result;
+
+fun main() {
+  UdpSocket server = udp_bind(0).unwrap();
+  defer server.close();
+  UdpSocket client = udp_bind(0).unwrap();
+  defer client.close();
+  NetAddr to_server = net_addr("127.0.0.1", server.port()).unwrap();
+
+  str hello = "hello over udp";
+  _ = client.send_to(to_server, hello, len(hello)).unwrap();
+
+  server.set_timeout(2000);
+  str room = substr("................................", 0, 32);
+  defer free(room);
+  Datagram got = server.recv_from(room, 32).unwrap().unwrap();
+  str text = substr(room, 0, got.len);
+  defer free(text);
+  println(format("server got {num} bytes: {str}", got.len, text));
+  _ = server.send_to(got.from, room, got.len).unwrap();
+
+  client.set_timeout(2000);
+  Datagram echoed = client.recv_from(room, 32).unwrap().unwrap();
+  println(format("client got the echo back: {flag}", echoed.from.is(to_server)));
+
+  client.set_nonblocking(true);
+  println(
+    format(
+      "nothing else waiting: {flag}",
+      client.recv_from(room, 32).unwrap().is_none()
+    )
+  );
+}

@@ -668,4 +668,12 @@ quick orientation.
 - `std.sys`: environment and process helpers (`env`/`env_or`/`set_env`/
   `clear_env`, `sys_exit`, `sys_abort`, `sys_system`).
 - `std.net`: URL parsing and pure Fun TCP/HTTP helpers, cross-platform
-  (POSIX sockets and Winsock2).
+  (POSIX sockets and Winsock2). UDP too: `udp_bind(port)` gives a
+  `UdpSocket` whose `send_to(addr, data, len)` sends one datagram to a
+  `NetAddr` (`net_addr(host, port)`), and whose `recv_from(buf, cap)`
+  returns `Option<Datagram>` (its length and sender), nothing when none is
+  waiting. `set_nonblocking(true)` makes a receive return at once, as a
+  game loop wants, and `set_timeout(ms)` bounds a waiting one. Any socket,
+  TCP included, can go non-blocking with `socket_set_nonblocking(fd, on)`;
+  after a read or write fails, `socket_would_block()` says whether it only
+  would have waited.

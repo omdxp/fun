@@ -1,0 +1,24 @@
+// Datagram sockets backing `std.net`'s `UdpSocket`. The compiler emits
+// each of these into the prelude of any program that imports this module.
+// Use `std.net` rather than calling these directly.
+
+// A datagram socket bound to `port` on every interface (0 picks a free
+// one), or -1.
+pub fun __fun_udp_open(num port) num;
+
+// Sends `len` bytes at `data` to the IPv4 address `ip` (host byte order)
+// and `port`. The bytes sent, -2 when it would wait, or -1.
+pub fun __fun_udp_send_to(num fd, raw* data, num len, num ip, num port) num;
+
+// Receives one datagram into `buf`, writing where it came from to `ip`
+// (host byte order) and `port`. Its length, -2 when none is waiting or the
+// wait timed out, or -1.
+pub fun __fun_udp_recv_from(num fd, raw* buf, num cap, num* ip, num* port) num;
+
+// Switches a socket between waiting (`on` 0) and returning at once (`on`
+// 1). 0 on success, -1 on failure.
+pub fun __fun_socket_set_nonblocking(num fd, num on) num;
+
+// 1 when the socket call that just failed did so only because it would
+// have had to wait, 0 otherwise.
+pub fun __fun_socket_would_block() num;
