@@ -3892,3 +3892,21 @@ test "an array literal passed to a call inside a closure declared by let is a co
   assert_emits(src, "show((char*[]){", "the closure's array literal argument");
   assert_not_emits(src, "show({", "a bare brace list in the closure's call");
 }
+
+test "a generic's type comes from a typed argument over a literal beside it" {
+  str src = `fun pick<T: num | f32 | f64>(T a, T b) T {
+  `  ret a < b ? a : b;
+  `}
+  `fun main() {
+  `  f32 dt = 0.25;
+  `  f64 wide = 2.5;
+  `  f32 x = pick(1, 2 * dt);
+  `  f32 y = pick(2 * dt, 1);
+  `  f64 z = pick(dt as f64, wide);
+  `  _ = x + y;
+  `  _ = z;
+  `}`;
+  assert_emits(src, "pick__f32(1, (2 * dt))", "a literal giving way to the f32 after it");
+  assert_emits(src, "pick__f32((2 * dt), 1)", "a literal giving way to the f32 before it");
+  assert_not_emits(src, "pick__num(", "an integer instantiation for f32 arguments");
+}
