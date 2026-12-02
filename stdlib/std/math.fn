@@ -190,16 +190,16 @@ pub fun copysign_dec(dec x, dec y) dec {
   ret cmath.copysign(x, y);
 }
 
-// Absolute value of a number or decimal.
-pub fun abs<T: num | dec>(T x) T {
+// Absolute value of a number, decimal or f32.
+pub fun abs<T: num | dec | f32>(T x) T {
   if x < 0 {
     ret -x;
   }
   ret x;
 }
 
-// Sign of a number or decimal as `-1`, `0`, or `1`.
-pub fun sign<T: num | dec>(T x) T {
+// Sign of a number, decimal or f32 as `-1`, `0`, or `1`.
+pub fun sign<T: num | dec | f32>(T x) T {
   if x < 0 {
     ret -1;
   }
@@ -365,8 +365,8 @@ pub fun max_dec(dec a, dec b) dec {
   ret b;
 }
 
-// Clamp a number or decimal to `[lo, hi]`.
-pub fun clamp<T: num | dec>(T x, T lo, T hi) T {
+// Clamp a number, decimal or f32 to `[lo, hi]`.
+pub fun clamp<T: num | dec | f32>(T x, T lo, T hi) T {
   if x < lo {
     ret lo;
   }
@@ -511,4 +511,13 @@ test "single-precision math stays in f32" {
   assert lerp_f32(0.0, 10.0, 0.25) == 2.5, "expected lerp";
   assert min_f32(1.5, -2.0) == -2.0 && max_f32(1.5, -2.0) == 1.5, "expected min and max";
   assert abs(atan2_f32(1.0, 1.0) - 0.7853982) < 0.0001, "expected atan2";
+}
+
+test "abs, sign and clamp take f32 too" {
+  f32 x = -2.5;
+  assert abs(x) == 2.5 && sign(x) == -1, "expected f32 magnitude and sign";
+  f32 lo = 0;
+  f32 hi = 1;
+  f32 over = 3;
+  assert clamp(over, lo, hi) == 1, "expected an f32 clamped";
 }
