@@ -661,6 +661,11 @@ quick orientation.
   lane-wise operators, comparison masks and `select`, plus bulk
   `add_f32`/`mul_f32`/`scale_f32`/`sum_f32`/`dot_f32` over arrays. SSE2 on
   x86, NEON on ARM, plain loops elsewhere, with the same results on each.
+- `std.bytes`: `ByteWriter` packs numbers, floats and strings into bytes
+  (`put_u8`/`put_u16`/`put_u32`/`put_u64`, `put_f32`/`put_f64`,
+  `put_bytes`, `put_str`, little-endian, with `_be` variants), and
+  `ByteReader` reads them back in order. A read past the end returns 0 and
+  marks the reader failed, so a parser checks `ok()` once at the end.
 - `std.dynlib`: loads shared libraries while a program runs:
   `library_open`/`library_open_any`, `symbol` to look up a function's
   address (convert it with `as fun(...) R` to call it), and `close`.
