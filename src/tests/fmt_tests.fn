@@ -427,8 +427,8 @@ test "wraps an over-long sum at its own operators, not inside a call within it" 
   `  ret (v.get(t * 3) as num) * 7 + (v.get(t * 3 + 1) as num) * 13 + (v.get(t * 3 + 2) as num) * 31 - 1;
   `}`;
   str got = format_source(src, "t.fn").unwrap();
-  assert contains(got, "(v.get(t * 3) as num) * 7 + (v.get(t * 3 + 1) as num) * 13 +\n"), "expected the break after a `+`";
-  assert contains(got, "    (v.get(t * 3 + 2) as num) * 31 - 1;"), "expected the last terms on a continuation line";
+  // Filled up to the width, the break after an operator.
+  assert contains(got, "(v.get(t * 3 + 2) as num) * 31 -\n    1;"), "expected the break after a `-`";
   assert !contains(got, "v.get(\n"), "expected no call broken apart to make room";
   // Formatting again changes nothing.
   str again = format_source(got, "t.fn").unwrap();
@@ -960,4 +960,55 @@ test "a cast to a pointer type keeps its star in a call's arguments" {
   str got = format_source(src, "t.fn").unwrap();
   assert contains(got, "g(p as u8*, 1);"), "expected a builtin pointer cast written as one type";
   assert contains(got, "g(p as Foo*, 2);"), "expected a named pointer cast written as one type";
+}
+
+test "a chain inside parentheses wraps at its own operators, in one pass" {
+  str src = `fun f(str t, flag v) flag {
+  `  if v {
+  `    if v {
+  `      if v {
+  `        if v {
+  `          if v && (is_integer_type_name(t) || equals(t, "__let_infer__") || equals(t, "something_else") || equals(t, "x")) {
+  `            ret true;
+  `          }
+  `        }
+  `      }
+  `    }
+  `  }
+  `  ret false;
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  assert contains(got, "\"something_else\") ||\n"), "expected the break at a `||` inside the parentheses";
+  assert !contains(got, "equals(\n"), "expected no call broken apart to make room";
+  str again = format_source(got, "t.fn").unwrap();
+  assert equals(again, got), "expected one pass to be enough";
+}
+
+test "a method chain its author broke keeps its indent even when it would fit" {
+  str src = `fun main() {
+  `  j.warn_r("cache miss")
+  `    .str_field("key", "user:42")
+  `    .emit();
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  assert contains(got, "\n    .str_field(\"key\", \"user:42\")\n    .emit();"), "expected each call indented under the chain's start";
+}
+
+test "a fit arm exactly as wide as the limit stays on one line, one wider breaks" {
+  str fits = `fun f(num op) flag {
+  `  fit op {
+  `    6 -> { ret equals_aaa(op, "<") || equals_a(op, ">") || equals_a(op, "<=") || equals(op, ">="); }
+  `    _ -> { ret false; }
+  `  }
+  `}`;
+  str got = format_source(fits, "t.fn").unwrap();
+  assert contains(got, `">="); }`), "expected the 100-column arm kept on one line";
+  str wide = `fun f(num op) flag {
+  `  fit op {
+  `    6 -> { ret equals_aaaa(op, "<") || equals_a(op, ">") || equals_a(op, "<=") || equals(op, ">="); }
+  `    _ -> { ret false; }
+  `  }
+  `}`;
+  str broke = format_source(wide, "t.fn").unwrap();
+  assert contains(broke, "6 -> {\n"), "expected the 101-column arm broken";
 }

@@ -1623,9 +1623,10 @@ impl ParseState {
     for i < self.tokens.len {
       let t = self.tokens.get(i);
       i = i + 1;
-      if !(token_is_keyword(t, "compound") || token_is_keyword(t, "enum") || token_is_keyword(
-        t,
-        "shape"
+      if !(token_is_keyword(t, "compound") || token_is_keyword(t, "enum") ||
+        token_is_keyword(
+          t,
+          "shape"
       )) {
         continue;
       }
@@ -7143,9 +7144,10 @@ impl Parser {
 
     let open_paren_tok = self.state.token_peek_next();
     if open_paren_tok.is_some() &&
-      (token_is_symbol(open_paren_tok.unwrap(), '(') || token_is_operator(
-      open_paren_tok.unwrap(),
-      "("
+      (token_is_symbol(open_paren_tok.unwrap(), '(') ||
+      token_is_operator(
+        open_paren_tok.unwrap(),
+        "("
     )) {
       self.state.token_next();
       for true {
@@ -10374,9 +10376,7 @@ test "parse_node_move_right_left_to_left rotates a call/comma-shaped pair" {
         .Expression(le) -> {
           assert equals(le.op, "()"), "expected the new left op to stay '()'";
           fit le.right.kind {
-            .Identifier(s) -> {
-              assert equals(s, "x"), "expected the new left's right to be 'x'";
-            }
+            .Identifier(s) -> { assert equals(s, "x"), "expected the new left's right to be 'x'"; }
             _ -> { panic("expected Identifier 'x'"); }
           }
         }
@@ -10486,9 +10486,7 @@ test "parse_expressionable_root respects operator precedence (a * b + c)" {
         _ -> { panic("expected Identifier 'c'"); }
       }
       fit e.left.kind {
-        .Expression(le) -> {
-          assert equals(le.op, "*"), "expected the left child's op to be '*'";
-        }
+        .Expression(le) -> { assert equals(le.op, "*"), "expected the left child's op to be '*'"; }
         _ -> { panic("expected the left child to be an Expression"); }
       }
     }
@@ -10515,9 +10513,7 @@ test "parse_expressionable_root respects operator precedence (a + b * c)" {
         _ -> { panic("expected Identifier 'a'"); }
       }
       fit e.right.kind {
-        .Expression(re) -> {
-          assert equals(re.op, "*"), "expected the right child's op to be '*'";
-        }
+        .Expression(re) -> { assert equals(re.op, "*"), "expected the right child's op to be '*'"; }
         _ -> { panic("expected the right child to be an Expression"); }
       }
     }
@@ -10585,9 +10581,7 @@ test "parse_expressionable_root chains a ternary right-associatively (a ? b : c 
       fit outer.else_val.kind {
         .Ternary(inner) -> {
           fit inner.cond.kind {
-            .Identifier(s) -> {
-              assert equals(s, "c"), "expected the inner condition to be 'c'";
-            }
+            .Identifier(s) -> { assert equals(s, "c"), "expected the inner condition to be 'c'"; }
             _ -> { panic("expected the inner condition to be Identifier 'c'"); }
           }
         }
@@ -10842,9 +10836,7 @@ test "parse_expressionable_root parses chained indexing after a call" {
     .Expression(e) -> {
       assert equals(e.op, "[]"), "expected the outer op to be '[]'";
       fit e.left.kind {
-        .Expression(call) -> {
-          assert equals(call.op, "()"), "expected the receiver to be a call";
-        }
+        .Expression(call) -> { assert equals(call.op, "()"), "expected the receiver to be a call"; }
         _ -> { panic("expected an Expression call as the receiver"); }
       }
     }
@@ -11153,9 +11145,7 @@ test "a postfix propagation binds tighter than a prefix operator, for all four s
   assert p2.parse_expressionable_root().is_none(), "expected '(*a)?' to parse";
   let top2 = st2.nodes.get(st2.nodes.len - 1);
   fit top2.kind {
-    .Unary(u2) -> {
-      assert equals(u2.op, "?"), "expected the outer node to be the propagation";
-    }
+    .Unary(u2) -> { assert equals(u2.op, "?"), "expected the outer node to be the propagation"; }
     _ -> { panic("expected a Unary node"); }
   }
 }
@@ -11266,9 +11256,7 @@ test "'self.half()?' propagates the whole method-call chain, not just 'half()'" 
             .Expression(dot_e) -> {
               assert equals(dot_e.op, "."), "expected the call's own left to be 'self.half'";
               fit dot_e.left.kind {
-                .Identifier(s) -> {
-                  assert equals(s, "self"), "expected 'self' as the receiver";
-                }
+                .Identifier(s) -> { assert equals(s, "self"), "expected 'self' as the receiver"; }
                 _ -> { panic("expected 'self' as the '.' left side"); }
               }
               fit dot_e.right.kind {
@@ -11310,9 +11298,7 @@ test "parse_expressionable_root parses a unary operand followed by a binary cont
         .Unary(u) -> {
           assert equals(u.op, "-"), "expected the left side to be unary '-'";
           fit u.operand.kind {
-            .Identifier(s) -> {
-              assert equals(s, "a"), "expected the unary's operand to be 'a'";
-            }
+            .Identifier(s) -> { assert equals(s, "a"), "expected the unary's operand to be 'a'"; }
             _ -> { panic("expected Identifier 'a'"); }
           }
         }
@@ -11749,9 +11735,7 @@ test "parse_body parses a body mixing let, ret, and assert statements" {
       let s1 = b.statements.get(1);
       let s2 = b.statements.get(2);
       fit s0.kind {
-        .Variable(v) -> {
-          assert equals(v.name, "x"), "expected first statement to declare 'x'";
-        }
+        .Variable(v) -> { assert equals(v.name, "x"), "expected first statement to declare 'x'"; }
         _ -> { panic("expected a Variable statement"); }
       }
       fit s1.kind {
@@ -12465,9 +12449,7 @@ test "parse_top_level_declaration dispatches 'als' and 'pub als'" {
   assert p.parse_top_level_declaration().is_none(), "expected 'pub als B' to parse";
   assert st.nodes.len == 2, "expected 2 top-level nodes";
   fit st.nodes.get(0).kind {
-    .TypeAlias(a) -> {
-      assert !st.nodes.get(0).flags.is_public, "expected 'A' not public";
-    }
+    .TypeAlias(a) -> { assert !st.nodes.get(0).flags.is_public, "expected 'A' not public"; }
     _ -> { panic("expected a TypeAlias node"); }
   }
   fit st.nodes.get(1).kind {
@@ -12517,15 +12499,11 @@ test "parse parses multiple top-level function declarations" {
   assert p.parse().is_none(), "expected the whole file to parse";
   assert st.nodes.len == 2, "expected 2 top-level nodes";
   fit st.nodes.get(0).kind {
-    .Function(f) -> {
-      assert equals(f.name, "add"), "expected the first function to be 'add'";
-    }
+    .Function(f) -> { assert equals(f.name, "add"), "expected the first function to be 'add'"; }
     _ -> { panic("expected a Function node"); }
   }
   fit st.nodes.get(1).kind {
-    .Function(f) -> {
-      assert equals(f.name, "main"), "expected the second function to be 'main'";
-    }
+    .Function(f) -> { assert equals(f.name, "main"), "expected the second function to be 'main'"; }
     _ -> { panic("expected a Function node"); }
   }
 }
@@ -12629,9 +12607,7 @@ test "parse_import parses leading '..' parent-traversal segments" {
   assert p.parse_import().is_none(), "expected 'use ..lexer.token;' to parse";
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
-    .Import(impn) -> {
-      assert equals(impn.path, "..lexer.token"), "expected path '..lexer.token'";
-    }
+    .Import(impn) -> { assert equals(impn.path, "..lexer.token"), "expected path '..lexer.token'"; }
     _ -> { panic("expected an Import node"); }
   }
 }
@@ -12991,9 +12967,7 @@ test "parse_defer_statement parses a deferred block" {
   fit top.kind {
     .StatementDefer(body) -> {
       fit body.kind {
-        .Body(bn) -> {
-          assert bn.statements.len == 1, "expected 1 statement in the deferred body";
-        }
+        .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the deferred body"; }
         _ -> { panic("expected a Body node"); }
       }
     }
@@ -13136,9 +13110,7 @@ test "parse_fork_statement parses a fire-and-forget spawn" {
   fit top.kind {
     .StatementFork(expr) -> {
       fit expr.kind {
-        .Expression(e) -> {
-          assert equals(e.op, "()"), "expected the forked expr to be a call";
-        }
+        .Expression(e) -> { assert equals(e.op, "()"), "expected the forked expr to be a call"; }
         _ -> { panic("expected an Expression call"); }
       }
     }

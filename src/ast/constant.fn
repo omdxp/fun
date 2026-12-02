@@ -1,0 +1,129 @@
+// Folding integer constant expressions: the value an expression is known
+// to hold when it's written out of integer literals and named constants,
+// such as an array's size (`u32[COUNT + 1]`) or a constant defined from
+// others (`const num TOTAL = BASE * 2;`). Shared by the checker and
+// codegen, so both agree on what counts as constant.
+
+use ast;
+use std.map;
+use std.option;
+use std.string;
+
+// How many named constants deep a value is followed before giving up,
+// which also stops a constant defined in terms of itself.
+const num CONSTANT_DEPTH = 64;
+
+// The value of `node`, with `consts` (when not nil) giving the value
+// expression of each named constant. `.None` when any part isn't a known
+// integer, or the arithmetic has no answer (a division by zero, a
+// negative shift).
+pub fun constant_int(Node* node, Map<str, Node*>* consts) Option<num> {
+  ret constant_at(node, consts, 0);
+}
+
+fun constant_at(Node* node, Map<str, Node*>* consts, num depth) Option<num> {
+  if node == nil || depth > CONSTANT_DEPTH {
+    ret .None;
+  }
+  fit node.kind {
+    .Number(data) -> {
+      fit data {
+        .Num(v) -> { ret .Some(v); }
+        _ -> {}
+      }
+    }
+    .Identifier(name) -> {
+      if consts == nil {
+        ret .None;
+      }
+      let value = consts.at(name);
+      if value.is_none() {
+        ret .None;
+      }
+      ret constant_at(value.unwrap(), consts, depth + 1);
+    }
+    .ExpressionParenthesis(inner) -> { ret constant_at(inner, consts, depth); }
+    .Bracket(inner) -> { ret constant_at(inner, consts, depth); }
+    .Unary(u) -> {
+      let operand = constant_at(u.operand, consts, depth);
+      if operand.is_none() {
+        ret .None;
+      }
+      num v = operand.unwrap();
+      if equals(u.op, "-") {
+        ret .Some(0 - v);
+      }
+      if equals(u.op, "+") {
+        ret .Some(v);
+      }
+      if equals(u.op, "~") {
+        ret .Some(~v);
+      }
+      ret .None;
+    }
+    .Expression(e) -> {
+      if !e.has_left || !e.has_right {
+        ret .None;
+      }
+      let left = constant_at(e.left, consts, depth);
+      if left.is_none() {
+        ret .None;
+      }
+      let right = constant_at(e.right, consts, depth);
+      if right.is_none() {
+        ret .None;
+      }
+      ret apply_operator(e.op, left.unwrap(), right.unwrap());
+    }
+    _ -> {}
+  }
+  ret .None;
+}
+
+// `l op r`, or `.None` when `op` isn't integer arithmetic or has no
+// answer for these values.
+fun apply_operator(str op, num l, num r) Option<num> {
+  if equals(op, "+") {
+    ret .Some(l + r);
+  }
+  if equals(op, "-") {
+    ret .Some(l - r);
+  }
+  if equals(op, "*") {
+    ret .Some(l * r);
+  }
+  if equals(op, "/") {
+    if r == 0 {
+      ret .None;
+    }
+    ret .Some(l / r);
+  }
+  if equals(op, "%") {
+    if r == 0 {
+      ret .None;
+    }
+    ret .Some(l % r);
+  }
+  if equals(op, "<<") {
+    if r < 0 || r > 62 {
+      ret .None;
+    }
+    ret .Some(l << r);
+  }
+  if equals(op, ">>") {
+    if r < 0 || r > 63 {
+      ret .None;
+    }
+    ret .Some(l >> r);
+  }
+  if equals(op, "&") {
+    ret .Some(l & r);
+  }
+  if equals(op, "|") {
+    ret .Some(l | r);
+  }
+  if equals(op, "^") {
+    ret .Some(l ^ r);
+  }
+  ret .None;
+}

@@ -1725,7 +1725,9 @@ pub fun is_c_keyword(str name) flag {
     "enum", "extern", "float", "for", "goto", "if", "int", "long", "register", "return", "short",
     "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
     "volatile", "while", "inline", "restrict", "_Bool", "_Complex", "_Imaginary", "_Alignas",
-    "_Alignof", "_Atomic", "_Generic", "_Noreturn", "_Static_assert", "_Thread_local" -> { ret true; }
+    "_Alignof", "_Atomic", "_Generic", "_Noreturn", "_Static_assert", "_Thread_local" -> {
+      ret true;
+    }
     _ -> { ret false; }
   }
 }
@@ -1943,9 +1945,7 @@ pub fun node_clone(Node n) Node {
       }
       c.kind = .Import(ci);
     }
-    .ExpressionParenthesis(inner) -> {
-      c.kind = .ExpressionParenthesis(node_clone_ptr(inner));
-    }
+    .ExpressionParenthesis(inner) -> { c.kind = .ExpressionParenthesis(node_clone_ptr(inner)); }
     .Panic(inner) -> { c.kind = .Panic(node_clone_ptr(inner)); }
     .Expression(e) -> {
       ExprNode ce = e;

@@ -1403,7 +1403,7 @@ test "[build.<os>] settings are added to [build] on that OS only" {
     `[build.windows]
     `links = ["opengl32", "gdi32", "winmm"]`
   )
-  .unwrap();
+    .unwrap();
 
   BuildSettings mac = build_for_host(&m, "macos");
   assert mac.links.len == 1 && mac.lib_dirs.len == 1 && mac.os_main_thread, "expected the macOS table added on";
@@ -1454,7 +1454,7 @@ test "[build] c_runtime takes static or dll, and [build.windows] overrides it" {
     `[build.windows]
     `c_runtime = "dll"`
   )
-  .unwrap();
+    .unwrap();
   assert equals(build_for_host(&m, "windows").c_runtime, "dll"), "expected the Windows table's runtime";
   assert equals(build_for_host(&m, "linux").c_runtime, "static"), "expected the base runtime elsewhere";
   let bad = parse_manifest(`[package]

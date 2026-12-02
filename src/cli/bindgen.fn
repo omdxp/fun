@@ -369,9 +369,7 @@ fun binary_op_at_level(str op, num level) flag {
     3 -> { ret equals(op, "^"); }
     4 -> { ret equals(op, "&"); }
     5 -> { ret equals(op, "==") || equals(op, "!="); }
-    6 -> {
-      ret equals(op, "<") || equals(op, ">") || equals(op, "<=") || equals(op, ">=");
-    }
+    6 -> { ret equals(op, "<") || equals(op, ">") || equals(op, "<=") || equals(op, ">="); }
     7 -> { ret equals(op, "<<") || equals(op, ">>"); }
     8 -> { ret equals(op, "+") || equals(op, "-"); }
     9 -> { ret equals(op, "*") || equals(op, "/") || equals(op, "%"); }
@@ -1241,10 +1239,8 @@ fun parse_header(str src, Vec<str>* defines) Result<Header, str> {
 // constant number; false for any other macro.
 fun macro_constant(
   Macro* m,
-  Map<str,
-  Macro>* macros,
-  Map<str,
-  num>* names,
+  Map<str, Macro>* macros,
+  Map<str, num>* names,
   Decl* c
 ) flag {
   Vec<CTok> body;

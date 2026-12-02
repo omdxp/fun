@@ -214,8 +214,7 @@ fun _substitute_params(
 // another round is still needed.
 fun _expand_dtype(
   DataType* dt,
-  Map<str,
-  _ResolvedAlias>* resolved,
+  Map<str, _ResolvedAlias>* resolved,
   flag* saw_unresolved
 ) {
   if dt == nil {
@@ -425,8 +424,7 @@ fun _expand_program(Vec<Node>* nodes, Map<str, _ResolvedAlias>* resolved) {
 
 fun _expand_function_shaped(
   FunctionNode* f,
-  Map<str,
-  _ResolvedAlias>* resolved,
+  Map<str, _ResolvedAlias>* resolved,
   flag* unused
 ) {
   if f.has_rtype {
