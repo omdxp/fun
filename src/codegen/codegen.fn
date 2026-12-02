@@ -8766,6 +8766,16 @@ impl Codegen {
           str va_c_type = "int64_t";
           if va_type_opt.is_some() {
             va_c_type = _vararg_c_type(map_type_to_c(va_type_opt.unwrap()));
+          } else {
+            // A pointer with no bare type name of its own (`&p`) is
+            // declared as the pointer it is, not as a number.
+            let va_dt = self.infer_arg_dtype(va_arg);
+            if va_dt.is_some() && dtype_is_pointer(va_dt.unwrap()) {
+              let va_text = self._c_type_text(va_dt.unwrap());
+              if va_text.is_some() {
+                va_c_type = va_text.unwrap();
+              }
+            }
           }
           if equals(va_c_type, "void") {
             va_c_type = "void*";
@@ -9078,10 +9088,11 @@ impl Codegen {
               self.state.write("c");
             } elif equals(ctype_for_tag, "uint64_t") {
               self.state.write("u");
-            } elif equals(ctype_for_tag, "void*") {
+            } elif ends_with(ctype_for_tag, "*") {
               // `void*` is produced by force-raw (`{ptr}`/`{raw}`) slots and
-              // by the `void` → `void*` coercion above; both cases pass a raw
-              // pointer, so the `'p'` tag (→ `fmt_raw`) is correct.
+              // by the `void` → `void*` coercion above, and any other pointer
+              // is one too: all pass a raw pointer, so the `'p'` tag (→
+              // `fmt_raw`) is correct, the same as `__fun_tag`'s default.
               self.state.write("p");
             } else {
               self.state.write("n");
@@ -19603,9 +19614,7 @@ impl Codegen {
         if equals(u.op, "!") {
           ret .Some("flag");
         }
-        // `&x` points at `x`: the bare name is `x`'s own, its pointer-ness
-        // told apart by `infer_arg_is_pointer`.
-        if equals(u.op, "-") || equals(u.op, "+") || equals(u.op, "~") || equals(u.op, "&") {
+        if equals(u.op, "-") || equals(u.op, "+") || equals(u.op, "~") {
           ret self.infer_arg_type_name(u.operand);
         }
         // A pointer dereference `*ptr` infers the pointee's type by
@@ -20554,6 +20563,18 @@ impl Codegen {
                       ai < args.len {
                       let arg_node = args.get(ai);
                       let inferred = self.infer_arg_type_name(arg_node);
+                      // `&x` names no type of its own here; it points at
+                      // `x`'s, its pointer-ness read separately below.
+                      if inferred.is_none() {
+                        fit arg_node.kind {
+                          .Unary(au) -> {
+                            if equals(au.op, "&") && !au.is_left_operanded_unary {
+                              inferred = self.infer_arg_type_name(au.operand);
+                            }
+                          }
+                          _ -> {}
+                        }
+                      }
                       // Several arguments may bind the same param
                       // (`min(1, x)`): a typed one beats a literal, and
                       // among the same kind the wider number wins, as C's
