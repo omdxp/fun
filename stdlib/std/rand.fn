@@ -1,8 +1,11 @@
-// Simple PRNG.
+// A fast pseudo-random generator (xorshift64*): the same seed gives the
+// same sequence, and its numbers are evenly spread, which simulations and
+// games need. Not for anything secret.
 
 use std.vec;
 use std.result;
 use std.error;
+use std.io;
 
 // Pseudo-random number generator.
 pub compound Rand {
@@ -10,20 +13,29 @@ pub compound Rand {
   num state;
 }
 
-// Initializes a PRNG with the given seed.
+// Initializes a PRNG with the given seed; any seed, 0 included, works.
 pub fun rand_init(num seed) Rand {
   Rand r;
-  r.state = seed;
+  // The generator's state must never be 0, and nearby seeds should start
+  // far apart.
+  u64 mixed = (seed as u64) ^ (0x2545F4914F6CDD1D as u64);
+  if mixed == 0 {
+    mixed = 0x5851F42D4C957F2D as u64;
+  }
+  r.state = mixed as num;
   ret r;
 }
 
 impl Rand {
-  // Returns the next pseudo-random integer.
+  // Returns the next pseudo-random integer, from 0 up to 2^31 - 1.
   pub next() num {
-    let s = self.state % 32768;
-    s = (s * 1103 + 12345) % 32768;
-    self.state = s;
-    ret s;
+    u64 x = self.state as u64;
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    self.state = x as num;
+    u64 out = x * (0x2545F4914F6CDD1D as u64);
+    ret (out >> 33) as num;
   }
 
   // Returns a random integer in `[min, max]`. Returns `min` when
@@ -48,7 +60,7 @@ impl Rand {
   // Returns the next pseudo-random decimal in `[0, 1)`.
   pub next_dec() dec {
     dec v = self.next();
-    ret v / 32768;
+    ret v / 2147483648.0;
   }
 
   // Returns a random decimal in `[min, max)`.
@@ -115,4 +127,47 @@ pub fun rand_shuffle<T>(Rand* r, Vec<T>* v) {
     v.data[j] = tmp;
     i = i - 1;
   }
+}
+
+test "the same seed gives the same numbers, and different seeds differ" {
+  Rand a = rand_init(7);
+  Rand b = rand_init(7);
+  Rand c = rand_init(8);
+  flag differs = false;
+  num i = 0;
+  for i < 16 {
+    num x = a.next();
+    assert x == b.next(), "expected the same sequence from the same seed";
+    assert x >= 0 && x < 2147483648, format("expected 31 bits, got {num}", x);
+    differs = differs || x != c.next();
+    i += 1;
+  }
+  assert differs, "expected another seed to give another sequence";
+  Rand zero = rand_init(0);
+  assert zero.next() != zero.next(), "expected seed 0 to work";
+}
+
+test "chances and ranges come out evenly spread" {
+  Rand r = rand_init(12345);
+  num hits = 0;
+  num[10] buckets = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  num i = 0;
+  for i < 20000 {
+    if r.chance(0.3) {
+      hits += 1;
+    }
+    num v = r.range(0, 9);
+    assert v >= 0 && v <= 9, format("expected 0 to 9, got {num}", v);
+    buckets[v] += 1;
+    i += 1;
+  }
+  assert hits > 5600 && hits < 6400, format("expected about 30% of 20000, got {num}", hits);
+  for count : buckets {
+    assert count > 1800 && count < 2200, format(
+      "expected about 2000 in each tenth, got {num}",
+      count
+    );
+  }
+  dec d = r.next_dec();
+  assert d >= 0 && d < 1, "expected a decimal in [0, 1)";
 }
