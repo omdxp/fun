@@ -23174,6 +23174,9 @@ impl Codegen {
     if program_uses_std_c_header(self.all_nodes, "filetime.fn") {
       self.emit_filetime_runtime();
     }
+    if program_uses_std_c_header(self.all_nodes, "clock.fn") {
+      self.emit_clock_runtime();
+    }
     // `std.c.sys`'s `__fun_cpu_count` binding (behind `std.sys.cpu_count`),
     // always emitted like the atomic wrappers above rather than gated on
     // program contents, since worker-pool sizing (`fun test`'s parallel
@@ -23429,6 +23432,18 @@ impl Codegen {
       `  *port = (int64_t)ntohs(a.sin_port);
       `  return n;
       `}
+      ``
+    );
+  }
+
+  emit_clock_runtime() {
+    self.state.write(
+      `#ifdef _WIN32
+      `static inline int64_t __fun_monotonic_ns(void) { static LARGE_INTEGER f; LARGE_INTEGER c; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return (int64_t)(c.QuadPart / f.QuadPart) * 1000000000LL + (int64_t)((c.QuadPart % f.QuadPart) * 1000000000LL / f.QuadPart); }
+      `#else
+      `#include <time.h>
+      `static inline int64_t __fun_monotonic_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000LL + (int64_t)t.tv_nsec; }
+      `#endif
       ``
     );
   }

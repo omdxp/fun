@@ -1,11 +1,13 @@
 // Time helpers.
 
 use std.c.time;
+use std.c.clock;
 use std.c.mem;
 use std.c.string;
 use std.string;
 use std.result;
 use std.error;
+use std.io;
 
 // Timestamp wrapper (epoch seconds).
 pub compound Timestamp {
@@ -18,6 +20,18 @@ pub fun now() Timestamp {
   Timestamp t;
   t.epoch = time(nil);
   ret t;
+}
+
+// Nanoseconds on a clock that only moves forward, whatever happens to the
+// time of day: the difference of two readings is how long passed between
+// them. Not a date.
+pub fun monotonic_ns() num {
+  ret __fun_monotonic_ns();
+}
+
+// `monotonic_ns` in seconds, for timers and frame clocks.
+pub fun monotonic_seconds() f64 {
+  ret (__fun_monotonic_ns() as f64) / 1000000000.0;
 }
 
 // Suspends the calling thread for `seconds` whole seconds. Works on every
@@ -360,4 +374,16 @@ test "human-readable times come from ctime" {
   assert now_human(buf, 64) > 10, "expected the current human time";
   assert len(now_human_cstr()) > 10, "expected the current human time as a C string";
   free(buf);
+}
+
+test "the monotonic clock moves forward by about the time slept" {
+  num before = monotonic_ns();
+  f64 before_s = monotonic_seconds();
+  sleep_ms(20);
+  num passed = monotonic_ns() - before;
+  assert passed >= 15000000 && passed < 2000000000, format(
+    "expected about 20ms, got {num}ns",
+    passed
+  );
+  assert monotonic_seconds() - before_s >= 0.015, "expected seconds to move on too";
 }

@@ -654,6 +654,9 @@ quick orientation.
 - `std.shapes`: common shapes, `Sized`, `Display`, `Clearable`,
   `Iterator<T>`, and the generic conversion shapes `To<T>`/`From<T>`.
 - `std.time`, `std.rand`, `std.math`, `std.path`, `std.net`, and more.
+- `std.time`'s `monotonic_ns()` and `monotonic_seconds()` read a clock that
+  only moves forward, whatever the time of day does: subtract two readings
+  for how long passed, as timers, timeouts and frame clocks need.
 - `std.simd`: portable 128-bit vectors (`F32x4`, `F64x2`, `I32x4`) with
   lane-wise operators, comparison masks and `select`, plus bulk
   `add_f32`/`mul_f32`/`scale_f32`/`sum_f32`/`dot_f32` over arrays. SSE2 on

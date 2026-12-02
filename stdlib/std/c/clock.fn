@@ -1,0 +1,6 @@
+// A clock that only moves forward, backing `std.time.monotonic_ns`. The
+// compiler emits it into the prelude of any program that imports this
+// module.
+
+// Nanoseconds since some fixed moment, never going back.
+pub fun __fun_monotonic_ns() num;
