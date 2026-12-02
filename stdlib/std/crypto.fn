@@ -271,6 +271,99 @@ impl Ed25519PublicKey as Verifier {
   }
 }
 
+// An X25519 key pair, for two sides to agree on a secret over an open
+// channel: each sends the other its `public` value, and `x25519_shared`
+// gives both the same 32 bytes, which a key is then derived from.
+pub compound X25519Key {
+  u8[32] secret;
+  u8[32] public;
+}
+
+// A fresh X25519 key pair.
+pub fun x25519_generate() Result<X25519Key, Error> {
+  X25519Key k;
+  if __fun_x25519_generate(&k.secret[0], &k.public[0]) != 0 {
+    ret err_kind(.Unexpected, "x25519_generate: no key pair from the system", k);
+  }
+  ret .Ok(k);
+}
+
+// The 32 bytes `mine` shares with the side whose public value is the 32
+// bytes at `theirs`, into `out`. Use it to derive keys (with
+// `hmac_sha256_bytes`), not as a key itself. False when it failed.
+pub fun x25519_shared(X25519Key* mine, u8* theirs, u8* out) flag {
+  ret __fun_x25519_shared(&mine.secret[0], &mine.public[0], theirs, out) == 0;
+}
+
+// HMAC-SHA256 of the `data_len` bytes at `data` under the `key_len` bytes
+// at `key`, into the 32 bytes at `out`. False when it failed.
+pub fun hmac_sha256_bytes(u8* key, num key_len, u8* data, num data_len, u8* out) flag {
+  ret __fun_hmac_sha256_bytes(key, key_len, data, data_len, out) == 0;
+}
+
+// Fills the `n` bytes at `out` with cryptographically secure random
+// bytes. False when it failed.
+pub fun random_fill(u8* out, num n) flag {
+  ret __fun_random_fill(out, n) == 0;
+}
+
+// AES-256-GCM on raw bytes, its key set up once for many messages, as a
+// network connection needs. A sealed message is 16 bytes longer than the
+// original: the authentication tag. Each message under one key needs its
+// own 12-byte nonce; a counter is the usual one.
+pub compound AeadKey {
+  raw* handle;
+}
+
+// An AES-256-GCM key from the 32 bytes at `key`.
+pub fun aes256gcm_key(u8* key) Result<AeadKey, Error> {
+  raw* h = __fun_aead_new(key);
+  if h == nil {
+    ret err_kind(
+      .Unexpected,
+      "aes256gcm_key: the system refused the key",
+      AeadKey{handle = nil}
+    );
+  }
+  ret .Ok(AeadKey{handle = h});
+}
+
+impl AeadKey {
+  // Encrypts the `n` bytes at `data` into `out`, which takes `n` + 16,
+  // authenticating the `aad_len` bytes at `aad` as well. False when it
+  // failed.
+  pub seal(u8* nonce, u8* aad, num aad_len, u8* data, num n, u8* out) flag {
+    ret __fun_aead_seal(self.handle, nonce, aad, aad_len, data, n, out) == 0;
+  }
+
+  // Checks and decrypts the `n` bytes at `data`, sealed with `seal`, into
+  // `out`, which takes `n` - 16. False when anything was tampered with,
+  // `aad` included, or the key or nonce is wrong; `out` holds nothing
+  // meaningful then.
+  pub open(u8* nonce, u8* aad, num aad_len, u8* data, num n, u8* out) flag {
+    ret __fun_aead_open(self.handle, nonce, aad, aad_len, data, n, out) == 0;
+  }
+
+  pub free() {
+    if self.handle != nil {
+      __fun_aead_free(self.handle);
+      self.handle = nil;
+    }
+  }
+}
+
+fun hex_into(str hex, u8* out) {
+  num i = 0;
+  for i < len(hex) / 2 {
+    num hi = hex[i * 2] as num;
+    num lo = hex[i * 2 + 1] as num;
+    hi = hi >= 'a' as num ? hi - ('a' as num) + 10 : hi - ('0' as num);
+    lo = lo >= 'a' as num ? lo - ('a' as num) + 10 : lo - ('0' as num);
+    out[i] = (hi * 16 + lo) as u8;
+    i += 1;
+  }
+}
+
 test "sha256/sha512 match known test vectors, and streaming agrees with the one-shot form" {
   assert equals(
     sha256("hello world"),
@@ -354,4 +447,83 @@ test "Ed25519 signs and verifies, and rejects a wrong message or wrong key" {
   assert kp2.is_ok(), "expected a second key pair to generate fine too";
   Ed25519PublicKey other_pk = kp2.unwrap().1;
   assert !other_pk.verify("sign this message", sig), "expected a different key's public half to fail verification";
+}
+
+test "x25519 agrees with RFC 7748's test vector, and both sides agree with each other" {
+  X25519Key alice;
+  hex_into(
+    "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+    &alice.secret[0]
+  );
+  hex_into(
+    "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+    &alice.public[0]
+  );
+  u8[32] bob_public;
+  hex_into(
+    "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+    &bob_public[0]
+  );
+  u8[32] expected;
+  hex_into("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742", &expected[0]);
+  u8[32] shared;
+  assert x25519_shared(&alice, &bob_public[0], &shared[0]), "expected a shared secret";
+  num i = 0;
+  for i < 32 {
+    assert shared[i] == expected[i], "expected RFC 7748's shared secret";
+    i += 1;
+  }
+  let a = x25519_generate();
+  let b = x25519_generate();
+  assert a.is_ok() && b.is_ok(), "expected two fresh key pairs";
+  X25519Key ka = a.unwrap();
+  X25519Key kb = b.unwrap();
+  u8[32] sa;
+  u8[32] sb;
+  assert x25519_shared(&ka, &kb.public[0], &sa[0]) &&
+    x25519_shared(&kb, &ka.public[0], &sb[0]), "expected both sides to agree";
+  i = 0;
+  for i < 32 {
+    assert sa[i] == sb[i], "expected the same secret on both sides";
+    i += 1;
+  }
+}
+
+test "an AEAD key seals bytes, zero bytes included, and refuses anything tampered with" {
+  u8[32] key_bytes;
+  assert random_fill(&key_bytes[0], 32), "expected random bytes";
+  let made = aes256gcm_key(&key_bytes[0]);
+  assert made.is_ok(), "expected a key";
+  AeadKey key = made.unwrap();
+  defer key.free();
+  u8[12] nonce;
+  memset(&nonce[0], 0, 12);
+  nonce[11] = 1;
+  u8[6] data = [0, 1, 0, 2, 0, 3];
+  u8[3] aad = [7, 0, 7];
+  u8[22] sealed;
+  assert key.seal(&nonce[0], &aad[0], 3, &data[0], 6, &sealed[0]), "expected the bytes sealed";
+  u8[6] back;
+  assert key.open(&nonce[0], &aad[0], 3, &sealed[0], 22, &back[0]), "expected them opened";
+  assert back[1] == 1 && back[3] == 2 && back[5] == 3 && back[0] == 0, "expected every byte back";
+  sealed[2] = sealed[2] ^ 1;
+  assert !key.open(&nonce[0], &aad[0], 3, &sealed[0], 22, &back[0]), "expected a changed byte refused";
+  sealed[2] = sealed[2] ^ 1;
+  aad[1] = 9;
+  assert !key.open(&nonce[0], &aad[0], 3, &sealed[0], 22, &back[0]), "expected changed associated data refused";
+}
+
+test "hmac_sha256_bytes matches RFC 4231's first test case" {
+  u8[20] key;
+  memset(&key[0], 11, 20);
+  str data = "Hi There";
+  u8[32] mac;
+  assert hmac_sha256_bytes(&key[0], 20, data as u8*, 8, &mac[0]), "expected a MAC";
+  u8[32] expected;
+  hex_into("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7", &expected[0]);
+  num i = 0;
+  for i < 32 {
+    assert mac[i] == expected[i], "expected RFC 4231's MAC";
+    i += 1;
+  }
 }

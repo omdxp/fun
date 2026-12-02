@@ -668,6 +668,15 @@ quick orientation.
   `put_bytes`, `put_str`, little-endian, with `_be` variants), and
   `ByteReader` reads them back in order. A read past the end returns 0 and
   marks the reader failed, so a parser checks `ok()` once at the end.
+- `std.crypto`: hashing (`sha256`, `sha512`, streamed or one-shot),
+  `hmac_sha256`, `random_bytes`, AES-256-GCM (`Aes256Gcm`) and Ed25519
+  signing, over hex text; OpenSSL on macOS and Linux, Windows' own CNG on
+  Windows (no Ed25519 there). For bytes that aren't text, such as network
+  packets: `aes256gcm_key(key)` sets up an `AeadKey` once, whose `seal` and
+  `open` encrypt and check bytes in place of hex; `x25519_generate` and
+  `x25519_shared` agree on a secret over an open channel;
+  `hmac_sha256_bytes` derives keys from it; and `random_fill` fills a
+  buffer with secure random bytes.
 - `std.dynlib`: loads shared libraries while a program runs:
   `library_open`/`library_open_any`, `symbol` to look up a function's
   address (convert it with `as fun(...) R` to call it), and `close`.
