@@ -7279,6 +7279,20 @@ impl Checker {
       CheckedType rt = checked_from_dtype(f.rtype);
       self.check_type_exists(rt, f.body);
       _free_checked_type_contents(&rt);
+      if self.failed {
+        ret;
+      }
+      // A sized array is copied into place wherever it's assigned, but a
+      // function's result has no place to be copied from.
+      if f.rtype.array_brackets.len() > 0 && f.rtype.pointer_depth == 0 {
+        self.fail(
+          format(
+            "'{str}' can't return a fixed-size array; return a compound holding it instead",
+            f.name
+          ),
+          f.body
+        );
+      }
     }
   }
 

@@ -1,6 +1,6 @@
 // Keeps private top-level names private to their own file. Imports are
 // flattened into one program, so two files that each declare a private
-// `near` or `World` would otherwise collide. After the merge, every name
+// `near`, `World` or `const SIZE` would otherwise collide. After the merge, every name
 // declared in more than one file gets a file-specific name on each of its
 // private declarations, with that file's own references renamed to match.
 // Public names keep their spelling, since other files refer to them.
@@ -46,6 +46,13 @@ fun declared_name(Node* n, flag* is_type) Option<str> {
     .Shape(s) -> {
       *is_type = true;
       ret .Some(s.name);
+    }
+    .Variable(v) -> {
+      if v.is_destructure {
+        ret .None;
+      }
+      *is_type = false;
+      ret .Some(v.name);
     }
     _ -> { ret .None; }
   }
@@ -279,8 +286,18 @@ fun declares_local(Node* n, str name) flag {
 
 fun rename_function(FunctionNode* f, str old, str new, flag is_type) {
   rename_dtype(f.rtype, old, new);
+  // A parameter's own name is never the declaration's, only its type and
+  // default value can refer to it.
   for a : f.args {
-    rename_node(a, old, new, is_type);
+    fit a.kind {
+      .Variable(v) -> {
+        rename_dtype(v.var_type, old, new);
+        if v.has_val {
+          rename_node(v.val, old, new, is_type);
+        }
+      }
+      _ -> { rename_node(a, old, new, is_type); }
+    }
   }
   for c : f.type_param_constraints {
     rename_names(&c, old, new);
@@ -347,6 +364,12 @@ fun rename_node(Node* n, str old, str new, flag is_type) {
     .ExpressionParenthesis(inner) -> { rename_node(inner, old, new, is_type); }
     .Panic(inner) -> { rename_node(inner, old, new, is_type); }
     .Variable(v) -> {
+      // Only reached for a top-level declaration or one in a body with no
+      // local of this spelling, so a match is the declaration itself.
+      if !is_type && equals(v.name, old) {
+        v.name = new;
+        n.kind = .Variable(v);
+      }
       rename_dtype(v.var_type, old, new);
       if v.has_val {
         rename_node(v.val, old, new, is_type);
