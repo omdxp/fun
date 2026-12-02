@@ -934,8 +934,7 @@ fun _append_compile_args(
   flag shared = false
 ) {
   if compiler_is_msvc(cc) {
-    argv_args.push("/nologo");
-    argv_args.push("/std:c17");
+    _push_msvc_base_flags(argv_args);
     if _wants_optimization(optimize, debug_info) {
       argv_args.push("/O2");
     }
@@ -1320,8 +1319,9 @@ fun _compile_with_msvc_bat(
   if !write_string(
     bat_path,
     format(
-      "@echo off\ncall \"{str}\" x64 > NUL 2>&1\ncl.exe /nologo /std:c17{str}{str} \"{str}\"{str}{str} \"/Fe:{str}\" /link{str}{str}\nexit /b %ERRORLEVEL%\n",
+      "@echo off\ncall \"{str}\" x64 > NUL 2>&1\ncl.exe {str}{str}{str} \"{str}\"{str}{str} \"/Fe:{str}\" /link{str}{str}\nexit /b %ERRORLEVEL%\n",
       vcvarsall,
+      MSVC_BASE_FLAGS,
       kind_flag,
       _quoted_args(&bat_pre),
       c_path,
@@ -1503,6 +1503,18 @@ fun _compile_with_cc(
 // error is never solved by switching compilers.
 pub fun compile_c_to_exe(str c_path, str exe_path, flag debug_info) num {
   ret compile_c_to_exe_mode(c_path, exe_path, debug_info, false);
+}
+
+// What every MSVC compile starts with: no banner, C17, and UTF-8 for both
+// the source and the program's own strings. Without `/utf-8`, MSVC turns
+// a `\u` escape into the system code page instead of UTF-8, so text
+// differs from what clang and gcc build.
+pub const str MSVC_BASE_FLAGS = "/nologo /std:c17 /utf-8";
+
+fun _push_msvc_base_flags(Vec<str>* argv) {
+  argv.push("/nologo");
+  argv.push("/std:c17");
+  argv.push("/utf-8");
 }
 
 // `compile_c_to_exe`, optionally with the C compiler's own optimizer on
@@ -1710,8 +1722,7 @@ pub fun compile_c_to_object_mode(str c_path, str obj_path, flag debug_info, flag
   argv_args.push(cc);
 
   if compiler_is_msvc(cc) {
-    argv_args.push("/nologo");
-    argv_args.push("/std:c17");
+    _push_msvc_base_flags(&argv_args);
     if _wants_optimization(optimize, debug_info) {
       argv_args.push("/O2");
     }
@@ -5955,4 +5966,17 @@ test "a private name another file also declares publicly is still seen as used" 
     flagged = flagged || contains(f.message, "unused compound 'Input'");
   }
   assert flagged, "expected a private Input nothing uses still reported";
+}
+
+test "an MSVC compile builds its strings as UTF-8" {
+  Vec<str> argv;
+  argv.init(8);
+  defer argv.free();
+  _append_compile_args(&argv, "cl", "prog.c", "prog.exe", false, false);
+  flag utf8 = false;
+  for a : argv {
+    utf8 = utf8 || equals(a, "/utf-8");
+  }
+  assert utf8, "expected /utf-8 passed to cl";
+  assert contains(MSVC_BASE_FLAGS, "/utf-8"), "expected /utf-8 in the batch-file flags too";
 }
