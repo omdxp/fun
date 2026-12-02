@@ -34,7 +34,7 @@ fun main() {
   words.push("apple");
   words.push("banana");
   words.sort_by(fun(str a, str b) num {
-    ret a[0] < b[0] ? - 1 : (a[0] > b[0] ? 1 : 0);
+    ret a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0);
   });
   println(
     format("{str} {str} {str}", words.get(0), words.get(1), words.get(2))

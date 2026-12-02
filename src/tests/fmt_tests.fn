@@ -580,6 +580,20 @@ test "a postfix '?'/'!' followed by another unary-capable operator ('*') stays a
   assert contains(got, "!!true;"), "expected double-prefix '!!' to stay glued, unaffected by the fix";
 }
 
+test "a ternary branch that starts with a dereference stays glued to it" {
+  str src = `fun pick(flag c, num* p) num {
+  `  num a = c ? *p : 0;
+  `  num b = c ? *p + 1 : 2;
+  `  ret c
+  `    ? *p
+  `    : a + b;
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  assert contains(got, "c ? *p : 0;"), got;
+  assert contains(got, "c ? *p + 1 : 2;"), got;
+  assert !contains(got, "? * p"), got;
+}
+
 test "a postfix '?'/'!' followed by a chained field access stays glued, not spaced like an operator" {
   // Regression: `_needs_space_at`'s own dot-run case already treated a
   // closing ')'/']' before '.' as binding tight (no space), but had no

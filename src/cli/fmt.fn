@@ -1290,6 +1290,12 @@ fun _is_unary_prefix(Vec<Token>* tokens, num idx, Token prev, flag has_prev) fla
   // it's resolved by looking one token further back: postfix only if
   // its own preceding token itself ends a value ('to_result(x)! * 2'
   // vs '!*x', where the first '!' has no such predecessor).
+  // A ternary's '?' stands apart from the condition before it, where a
+  // propagating '?' is written against its operand: after it, `c` starts
+  // the branch ('c ? *p : 0').
+  if equals(p, "?") && _spaced_from_previous(tokens, idx) {
+    ret true;
+  }
   if equals(p, "?") || equals(p, "++") || equals(p, "--") || equals(p, "?!") ||
     equals(p, "!?") {
     ret false;
@@ -1304,6 +1310,18 @@ fun _is_unary_prefix(Vec<Token>* tokens, num idx, Token prev, flag has_prev) fla
     }
   }
   ret true;
+}
+
+// True when the token before `idx` is set apart from the one before it,
+// by a space or a line break ('c ? x', not 'f(x)? x').
+fun _spaced_from_previous(Vec<Token>* tokens, num idx) flag {
+  num prev_idx = _prev_significant(tokens, idx);
+  if prev_idx < 0 {
+    ret false;
+  }
+  num pprev_idx = _prev_significant(tokens, prev_idx);
+  ret pprev_idx >= 0 &&
+    (tokens.get(pprev_idx).whitespace || prev_idx - pprev_idx > 1);
 }
 
 // How wide a line may get before a construct is broken across lines.
