@@ -61,3 +61,48 @@ pub fun __fun_ed25519_sign(str priv_hex, str message, num msg_len) str;
 // `pub_hex` (an Ed25519 public key, as hex). Returns 1 when valid, 0
 // otherwise (C boolean semantics).
 pub fun __fun_ed25519_verify(str pub_hex, str message, num msg_len, str signature_hex) num;
+
+// AES-256-GCM over bytes, its key set up once: a handle from the 32-byte
+// `key`, or nil.
+pub fun __fun_aead_new(u8* key) raw*;
+
+// Encrypts the `n` bytes at `input` into `out` (`n` + 16 bytes: the
+// ciphertext then the tag), authenticating `aad` too. 0, or -1.
+pub fun __fun_aead_seal(
+  raw* handle,
+  u8* nonce,
+  u8* aad,
+  num aad_len,
+  u8* input,
+  num n,
+  u8* out
+) num;
+
+// Checks and decrypts the `n` bytes at `input` (ciphertext then tag) into
+// `out` (`n` - 16 bytes). 0, or -1 when they were tampered with.
+pub fun __fun_aead_open(
+  raw* handle,
+  u8* nonce,
+  u8* aad,
+  num aad_len,
+  u8* input,
+  num n,
+  u8* out
+) num;
+
+pub fun __fun_aead_free(raw* handle);
+
+// Fills the `n` bytes at `out` from the system's secure random source.
+// 0, or -1.
+pub fun __fun_random_fill(u8* out, num n) num;
+
+// HMAC-SHA256 of the `data_len` bytes at `data` under `key`, into the 32
+// bytes at `out`. 0, or -1.
+pub fun __fun_hmac_sha256_bytes(u8* key, num key_len, u8* data, num data_len, u8* out) num;
+
+// A fresh X25519 key pair, its 32-byte secret and public value. 0, or -1.
+pub fun __fun_x25519_generate(u8* secret, u8* public) num;
+
+// The 32-byte secret shared between key pair `secret`/`public` and the
+// public value `peer`. 0, or -1.
+pub fun __fun_x25519_shared(u8* secret, u8* public, u8* peer, u8* out) num;

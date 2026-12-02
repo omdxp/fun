@@ -22949,6 +22949,234 @@ impl Codegen {
         `#endif
         ``
       );
+      // Binary-safe crypto for data that isn't text (network packets, key
+      // material): AES-256-GCM with a key set up once and reused, X25519
+      // key agreement, HMAC-SHA256 over bytes and filling a buffer with
+      // random bytes. Everything is raw bytes in and out.
+      self.state.write(
+        `#if defined(_WIN32)
+        `typedef struct { BCRYPT_ALG_HANDLE alg; BCRYPT_KEY_HANDLE key; } __fun_aead_t;
+        `static void* __fun_aead_new(const unsigned char* key32) {
+        `  __fun_aead_t* a = (__fun_aead_t*)calloc(1, sizeof(__fun_aead_t));
+        `  if (a == NULL) return NULL;
+        `  if (BCryptOpenAlgorithmProvider(&a->alg, BCRYPT_AES_ALGORITHM, NULL, 0) != 0) { free(a); return NULL; }
+        `  if (BCryptSetProperty(a->alg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_GCM, sizeof(BCRYPT_CHAIN_MODE_GCM), 0) != 0 ||
+        `      BCryptGenerateSymmetricKey(a->alg, &a->key, NULL, 0, (PUCHAR)key32, 32, 0) != 0) {
+        `    BCryptCloseAlgorithmProvider(a->alg, 0); free(a); return NULL;
+        `  }
+        `  return a;
+        `}
+        `static long long __fun_aead_seal(void* h, const unsigned char* nonce12, const unsigned char* aad, long long aad_len, const unsigned char* in, long long n, unsigned char* out) {
+        `  __fun_aead_t* a = (__fun_aead_t*)h;
+        `  if (a == NULL) return -1;
+        `  BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
+        `  BCRYPT_INIT_AUTH_MODE_INFO(info);
+        `  info.pbNonce = (PUCHAR)nonce12; info.cbNonce = 12;
+        `  info.pbAuthData = aad_len > 0 ? (PUCHAR)aad : NULL; info.cbAuthData = (ULONG)aad_len;
+        `  info.pbTag = out + n; info.cbTag = 16;
+        `  ULONG got = 0;
+        `  return BCryptEncrypt(a->key, (PUCHAR)in, (ULONG)n, &info, NULL, 0, out, (ULONG)n, &got, 0) == 0 ? 0 : -1;
+        `}
+        `static long long __fun_aead_open(void* h, const unsigned char* nonce12, const unsigned char* aad, long long aad_len, const unsigned char* in, long long n, unsigned char* out) {
+        `  __fun_aead_t* a = (__fun_aead_t*)h;
+        `  if (a == NULL || n < 16) return -1;
+        `  BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
+        `  BCRYPT_INIT_AUTH_MODE_INFO(info);
+        `  info.pbNonce = (PUCHAR)nonce12; info.cbNonce = 12;
+        `  info.pbAuthData = aad_len > 0 ? (PUCHAR)aad : NULL; info.cbAuthData = (ULONG)aad_len;
+        `  info.pbTag = (PUCHAR)(in + n - 16); info.cbTag = 16;
+        `  ULONG got = 0;
+        `  return BCryptDecrypt(a->key, (PUCHAR)in, (ULONG)(n - 16), &info, NULL, 0, out, (ULONG)(n - 16), &got, 0) == 0 ? 0 : -1;
+        `}
+        `static void __fun_aead_free(void* h) {
+        `  __fun_aead_t* a = (__fun_aead_t*)h;
+        `  if (a == NULL) return;
+        `  BCryptDestroyKey(a->key);
+        `  BCryptCloseAlgorithmProvider(a->alg, 0);
+        `  free(a);
+        `}
+        `static long long __fun_random_fill(unsigned char* out, long long n) {
+        `  return BCryptGenRandom(NULL, out, (ULONG)n, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0 ? 0 : -1;
+        `}
+        `static long long __fun_hmac_sha256_bytes(const unsigned char* key, long long key_len, const unsigned char* data, long long data_len, unsigned char* out32) {
+        `  BCRYPT_ALG_HANDLE alg = NULL;
+        `  long long rc = -1;
+        `  if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, NULL, BCRYPT_ALG_HANDLE_HMAC_FLAG) != 0) return -1;
+        `  BCRYPT_HASH_HANDLE hash = NULL;
+        `  if (BCryptCreateHash(alg, &hash, NULL, 0, (PUCHAR)key, (ULONG)key_len, 0) == 0) {
+        `    if (BCryptHashData(hash, (PUCHAR)data, (ULONG)data_len, 0) == 0 && BCryptFinishHash(hash, out32, 32, 0) == 0) rc = 0;
+        `    BCryptDestroyHash(hash);
+        `  }
+        `  BCryptCloseAlgorithmProvider(alg, 0);
+        `  return rc;
+        `}
+        `#ifndef BCRYPT_ECC_CURVE_25519
+        `#define BCRYPT_ECC_CURVE_25519 L"curve25519"
+        `#endif
+        `static BCRYPT_ALG_HANDLE __fun_x25519_alg(void) {
+        `  static BCRYPT_ALG_HANDLE alg = NULL;
+        `  if (alg == NULL) {
+        `    BCRYPT_ALG_HANDLE a = NULL;
+        `    if (BCryptOpenAlgorithmProvider(&a, BCRYPT_ECDH_ALGORITHM, NULL, 0) != 0) return NULL;
+        `    if (BCryptSetProperty(a, BCRYPT_ECC_CURVE_NAME, (PUCHAR)BCRYPT_ECC_CURVE_25519, (ULONG)sizeof(BCRYPT_ECC_CURVE_25519), 0) != 0) { BCryptCloseAlgorithmProvider(a, 0); return NULL; }
+        `    alg = a;
+        `  }
+        `  return alg;
+        `}
+        `static BCRYPT_KEY_HANDLE __fun_x25519_import(const unsigned char* secret32, const unsigned char* public32, int with_private) {
+        `  BCRYPT_ALG_HANDLE alg = __fun_x25519_alg();
+        `  if (alg == NULL) return NULL;
+        `  unsigned char blob[sizeof(BCRYPT_ECCKEY_BLOB) + 96];
+        `  memset(blob, 0, sizeof(blob));
+        `  BCRYPT_ECCKEY_BLOB* head = (BCRYPT_ECCKEY_BLOB*)blob;
+        `  head->dwMagic = with_private ? BCRYPT_ECDH_PRIVATE_GENERIC_MAGIC : BCRYPT_ECDH_PUBLIC_GENERIC_MAGIC;
+        `  head->cbKey = 32;
+        `  unsigned char* body = blob + sizeof(BCRYPT_ECCKEY_BLOB);
+        `  memcpy(body, public32, 32);
+        `  if (with_private) {
+        `    unsigned char d[32];
+        `    memcpy(d, secret32, 32);
+        `    d[0] &= 248; d[31] &= 127; d[31] |= 64;
+        `    memcpy(body + 64, d, 32);
+        `  }
+        `  BCRYPT_KEY_HANDLE key = NULL;
+        `  ULONG size = (ULONG)(sizeof(BCRYPT_ECCKEY_BLOB) + (with_private ? 96 : 64));
+        `  if (BCryptImportKeyPair(alg, NULL, with_private ? BCRYPT_ECCPRIVATE_BLOB : BCRYPT_ECCPUBLIC_BLOB, &key, blob, size, 0) != 0) return NULL;
+        `  return key;
+        `}
+        `static long long __fun_x25519_raw(BCRYPT_KEY_HANDLE mine, BCRYPT_KEY_HANDLE theirs, unsigned char* out32) {
+        `  BCRYPT_SECRET_HANDLE secret = NULL;
+        `  long long rc = -1;
+        `  if (BCryptSecretAgreement(mine, theirs, &secret, 0) == 0) {
+        `    ULONG got = 0;
+        `    if (BCryptDeriveKey(secret, BCRYPT_KDF_RAW_SECRET, NULL, out32, 32, &got, 0) == 0 && got == 32) rc = 0;
+        `    BCryptDestroySecret(secret);
+        `  }
+        `  return rc;
+        `}
+        `static void __fun_reverse32(unsigned char* b) {
+        `  for (int i = 0; i < 16; i++) { unsigned char t = b[i]; b[i] = b[31 - i]; b[31 - i] = t; }
+        `}
+        `/* Whether CNG's raw secret comes back byte-reversed from RFC 7748's
+        `   encoding: checked once, by agreeing with the base point (u = 9), whose
+        `   result must be the key's own public value. */
+        `static int __fun_x25519_reversed = -1;
+        `static long long __fun_x25519_shared(const unsigned char* secret32, const unsigned char* public32, const unsigned char* peer32, unsigned char* out32) {
+        `  BCRYPT_KEY_HANDLE mine = __fun_x25519_import(secret32, public32, 1);
+        `  if (mine == NULL) return -1;
+        `  if (__fun_x25519_reversed < 0) {
+        `    unsigned char base[32];
+        `    memset(base, 0, 32);
+        `    base[0] = 9;
+        `    BCRYPT_KEY_HANDLE bp = __fun_x25519_import(NULL, base, 0);
+        `    unsigned char probe[32];
+        `    if (bp != NULL && __fun_x25519_raw(mine, bp, probe) == 0) {
+        `      if (memcmp(probe, public32, 32) == 0) {
+        `        __fun_x25519_reversed = 0;
+        `      } else {
+        `        __fun_reverse32(probe);
+        `        __fun_x25519_reversed = memcmp(probe, public32, 32) == 0 ? 1 : 0;
+        `      }
+        `    }
+        `    if (bp != NULL) BCryptDestroyKey(bp);
+        `  }
+        `  BCRYPT_KEY_HANDLE theirs = __fun_x25519_import(NULL, peer32, 0);
+        `  long long rc = -1;
+        `  if (theirs != NULL) {
+        `    rc = __fun_x25519_raw(mine, theirs, out32);
+        `    if (rc == 0 && __fun_x25519_reversed == 1) __fun_reverse32(out32);
+        `    BCryptDestroyKey(theirs);
+        `  }
+        `  BCryptDestroyKey(mine);
+        `  return rc;
+        `}
+        `static long long __fun_x25519_generate(unsigned char* secret32, unsigned char* public32) {
+        `  BCRYPT_ALG_HANDLE alg = __fun_x25519_alg();
+        `  if (alg == NULL) return -1;
+        `  BCRYPT_KEY_HANDLE key = NULL;
+        `  long long rc = -1;
+        `  if (BCryptGenerateKeyPair(alg, &key, 255, 0) == 0 && BCryptFinalizeKeyPair(key, 0) == 0) {
+        `    unsigned char blob[sizeof(BCRYPT_ECCKEY_BLOB) + 96];
+        `    ULONG got = 0;
+        `    if (BCryptExportKey(key, NULL, BCRYPT_ECCPRIVATE_BLOB, blob, sizeof(blob), &got, 0) == 0 && got >= sizeof(BCRYPT_ECCKEY_BLOB) + 96) {
+        `      unsigned char* body = blob + sizeof(BCRYPT_ECCKEY_BLOB);
+        `      memcpy(public32, body, 32);
+        `      memcpy(secret32, body + 64, 32);
+        `      rc = 0;
+        `    }
+        `  }
+        `  if (key != NULL) BCryptDestroyKey(key);
+        `  return rc;
+        `}
+        `#else
+        `static void* __fun_aead_new(const unsigned char* key32) {
+        `  unsigned char* k = (unsigned char*)malloc(32);
+        `  if (k != NULL) memcpy(k, key32, 32);
+        `  return k;
+        `}
+        `static long long __fun_aead_seal(void* h, const unsigned char* nonce12, const unsigned char* aad, long long aad_len, const unsigned char* in, long long n, unsigned char* out) {
+        `  if (h == NULL) return -1;
+        `  EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+        `  if (ctx == NULL) return -1;
+        `  int len = 0, ok = 1;
+        `  if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, (const unsigned char*)h, nonce12) != 1) ok = 0;
+        `  if (ok && aad_len > 0 && EVP_EncryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) ok = 0;
+        `  if (ok && n > 0 && EVP_EncryptUpdate(ctx, out, &len, in, (int)n) != 1) ok = 0;
+        `  if (ok && EVP_EncryptFinal_ex(ctx, out + n, &len) != 1) ok = 0;
+        `  if (ok && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, out + n) != 1) ok = 0;
+        `  EVP_CIPHER_CTX_free(ctx);
+        `  return ok ? 0 : -1;
+        `}
+        `static long long __fun_aead_open(void* h, const unsigned char* nonce12, const unsigned char* aad, long long aad_len, const unsigned char* in, long long n, unsigned char* out) {
+        `  if (h == NULL || n < 16) return -1;
+        `  EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+        `  if (ctx == NULL) return -1;
+        `  int len = 0, ok = 1;
+        `  if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), NULL, (const unsigned char*)h, nonce12) != 1) ok = 0;
+        `  if (ok && aad_len > 0 && EVP_DecryptUpdate(ctx, NULL, &len, aad, (int)aad_len) != 1) ok = 0;
+        `  if (ok && n > 16 && EVP_DecryptUpdate(ctx, out, &len, in, (int)(n - 16)) != 1) ok = 0;
+        `  if (ok && EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16, (void*)(in + n - 16)) != 1) ok = 0;
+        `  if (ok && EVP_DecryptFinal_ex(ctx, out + (n - 16), &len) != 1) ok = 0;
+        `  EVP_CIPHER_CTX_free(ctx);
+        `  return ok ? 0 : -1;
+        `}
+        `static void __fun_aead_free(void* h) {
+        `  if (h != NULL) { memset(h, 0, 32); free(h); }
+        `}
+        `static long long __fun_random_fill(unsigned char* out, long long n) {
+        `  return RAND_bytes(out, (int)n) == 1 ? 0 : -1;
+        `}
+        `static long long __fun_hmac_sha256_bytes(const unsigned char* key, long long key_len, const unsigned char* data, long long data_len, unsigned char* out32) {
+        `  unsigned int got = 0;
+        `  return HMAC(EVP_sha256(), key, (int)key_len, data, (size_t)data_len, out32, &got) != NULL && got == 32 ? 0 : -1;
+        `}
+        `static long long __fun_x25519_generate(unsigned char* secret32, unsigned char* public32) {
+        `  if (RAND_bytes(secret32, 32) != 1) return -1;
+        `  EVP_PKEY* k = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, secret32, 32);
+        `  if (k == NULL) return -1;
+        `  size_t n = 32;
+        `  long long rc = EVP_PKEY_get_raw_public_key(k, public32, &n) == 1 && n == 32 ? 0 : -1;
+        `  EVP_PKEY_free(k);
+        `  return rc;
+        `}
+        `static long long __fun_x25519_shared(const unsigned char* secret32, const unsigned char* public32, const unsigned char* peer32, unsigned char* out32) {
+        `  (void)public32;
+        `  EVP_PKEY* mine = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, secret32, 32);
+        `  EVP_PKEY* theirs = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL, peer32, 32);
+        `  long long rc = -1;
+        `  if (mine != NULL && theirs != NULL) {
+        `    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new(mine, NULL);
+        `    size_t n = 32;
+        `    if (ctx != NULL && EVP_PKEY_derive_init(ctx) == 1 && EVP_PKEY_derive_set_peer(ctx, theirs) == 1 && EVP_PKEY_derive(ctx, out32, &n) == 1 && n == 32) rc = 0;
+        `    if (ctx != NULL) EVP_PKEY_CTX_free(ctx);
+        `  }
+        `  if (mine != NULL) EVP_PKEY_free(mine);
+        `  if (theirs != NULL) EVP_PKEY_free(theirs);
+        `  return rc;
+        `}
+        `#endif
+        ``
+      );
     }
     // `stdout`/`stderr`/`stdin` are macros or globals, not callable, and
     // differ per libc, so a `static` wrapper each lets `std.c.io`'s
