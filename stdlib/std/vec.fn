@@ -10,6 +10,9 @@ use std.option;
 // when equal. A closure, so a plain function fits too.
 pub als Comparator<T> = closure(T, T) num;
 
+// Runs shorter than this are filled out by insertion before merging.
+const num SORT_MIN_RUN = 32;
+
 // Dynamic vector.
 pub compound Vec<T> {
   // Backing storage.
@@ -407,49 +410,116 @@ impl Vec<T> {
     ret acc;
   }
 
-  // Sorts elements in place with a stable merge sort: equal elements keep
-  // their order. Takes O(n log n) comparisons and a scratch buffer of `len`
-  // elements.
+  // Sorts elements in place, stably: equal elements keep their order.
+  // A natural merge sort: runs already in order (or in reverse) are found
+  // and merged as they are, so sorted or nearly sorted input takes about
+  // one pass, and anything else O(n log n) comparisons. Takes a scratch
+  // buffer of `len` elements; without one it still sorts, by insertion.
   pub sort_by(Comparator<T> cmp) {
     if self.len < 2 {
       ret;
     }
     T* scratch = malloc(self.len * sizeof(T));
-    if scratch == nil {
+    num* runs = malloc((self.len / SORT_MIN_RUN + 2) * sizeof(num));
+    if scratch == nil || runs == nil {
+      free(scratch);
+      free(runs);
+      self.insertion_sort_by(cmp, 0, 1, self.len);
       ret;
     }
+    // Each run's start; runs shorter than `SORT_MIN_RUN` are filled out to
+    // it by insertion first.
+    num count = 0;
+    num i = 0;
+    for i < self.len {
+      num j = i + 1;
+      if j < self.len && cmp(self.data[j], self.data[i]) < 0 {
+        // Strictly descending only, so turning it round keeps equal
+        // elements in order.
+        for j < self.len && cmp(self.data[j], self.data[j - 1]) < 0 {
+          j = j + 1;
+        }
+        self.reverse_range(i, j);
+      } else {
+        for j < self.len && cmp(self.data[j], self.data[j - 1]) >= 0 {
+          j = j + 1;
+        }
+      }
+      if j - i < SORT_MIN_RUN && j < self.len {
+        num end = i + SORT_MIN_RUN < self.len ? i + SORT_MIN_RUN : self.len;
+        self.insertion_sort_by(cmp, i, j, end);
+        j = end;
+      }
+      runs[count] = i;
+      count = count + 1;
+      i = j;
+    }
+    runs[count] = self.len;
+    // Merges neighbouring runs pairwise until one is left.
     T* src = self.data;
     T* dst = scratch;
-    num width = 1;
-    for width < self.len {
-      num lo = 0;
-      for lo < self.len {
-        num mid = lo + width < self.len ? lo + width : self.len;
-        num hi = lo + 2 * width < self.len ? lo + 2 * width : self.len;
+    for count > 1 {
+      num merged = 0;
+      num r = 0;
+      for r < count {
+        num lo = runs[r];
+        num mid = runs[r + 1];
+        // A run left without a partner is copied across as it is.
+        num hi = r + 1 < count ? runs[r + 2] : mid;
         num l = lo;
-        num r = mid;
+        num m = mid;
         num k = lo;
         for k < hi {
-          if l < mid && (r >= hi || cmp(src[l], src[r]) <= 0) {
+          if l < mid && (m >= hi || cmp(src[l], src[m]) <= 0) {
             dst[k] = src[l];
             l = l + 1;
           } else {
-            dst[k] = src[r];
-            r = r + 1;
+            dst[k] = src[m];
+            m = m + 1;
           }
           k = k + 1;
         }
-        lo = hi;
+        runs[merged] = lo;
+        merged = merged + 1;
+        r = r + 2;
       }
+      runs[merged] = self.len;
+      count = merged;
       T* swap = src;
       src = dst;
       dst = swap;
-      width = width * 2;
     }
     if src != self.data {
       memcpy(self.data, src, self.len * sizeof(T));
     }
     free(scratch);
+    free(runs);
+  }
+
+  // Sorts `lo .. hi` by insertion, `lo .. sorted` being in order already.
+  insertion_sort_by(Comparator<T> cmp, num lo, num sorted, num hi) {
+    num i = sorted > lo ? sorted : lo + 1;
+    for i < hi {
+      T key = self.data[i];
+      num j = i - 1;
+      for j >= lo && cmp(self.data[j], key) > 0 {
+        self.data[j + 1] = self.data[j];
+        j = j - 1;
+      }
+      self.data[j + 1] = key;
+      i = i + 1;
+    }
+  }
+
+  // Reverses `lo .. hi` in place.
+  reverse_range(num lo, num hi) {
+    num a = lo;
+    num b = hi - 1;
+    for a < b {
+      self.swap(a, b);
+      a = a + 1;
+      b = b - 1;
+    }
   }
 }
 
@@ -548,41 +618,149 @@ impl Vec<str> {
   }
 }
 
-// Numeric methods shared across Vec<num> and Vec<dec> via constrained generics.
-impl Vec<T: num | dec> {
-  // Sorts elements in ascending order in place.
+// Methods for a Vec of any number type.
+impl Vec<T: num | dec | i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64> {
+  // Sorts elements in ascending order in place. Introsort: quicksort on
+  // a median-of-three pivot, falling back to heapsort past twice the
+  // expected depth so no input is quadratic, and finishing short stretches
+  // by insertion. Input already in order, or exactly reversed, is noticed
+  // in one pass. In place, with no allocation.
   pub sort() {
+    if self.len < 2 {
+      ret;
+    }
+    T* d = self.data;
+    flag ordered = true;
+    flag reversed = true;
     num i = 1;
-    for i < self.len {
-      T key = self.data[i];
-      num j = i - 1;
-      for j >= 0 {
-        if self.data[j] <= key {
+    for i < self.len && (ordered || reversed) {
+      if d[i] < d[i - 1] {
+        ordered = false;
+      } else {
+        reversed = false;
+      }
+      i = i + 1;
+    }
+    if ordered {
+      ret;
+    }
+    if reversed {
+      self.reverse();
+      ret;
+    }
+    num depth = 0;
+    num n = self.len;
+    for n > 1 {
+      depth = depth + 2;
+      n = n / 2;
+    }
+    self.intro_sort(0, self.len, depth);
+  }
+
+  // Sorts elements in descending order in place: ascending, then turned
+  // round, which for plain numbers is the same thing.
+  pub sort_desc() {
+    self.sort();
+    self.reverse();
+  }
+
+  // Sorts `lo .. hi` ascending; see `sort`.
+  intro_sort(num lo, num hi, num depth) {
+    T* d = self.data;
+    num budget = depth;
+    num from = lo;
+    num to = hi;
+    for to - from > 16 {
+      if budget == 0 {
+        self.heap_sort(from, to);
+        ret;
+      }
+      budget = budget - 1;
+      // The median of the first, middle and last as the pivot.
+      num mid = from + (to - from) / 2;
+      if d[mid] < d[from] {
+        self.swap(mid, from);
+      }
+      if d[to - 1] < d[mid] {
+        self.swap(to - 1, mid);
+        if d[mid] < d[from] {
+          self.swap(mid, from);
+        }
+      }
+      T pivot = d[mid];
+      // Hoare's partition: both scans stop at a value equal to the pivot,
+      // so repeated values still split the range evenly. Afterwards
+      // `from .. split` holds nothing above the pivot and `split .. to`
+      // nothing below it.
+      num a = from - 1;
+      num b = to;
+      num split = from;
+      for true {
+        a = a + 1;
+        for d[a] < pivot {
+          a = a + 1;
+        }
+        b = b - 1;
+        for pivot < d[b] {
+          b = b - 1;
+        }
+        if a >= b {
+          split = b + 1;
           break;
         }
-        self.data[j + 1] = self.data[j];
+        self.swap(a, b);
+      }
+      // The smaller side by recursion, the larger by looping, so the
+      // stack stays O(log n).
+      if split - from < to - split {
+        self.intro_sort(from, split, budget);
+        from = split;
+      } else {
+        self.intro_sort(split, to, budget);
+        to = split;
+      }
+    }
+    num i = from + 1;
+    for i < to {
+      T key = d[i];
+      num j = i - 1;
+      for j >= from && key < d[j] {
+        d[j + 1] = d[j];
         j = j - 1;
       }
-      self.data[j + 1] = key;
+      d[j + 1] = key;
       i = i + 1;
     }
   }
 
-  // Sorts elements in descending order in place.
-  pub sort_desc() {
-    num i = 1;
-    for i < self.len {
-      T key = self.data[i];
-      num j = i - 1;
-      for j >= 0 {
-        if self.data[j] >= key {
-          break;
-        }
-        self.data[j + 1] = self.data[j];
-        j = j - 1;
+  heap_sort(num lo, num hi) {
+    num n = hi - lo;
+    num i = n / 2 - 1;
+    for i >= 0 {
+      self.sift_down(lo, i, n);
+      i = i - 1;
+    }
+    num end = n - 1;
+    for end > 0 {
+      self.swap(lo, lo + end);
+      self.sift_down(lo, 0, end);
+      end = end - 1;
+    }
+  }
+
+  sift_down(num lo, num root, num n) {
+    T* d = self.data + lo;
+    num r = root;
+    for 2 * r + 1 < n {
+      num child = 2 * r + 1;
+      if child + 1 < n && d[child] < d[child + 1] {
+        child = child + 1;
       }
-      self.data[j + 1] = key;
-      i = i + 1;
+      if !(d[r] < d[child]) {
+        ret;
+      }
+      self.swap(lo + r, lo + child);
+      r = child;
     }
   }
 
@@ -1105,6 +1283,92 @@ test "sort_by is stable and sorts more than a handful" {
   pairs.free();
 }
 
+// Element `i` of a test input of `n` values of kind `kind`: random,
+// sorted, reversed, all equal, a few distinct values, a sawtooth of
+// sorted runs, or sorted with a few swapped.
+fun sort_input(num kind, num i, num n, num seed) num {
+  num r = ((i + seed) * 2654435761 + 12345) % 1000003;
+  fit kind {
+    0 -> { ret r; }
+    1 -> { ret i; }
+    2 -> { ret n - i; }
+    3 -> { ret 7; }
+    4 -> { ret r % 3; }
+    5 -> { ret i % 50; }
+    _ -> { ret r % 20 == 0 ? r : i; }
+  }
+}
+
+test "sorts are right on every shape of input and size, sort_by staying stable" {
+  num[9] sizes = [0, 1, 2, 17, 33, 64, 100, 1000, 5000];
+  num kind = 0;
+  for kind < 7 {
+    num z = 0;
+    for z < 9 {
+      num n = sizes[z];
+      Vec<num> up;
+      up.init(n + 1);
+      Vec<num> down;
+      down.init(n + 1);
+      Vec<(num, num)> pairs;
+      pairs.init(n + 1);
+      num sum = 0;
+      num i = 0;
+      for i < n {
+        num v = sort_input(kind, i, n, z);
+        up.push(v);
+        down.push(v);
+        pairs.push((v % 10, i));
+        sum = sum + v;
+        i = i + 1;
+      }
+      up.sort();
+      down.sort_desc();
+      let by_key = fun((num, num) a, (num, num) b) num {
+        ret a.0 - b.0;
+      };
+      pairs.sort_by(by_key);
+      by_key.free();
+      num up_sum = 0;
+      num down_sum = 0;
+      i = 0;
+      for i < n {
+        up_sum = up_sum + up.get(i);
+        down_sum = down_sum + down.get(i);
+        if i > 0 {
+          assert up.get(i - 1) <= up.get(i), "expected ascending order";
+          assert down.get(i - 1) >= down.get(i), "expected descending order";
+          let prev = pairs.get(i - 1);
+          let cur = pairs.get(i);
+          assert prev.0 < cur.0 || (prev.0 == cur.0 && prev.1 < cur.1), "expected keys in order, equal keys as they were";
+        }
+        i = i + 1;
+      }
+      assert up_sum == sum && down_sum == sum, "expected the same values, only moved";
+      up.free();
+      down.free();
+      pairs.free();
+      z = z + 1;
+    }
+    kind = kind + 1;
+  }
+  // With no depth to spend, the heapsort fallback sorts on its own.
+  Vec<num> heap;
+  heap.init(1000);
+  num i = 0;
+  for i < 1000 {
+    heap.push(sort_input(0, i, 1000, 3));
+    i = i + 1;
+  }
+  heap.intro_sort(0, heap.len(), 0);
+  i = 1;
+  for i < heap.len() {
+    assert heap.get(i - 1) <= heap.get(i), "expected heapsort's own order";
+    i = i + 1;
+  }
+  heap.free();
+}
+
 test "a vector iterates, clones independently and clears through its shapes" {
   Vec<num> v = _nums(1, 2, 3);
   num total = 0;
@@ -1137,6 +1401,34 @@ test "numeric vectors sort, search and reduce" {
   assert v.min() == 0 && v.max() == 0 && v.sum() == 0, "expected an empty vector to reduce to zero";
   assert v.min_opt().is_none() && v.max_opt().is_none(), "expected no extremes when empty";
   v.free();
+}
+
+test "vectors of sized numbers sort, many elements and both ways" {
+  Vec<u32> v;
+  v.init(1000);
+  num i = 0;
+  for i < 1000 {
+    v.push(((i * 7919) % 1000) as u32);
+    i += 1;
+  }
+  v.sort();
+  i = 0;
+  for i < 1000 {
+    assert v.get(i) == i as u32, "expected every value in ascending order";
+    i += 1;
+  }
+  v.sort_desc();
+  assert v.get(0) == 999 && v.get(999) == 0, "expected descending order";
+  assert v.max() == 999 && v.contains(500), "expected the reductions on a sized vector";
+  v.free();
+  Vec<f32> f;
+  f.init(3);
+  f.push(2.5);
+  f.push(-1);
+  f.push(0.25);
+  f.sort();
+  assert f.get(0) == -1 && f.get(2) == 2.5, "expected f32 values ascending";
+  f.free();
 }
 
 test "decimal vectors reduce too" {

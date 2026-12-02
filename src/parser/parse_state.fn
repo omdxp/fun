@@ -79,9 +79,13 @@ pub compound ParseState {
   // in the same file. See `prescan_forward_type_names`.
   Map<str, flag> forward_type_names;
   flag forward_type_names_scanned;
-  // Every top-level variable name in this file, found by the same scan,
-  // so a function can read a global declared further down.
+  // Every top-level variable and function name in this file, found by
+  // the same scan, so a function can read a global or name a function
+  // declared further down.
   Map<str, flag> forward_global_names;
+  // Just the function names among them, so `later<T>(x)` reads as a
+  // generic call even above `later`'s own declaration.
+  Map<str, flag> forward_function_names;
   // True while reading the target type of `value as T`, where a `*`
   // followed by an operand (`x as u8 * 2`) is multiplication, not a
   // pointer star.
@@ -130,6 +134,7 @@ pub fun parse_state_new(str input_file_path, str input_source) ParseState {
   p.global_symbols.init(8);
   p.forward_type_names.init(8);
   p.forward_global_names.init(8);
+  p.forward_function_names.init(8);
   p.in_conversion_type = false;
   p.forward_type_names_scanned = false;
   p.emit_stderr = true;
@@ -157,6 +162,7 @@ pub fun free_parse_state_internal(ParseState* state) {
   }
   state.forward_type_names.free();
   state.forward_global_names.free();
+  state.forward_function_names.free();
   num ti = 0;
   for ti < state.tables.len {
     SymbolTable* t = state.tables.get(ti);

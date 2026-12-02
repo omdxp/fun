@@ -427,6 +427,44 @@ test "a generic function's type parameters stand for anything" {
   );
 }
 
+test "a generic's pointer parameter infers its type param through the pointer" {
+  accepts(
+    `fun first<T: num | u32>(T* d) T { ret d[0]; }
+    `fun main() {
+    `  num[2] a = [4, 5];
+    `  num x = first(&a[0]);
+    `}`,
+    "expected `T* d` given a `num*` to stand for `T = num`"
+  );
+}
+
+test "a generic hands its own type param on to another, inferred or written out" {
+  accepts(
+    `fun outer<T: num | u32>(T x, T* p) {
+    `  later(x);
+    `  later<T>(x);
+    `  by_pointer(p);
+    `}
+    `fun later<T: num | u32>(T x) {}
+    `fun by_pointer<T: num | u32>(T* p) {}
+    `fun main() {
+    `  num n = 1;
+    `  outer(n, &n);
+    `}`,
+    "expected a void generic to take the caller's own `T`"
+  );
+  rejects(
+    `fun outer<T: num | str>(T x) {
+    `  later<T>(x);
+    `}
+    `fun later<T: num | u32>(T x) {}
+    `fun main() {
+    `  outer(1);
+    `}`,
+    "expected a caller's wider bound rejected for a narrower one"
+  );
+}
+
 test "nil stands for a pointer, and zero for a null one" {
   accepts(
     `fun main() {

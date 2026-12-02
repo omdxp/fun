@@ -246,6 +246,50 @@ test "compound-initializer with a genuinely unknown type is still rejected" {
   assert r.is_err(), "expected an undeclared initializer type to be rejected";
 }
 
+test "a function passed as a value above its definition compiles" {
+  str src = `fun apply(fun(num) num f, num x) num {
+  `  ret f(x);
+  `}
+  `fun main() num {
+  `  ret apply(twice, 3);
+  `}
+  `fun twice(num x) num {
+  `  ret x * 2;
+  `}`;
+  let out = emit_c(src, "a function passed as a value above its definition compiles");
+  assert contains(out, "apply(twice, 3)"), "expected the function passed by name";
+}
+
+test "a generic with a pointer parameter instantiates for the pointee type" {
+  str src = `fun first<T: num | u32>(T* d) T {
+  `  ret d[0];
+  `}
+  `fun outer<T: num | u32>(T* d) T {
+  `  ret later<T>(d);
+  `}
+  `fun later<T: num | u32>(T* d) T {
+  `  ret first(d);
+  `}
+  `fun main() num {
+  `  num[2] a = [4, 5];
+  `  ret first(&a[0]) + outer(&a[0]);
+  `}`;
+  let out = emit_c(src, "a generic with a pointer parameter instantiates for the pointee type");
+  assert contains(out, "first__num(int64_t* d)"), "expected `T` bound to the pointee, the param a pointer";
+  assert contains(out, "later__num("), "expected an explicit forward generic call instantiated";
+}
+
+test "an unknown name passed as a value is still rejected" {
+  str src = `fun apply(fun(num) num f, num x) num {
+  `  ret f(x);
+  `}
+  `fun main() num {
+  `  ret apply(nowhere, 3);
+  `}`;
+  let r = transpile_source(src);
+  assert r.is_err(), "expected an undeclared function value rejected";
+}
+
 test "compound-assignment operators %= &= |= ^= transpile" {
   str src = `fun main() num {
   `  num a = 100; a %= 7;
