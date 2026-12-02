@@ -4604,7 +4604,7 @@ fun _lint_file(str file, LintOutcome* out) {
   defer import_cache_free(&cache);
   let parsed = parse_program_cached(file, nil, &cache);
   if parsed.is_err() {
-    out.failures.push(format("{str}: error: {str}", file, parsed.unwrap_err()));
+    out.failures.push(_lint_failure(file, parsed.unwrap_err()));
     ret;
   }
   let merged = parsed.unwrap();
@@ -4675,6 +4675,20 @@ fun _in_fixtures_dir(str path) flag {
     i = i + 1;
   }
   ret false;
+}
+
+// `file`'s failure as lint reports one, led by where it is when the
+// message ends with a `Location: file:line:col` line.
+fun _lint_failure(str file, str message) str {
+  num at = index_of_str(message, "\nLocation: ");
+  if at < 0 {
+    ret format("{str}: error: {str}", file, message);
+  }
+  str what = substr(message, 0, at);
+  defer free(what);
+  str where = substr(message, at + 11, len(message) - at - 11);
+  defer free(where);
+  ret format("{str}: error: {str}", where, what);
 }
 
 // Lints every `.fn` file under `root`, which may name a directory or one
@@ -5759,4 +5773,48 @@ test "a shared library's file name follows the system's convention" {
   } else {
     assert equals(name, "libgame.so"), name;
   }
+}
+
+test "an import is used by what it brings in from its own imports" {
+  make_dir_all("fun-out/_lint_reach");
+  str through = "fun-out/_lint_reach/through.fn";
+  write_string(
+    through,
+    "use std.math;\nuse std.io;\n\nfun main() {\n  println(format(\"{f64}\", cos(1.0)));\n}\n"
+  );
+  defer remove_file(through);
+  str both = "fun-out/_lint_reach/both.fn";
+  write_string(
+    both,
+    "use std.math;\nuse std.c.math;\nuse std.io;\n\nfun main() {\n  println(format(\"{f64}\", cos(1.0)));\n}\n"
+  );
+  defer remove_file(both);
+  let first = lint_paths(through);
+  let second = lint_paths(both);
+  assert first.is_ok() && second.is_ok(), "expected both files to lint";
+  LintOutcome a = first.unwrap();
+  defer a.findings.free();
+  defer a.failures.free();
+  LintOutcome b = second.unwrap();
+  defer b.findings.free();
+  defer b.failures.free();
+  for f : a.findings {
+    assert !contains(f.message, "std.math"), f.message;
+  }
+  flag flagged = false;
+  for f : b.findings {
+    if contains(f.message, "unused import 'std.math'") {
+      flagged = true;
+    }
+  }
+  assert flagged, "expected std.math unused once std.c.math is imported directly";
+}
+
+test "a lint failure with a location leads with it" {
+  str placed = _lint_failure("a.fn", "import not found: b.fn\nLocation: a.fn:3:1");
+  defer free(placed);
+  assert equals(placed, "a.fn:3:1: error: import not found: b.fn"), placed;
+  str plain = _lint_failure("a.fn", "parse error in a.fn");
+  defer free(plain);
+  assert equals(plain, "a.fn: error: parse error in a.fn"), plain;
 }

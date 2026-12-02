@@ -2410,6 +2410,80 @@ fun _module_is_read(str path, str importer, Vec<Node>* program, Set<str>* read) 
   if equals(resolved, "") {
     ret false;
   }
+  if _file_declares_a_read(resolved, program, read) {
+    ret true;
+  }
+  // What a module imports comes in with it: `cos` reaches a file through
+  // `std.math`'s own import of `std.c.math`. A module the file also
+  // imports itself earns that import instead.
+  Vec<str> owned;
+  owned.init(16);
+  defer _free_strs(&owned);
+  Set<str> direct = set_init("", 16);
+  defer direct.free();
+  Vec<str> mine;
+  mine.init(16);
+  defer mine.free();
+  _files_imported_by(importer, &mine, &owned);
+  for f : mine {
+    direct.add(f);
+  }
+  Set<str> seen = set_init("", 16);
+  defer seen.free();
+  seen.add(resolved);
+  Vec<str> todo;
+  todo.init(16);
+  defer todo.free();
+  _files_imported_by(resolved, &todo, &owned);
+  num k = 0;
+  for k < todo.len {
+    str next = todo.get(k);
+    k += 1;
+    if seen.has(next) || direct.has(next) {
+      continue;
+    }
+    seen.add(next);
+    if _file_declares_a_read(next, program, read) {
+      ret true;
+    }
+    _files_imported_by(next, &todo, &owned);
+  }
+  ret false;
+}
+
+// Adds to `out` the file each import written in `file` resolves to,
+// keeping every string made in `owned` to be freed later. The merged
+// program keeps no import statements, so the file is read again.
+fun _files_imported_by(str file, Vec<str>* out, Vec<str>* owned) {
+  Vec<Node> nodes = _entry_nodes(file, nil);
+  defer free_node_tree(&nodes);
+  for n : nodes {
+    fit n.kind {
+      .Import(module) -> {
+        str path = resolve_import_path(file, module.path);
+        str resolved = _normalize_path(path);
+        owned.push(path);
+        owned.push(resolved);
+        if !equals(resolved, "") {
+          out.push(resolved);
+        }
+      }
+      _ -> {}
+    }
+  }
+}
+
+fun _free_strs(Vec<str>* strs) {
+  for s : *strs {
+    if len(s) > 0 {
+      free(s);
+    }
+  }
+  strs.free();
+}
+
+// True when `file` declares any name in `read`.
+fun _file_declares_a_read(str resolved, Vec<Node>* program, Set<str>* read) flag {
   num i = 0;
   for i < program.len {
     Node* node = &program.data[i];
