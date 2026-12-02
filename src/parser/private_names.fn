@@ -52,7 +52,11 @@ fun declared_name(Node* n, flag* is_type) Option<str> {
 }
 
 // A short, C-safe tag for `file`, made unique among `used`.
-fun file_tag(str file, Set<str>* used) str {
+// The tag a private name declared in `file` gets when it has to be
+// separated: the file's name without its extension, letters and digits
+// kept and anything else made `_`. A second file with the same tag gets a
+// number after it.
+pub fun file_tag_base(str file) str {
   str base = strip_ext(basename(file));
   StringBuilder sb = string_builder_init(16);
   num i = 0;
@@ -66,6 +70,11 @@ fun file_tag(str file, Set<str>* used) str {
   if len(tag) == 0 {
     tag = "file";
   }
+  ret tag;
+}
+
+fun file_tag(str file, Set<str>* used) str {
+  str tag = file_tag_base(file);
   str unique = tag;
   num n = 2;
   for used.has(unique) {
