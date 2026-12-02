@@ -22,6 +22,7 @@ use std.option;
 use std.result;
 use std.io;
 use std.map;
+use std.math;
 use std.c.mem;
 
 // How seriously a client should take one finding.
@@ -212,7 +213,7 @@ fun _diagnose_uncached(AnalysisCache* cache, Document doc) Vec<Diagnostic> {
     str message = len(read.import_error) > 0
     ? substr(read.import_error, 0, len(read.import_error))
     : substr(imports_msg, 0, len(imports_msg));
-    out.push(_at_start(DIAG_SEVERITY_ERROR, message));
+    out.push(_located(DIAG_SEVERITY_ERROR, message, path));
     ret out;
   }
   ProgramMergeResult program = read.program;
@@ -315,6 +316,46 @@ fun _diagnose_uncached(AnalysisCache* cache, Document doc) Vec<Diagnostic> {
 
 // A finding with no position of its own, which a client shows against
 // the start of the file.
+// `message` placed where its trailing `Location: file:line:col` points,
+// when that is in the document at `path`; at the start otherwise.
+fun _located(num severity, str message, str path) Diagnostic {
+  num at = index_of_str(message, "\nLocation: ");
+  if at < 0 {
+    ret _at_start(severity, message);
+  }
+  str where = substr(message, at + 11, len(message) - at - 11);
+  defer free(where);
+  // The file part may hold a drive's colon, so the numbers are read
+  // from the right.
+  num second = last_index_of_char(where, ':');
+  str head = second > 0 ? substr(where, 0, second) : substr("", 0, 0);
+  defer free(head);
+  num first = last_index_of_char(head, ':');
+  if second <= 0 || first <= 0 {
+    ret _at_start(severity, message);
+  }
+  str file = substr(head, 0, first);
+  defer free(file);
+  str line_text = substr(head, first + 1, len(head) - first - 1);
+  defer free(line_text);
+  str col_text = substr(where, second + 1, len(where) - second - 1);
+  defer free(col_text);
+  str mine = _normalize_path(path);
+  defer free(mine);
+  str theirs = _normalize_path(file);
+  defer free(theirs);
+  if !equals(mine, theirs) {
+    ret _at_start(severity, message);
+  }
+  Diagnostic d = _at_start(severity, substr(message, 0, at));
+  free(message);
+  d.line = max_num(parse_int(line_text) - 1, 0);
+  d.col = max_num(parse_int(col_text) - 1, 0);
+  d.end_line = d.line;
+  d.end_col = d.col + 3;
+  ret d;
+}
+
 fun _at_start(num severity, str message) Diagnostic {
   Diagnostic d;
   d.line = 0;
