@@ -206,25 +206,18 @@ impl Fs {
     ret .Ok(true);
   }
 
-  // Copies a file by reading it fully into memory and writing it back out.
+  // Copies a file byte for byte, whatever it holds.
   pub copy_file(str src, str dst) flag {
-    let data = read_all(src);
-    if data == nil {
-      ret false;
-    }
-    ret write_all(dst, data);
+    ret copy_bytes(src, dst) == .Copied;
   }
 
-  // Copies a file by reading it fully into memory and writing it back out, with Result.
+  // Copies a file byte for byte, with Result.
   pub try_copy_file(str src, str dst) Result<flag, Error> {
-    let data = read_all(src);
-    if data == nil {
-      ret err_kind(.Io, "copy_file read failed", false);
+    fit copy_bytes(src, dst) {
+      .Copied -> { ret .Ok(true); }
+      .ReadFailed -> { ret err_kind(.Io, "copy_file read failed", false); }
+      .WriteFailed -> { ret err_kind(.Io, "copy_file write failed", false); }
     }
-    if write_all(dst, data) == false {
-      ret err_kind(.Io, "copy_file write failed", false);
-    }
-    ret .Ok(true);
   }
 
   // Returns the file size in bytes, or -1 on failure.
@@ -393,7 +386,44 @@ pub fun append_string(str path, str data) flag {
   ret f.append_string(path, data);
 }
 
-// Copies a file by reading it fully into memory and writing it back out.
+enum CopyOutcome {
+  Copied,
+  ReadFailed,
+  WriteFailed
+}
+
+// Copies `src` to `dst` a chunk at a time, so a file of any size or
+// content, zero bytes included, arrives whole.
+fun copy_bytes(str src, str dst) CopyOutcome {
+  File from = open_read(src);
+  if from.handle == nil {
+    ret .ReadFailed;
+  }
+  defer from.close();
+  File to = open_write(dst);
+  if to.handle == nil {
+    ret .WriteFailed;
+  }
+  defer to.close();
+  num chunk = 65536;
+  raw* buf = malloc(chunk);
+  defer free(buf);
+  for true {
+    num n = from.read_into(buf, chunk);
+    if n < 0 {
+      ret .ReadFailed;
+    }
+    if n == 0 {
+      break;
+    }
+    if !to.write_bytes(buf, n) {
+      ret .WriteFailed;
+    }
+  }
+  ret .Copied;
+}
+
+// Copies a file byte for byte, whatever it holds.
 pub fun copy_file(str src, str dst) flag {
   let f = fs();
   ret f.copy_file(src, dst);
@@ -800,4 +830,23 @@ test "a file's modified time moves on when it's written again" {
   _ = remove_file(path);
   assert second.is_ok() && second.unwrap() > first.unwrap(), "expected a later time";
   assert modified_time("fun-out/no-such-file").is_err(), "expected a missing file refused";
+}
+
+test "a copy keeps every byte, zero bytes included" {
+  str src = "fun-out/fs-binary-src.bin";
+  str dst = "fun-out/fs-binary-dst.bin";
+  File out = open_write(src);
+  assert out.handle != nil, "expected the source opened";
+  u8[6] bytes = [1, 0, 2, 0, 0, 3];
+  assert out.write_bytes(&bytes[0] as raw*, 6), "expected the bytes written";
+  out.close();
+  assert copy_file(src, dst), "expected the copy to succeed";
+  assert size(dst) == 6, format("expected all 6 bytes, got {num}", size(dst));
+  File back = open_read(dst);
+  u8[6] read = [9, 9, 9, 9, 9, 9];
+  assert back.read_into(&read[0] as raw*, 6) == 6, "expected 6 bytes back";
+  back.close();
+  assert read[1] == 0 && read[2] == 2 && read[5] == 3, "expected the bytes after a zero kept";
+  _ = remove_file(src);
+  _ = remove_file(dst);
 }
