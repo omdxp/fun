@@ -625,7 +625,9 @@ quick orientation.
   [Option/Result Propagation](#language?anchor=language-option/result-propagation) and
   [Cross-type propagation](#language?anchor=language-cross-type-propagation-/).
 - `std.collections`: collection shapes (`len`/`is_empty`).
-- `std.string`: string helpers.
+- `std.string`: string helpers. `utf8_decode(s, at, &next)` reads the
+  codepoint starting at byte `at` and where the next one starts, standing
+  in U+FFFD for malformed bytes, for walking text a character at a time.
 - `std.channel`/`std.task`/`std.sync`: the concurrency primitives covered
   in [Concurrency](#concurrency).
 - `std.runtime_backend`/`std.thread_runtime`/`std.sync_runtime` and their

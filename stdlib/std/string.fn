@@ -1133,6 +1133,50 @@ pub fun utf8_seq_len(chr lead) num {
   ret 1;
 }
 
+// The codepoint whose UTF-8 encoding starts at byte `at` of `s`, with
+// `next` set to the byte after it. A malformed or cut-off sequence reads
+// as U+FFFD, the replacement character, one byte long, so a walk over bad
+// input still moves on.
+//
+// ```
+// num i = 0;
+// for i < len(s) {
+//   num c = utf8_decode(s, i, &i);
+// }
+// ```
+pub fun utf8_decode(str s, num at, num* next) num {
+  num n = len(s);
+  num b0 = s[at] as num & 0xFF;
+  num want = utf8_seq_len(s[at]);
+  if want == 1 {
+    *next = at + 1;
+    ret b0 < 0x80 ? b0 : 0xFFFD;
+  }
+  if at + want > n {
+    *next = at + 1;
+    ret 0xFFFD;
+  }
+  num c = want == 2 ? b0 & 0x1F : (want == 3 ? b0 & 0x0F : b0 & 0x07);
+  num k = 1;
+  for k < want {
+    num b = s[at + k] as num & 0xFF;
+    if (b & 0xC0) != 0x80 {
+      *next = at + 1;
+      ret 0xFFFD;
+    }
+    c = (c << 6) | (b & 0x3F);
+    k += 1;
+  }
+  // Overlong forms and surrogates aren't codepoints.
+  num least = want == 2 ? 0x80 : (want == 3 ? 0x800 : 0x10000);
+  if c < least || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
+    *next = at + 1;
+    ret 0xFFFD;
+  }
+  *next = at + want;
+  ret c;
+}
+
 // How many UTF-16 code units a codepoint encoded in `seq_len` UTF-8
 // bytes takes: one for anything in the Basic Multilingual Plane (every
 // codepoint up to U+FFFF fits in at most 3 UTF-8 bytes), two (a
@@ -1231,4 +1275,22 @@ test "substr treats a negative start or length as zero" {
   str d = substr("x", 1, -1);
   assert equals(d, ""), "expected the len - 2 shape on a one-character string to be safe";
   free(d);
+}
+
+test "utf8_decode reads codepoints of every length and stands in for bad bytes" {
+  str s = "A\u00e9\u2014\U0001F600";
+  num i = 0;
+  Vec<num> got;
+  got.init(4);
+  defer got.free();
+  for i < len(s) {
+    got.push(utf8_decode(s, i, &i));
+  }
+  assert got.len == 4, "expected 4 codepoints";
+  assert got.get(0) == 0x41 && got.get(1) == 0xE9, "expected A and e acute";
+  assert got.get(2) == 0x2014 && got.get(3) == 0x1F600, "expected the dash and the face";
+  num after = 0;
+  assert utf8_decode("\xC3", 0, &after) == 0xFFFD && after == 1, "expected a cut-off sequence replaced";
+  assert utf8_decode("\xC0\x80", 0, &after) == 0xFFFD && after == 1, "expected an overlong form replaced";
+  assert utf8_decode("\x80", 0, &after) == 0xFFFD && after == 1, "expected a stray continuation replaced";
 }
