@@ -2828,7 +2828,7 @@ pub fun build_project(
       writeln_to(Sink.Stderr, format("[Error]\n{str}", lib_lowered.unwrap_err()));
       ret 1;
     }
-    str lib_out = path_join("fun-out/lib", shared_library_file_name(lib.name));
+    str lib_out = path_join("fun-out/lib", library_file_name(lib.name));
     let lib_code = compile_c_to_exe_mode(lib_c, lib_out, debug_info, true, true);
     if lib_code != 0 {
       ret 1;
@@ -2891,18 +2891,6 @@ fun _unknown_build_target(Manifest* m, Vec<str>* only) str {
     }
   }
   ret "";
-}
-
-// The file a shared library named `name` is built as on this system:
-// `libname.dylib` on macOS, `name.dll` on Windows, `libname.so` elsewhere.
-pub fun shared_library_file_name(str name) str {
-  if runtime_backend_is_windows() {
-    ret format("{str}.dll", name);
-  }
-  if equals(host_os_name(), "macos") {
-    ret format("lib{str}.dylib", name);
-  }
-  ret format("lib{str}.so", name);
 }
 
 // `fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> |
@@ -5852,7 +5840,7 @@ test "a shared library exports its entry file's pub functions and initializes it
   str c_path = "src/cli/shared_lib_fixtures/game.test-out.c";
   str lib_path = path_join(
     "src/cli/shared_lib_fixtures",
-    shared_library_file_name("game_test")
+    library_file_name("game_test")
   );
   Vec<Define> defines;
   defines.init(0);
@@ -5876,7 +5864,7 @@ test "a shared library exports its entry file's pub functions and initializes it
 }
 
 test "a shared library's file name follows the system's convention" {
-  str name = shared_library_file_name("game");
+  str name = library_file_name("game");
   if runtime_backend_is_windows() {
     assert equals(name, "game.dll"), name;
   } elif equals(host_os_name(), "macos") {
