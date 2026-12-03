@@ -1965,6 +1965,32 @@ test "fit on a chr subject checks every branch, not just the first (regression)"
   assert contains(out, "c == '/'"), "expected the fourth char branch";
 }
 
+test "an array literal mixing whole numbers and floats holds floats" {
+  str src = `use std.c.io;
+  `compound S { f32[3] a; }
+  `fun second(f32[3] a) f32 { ret a[1]; }
+  `fun main() num {
+  `  f32 k = 0.25;
+  `  flag on = true;
+  `  f32[3] d = [on ? 1 : 0, k, 2];
+  `  S s;
+  `  s.a = [1, k, 0];
+  `  let e = [on ? 3 : 0, k];
+  `  f32 sum = 0;
+  `  for v : e {
+  `    sum += v;
+  `  }
+  `  printf("%g %g %g %g %g\n", d[1] as f64, s.a[1] as f64, second([on ? 1 : 0, k, 0]) as f64, e[1] as f64, sum as f64);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "mixed_number_literal",
+    "an array literal mixing whole numbers and floats holds floats"
+  );
+  assert contains(out, "0.25 0.25 0.25 0.25 3.25"), "expected every float kept";
+}
+
 test "fit matches on an expression, evaluated once" {
   str src = `use std.c.io;
   `compound Pair { num a; num b; }

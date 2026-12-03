@@ -1210,6 +1210,52 @@ fun _is_hex_digit(chr c) flag {
   ret (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
+// True for a C type an array literal's number elements are emitted as.
+fun _is_number_c_type(str t) flag {
+  fit t {
+    "int64_t", "int32_t", "int16_t", "int8_t", "uint64_t", "uint32_t", "uint16_t", "uint8_t",
+    "double", "float" -> { ret true; }
+    _ -> { ret false; }
+  }
+}
+
+// True for a C floating-point type.
+fun _is_float_c_type(str t) flag {
+  ret equals(t, "double") || equals(t, "float");
+}
+
+// Whether, among an array literal's number elements, the type of one
+// (`fraction`, `literal`) wins over the type held so far (`held_fraction`,
+// `held_literal`): a fraction's over a whole number's, and a value's own
+// over a bare literal's, the same rule the type checker judges by.
+fun _number_type_wins(flag held_fraction, flag held_literal, flag fraction, flag literal) flag {
+  if !held_fraction && fraction {
+    ret true;
+  }
+  ret held_literal && !literal && held_fraction == fraction;
+}
+
+// 1 for a whole-number type name, 2 for a fractional one, 0 otherwise.
+fun _number_type_kind(str name) num {
+  fit name {
+    "num", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64" -> { ret 1; }
+    "dec", "f32", "f64" -> { ret 2; }
+    _ -> { ret 0; }
+  }
+}
+
+// True for an array literal element written as a bare number, negated or
+// not, which takes on the type of the numbers around it.
+fun _is_number_literal_elem(Node* n) flag {
+  fit n.kind {
+    .Number(_) -> { ret true; }
+    .Unary(u) -> {
+      ret equals(u.op, "-") && u.operand != nil && _is_number_literal_elem(u.operand);
+    }
+    _ -> { ret false; }
+  }
+}
+
 // True for a binary bitwise operator, whose result is its left side's
 // type.
 fun is_bitwise_operator(str op) flag {
@@ -9500,9 +9546,12 @@ impl Codegen {
     ret .None;
   }
 
-  // Infers a C element type for a bare array literal from its first
-  // element, for a `let`-inferred declaration's GNU compound-literal
-  // cast. Defaults to `int64_t` for anything unrecognized, which at worst
+  // Infers a C element type for a bare array literal, for a
+  // `let`-inferred declaration's GNU compound-literal cast: its first
+  // element's, but among numbers a value's own type over a bare
+  // literal's and a fraction's over a whole number's, as the type
+  // checker judges it, so `[1, k]` with `k` an f32 holds floats.
+  // Defaults to `int64_t` for anything unrecognized, which at worst
   // produces a C type error rather than a silently wrong value.
   infer_array_literal_elem_c_type(Node* inner) str {
     Vec<Node*> elems;
@@ -9512,7 +9561,27 @@ impl Codegen {
     if elems.len == 0 {
       ret "int64_t";
     }
-    let first = elems.get(0);
+    str held = self._literal_elem_c_type(elems.get(0));
+    flag held_literal = _is_number_literal_elem(elems.get(0));
+    num i = 1;
+    for i < elems.len {
+      Node* elem = elems.get(i);
+      i += 1;
+      str t = self._literal_elem_c_type(elem);
+      if !_is_number_c_type(held) || !_is_number_c_type(t) {
+        continue;
+      }
+      flag literal = _is_number_literal_elem(elem);
+      if _number_type_wins(_is_float_c_type(held), held_literal, _is_float_c_type(t), literal) {
+        held = t;
+        held_literal = false;
+      }
+    }
+    ret held;
+  }
+
+  // One array literal element's C type, from what it is.
+  _literal_elem_c_type(Node* first) str {
     fit first.kind {
       .Number(data) -> {
         fit data {
@@ -19837,6 +19906,28 @@ impl Codegen {
           _ -> {
             ArrayLiteralElemInfo r;
             r.type_name = self.infer_arg_type_name(first)?;
+            // Among numbers, the element type is judged across them all,
+            // as `infer_array_literal_elem_c_type` does.
+            flag held_literal = _is_number_literal_elem(first);
+            num ei = 1;
+            for ei < elems.len {
+              Node* elem = elems.get(ei);
+              ei += 1;
+              let named = self.infer_arg_type_name(elem);
+              if named.is_none() {
+                continue;
+              }
+              num held_kind = _number_type_kind(r.type_name);
+              num kind = _number_type_kind(named.unwrap());
+              if held_kind == 0 || kind == 0 {
+                continue;
+              }
+              flag literal = _is_number_literal_elem(elem);
+              if _number_type_wins(held_kind == 2, held_literal, kind == 2, literal) {
+                r.type_name = named.unwrap();
+                held_literal = false;
+              }
+            }
             r.depth = 1;
             r.dims.init(1);
             r.dims.push(elems.len);
