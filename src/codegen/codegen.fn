@@ -9561,10 +9561,24 @@ impl Codegen {
             _ -> {}
           }
         }
-        ret "int64_t";
+        ret self._elem_c_type_inferred(first);
       }
-      _ -> { ret "int64_t"; }
+      _ -> { ret self._elem_c_type_inferred(first); }
     }
+  }
+
+  // An array literal element's C type from what its expression is known
+  // to be, as a `let` infers one: a field (`[a.x, a.y]`), a method call,
+  // and the rest. A number when nothing is known.
+  _elem_c_type_inferred(Node* elem) str {
+    let dt = self.infer_let_expr_type(elem);
+    if dt.is_some() {
+      str c_type = self.write_type_text(dt.unwrap());
+      if !equals(c_type, "") {
+        ret c_type;
+      }
+    }
+    ret "int64_t";
   }
 
   // Emits `&operand`'s operand text, hoisting it into an addressable

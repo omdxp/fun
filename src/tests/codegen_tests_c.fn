@@ -4067,3 +4067,32 @@ test "an open file is read and written at any offset, its buffer flushed first" 
   assert contains(out, "4 2 4 3 1"), "expected the byte counts";
   assert contains(out, "3 0 9 8 65"), "expected the bytes, the buffered one included";
 }
+
+test "an array literal of fields takes the fields' type, looped over or bound" {
+  str src = `use std.c.io;
+  `compound Pair {
+  `  num a;
+  `  num b;
+  `}
+  `compound Holder {
+  `  Pair x;
+  `  Pair y;
+  `}
+  `fun main() num {
+  `  Holder h = Holder{x = Pair{a = 1, b = 2}, y = Pair{a = 3, b = 4}};
+  `  Holder* hp = &h;
+  `  num total = 0;
+  `  for item : [hp.x, hp.y] {
+  `    total += item.a + item.b;
+  `  }
+  `  let both = [h.y, h.x];
+  `  printf("%lld %lld\n", total, both[0].b);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "for_literal_fields",
+    "an array literal of fields takes the fields' type, looped over or bound"
+  );
+  assert contains(out, "10 4"), "expected each field's values, not numbers";
+}
