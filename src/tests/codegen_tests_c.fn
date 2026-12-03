@@ -1991,6 +1991,26 @@ test "an array literal mixing whole numbers and floats holds floats" {
   assert contains(out, "0.25 0.25 0.25 0.25 3.25"), "expected every float kept";
 }
 
+test "an array literal of whole-number expressions fills a float array" {
+  str src = `use std.c.io;
+  `compound P { f32[3] u; }
+  `fun main() num {
+  `  flag on = true;
+  `  num n = 7;
+  `  P p;
+  `  p.u = [on ? 1 : 0, n, 2];
+  `  f32[2] q = [n, 3];
+  `  printf("%g %g %g\n", p.u[0] as f64, p.u[1] as f64, q[0] as f64);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "whole_number_expression_array",
+    "an array literal of whole-number expressions fills a float array"
+  );
+  assert contains(out, "1 7 7"), "expected each whole number stored as a float";
+}
+
 test "fit matches on an expression, evaluated once" {
   str src = `use std.c.io;
   `compound Pair { num a; num b; }
