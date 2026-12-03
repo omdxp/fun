@@ -1210,9 +1210,18 @@ fun _is_hex_digit(chr c) flag {
   ret (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
+// True for a binary bitwise operator, whose result is its left side's
+// type.
+fun is_bitwise_operator(str op) flag {
+  fit op {
+    "&", "|", "^", "<<", ">>" -> { ret true; }
+    _ -> { ret false; }
+  }
+}
+
 // True for one of the 5 ordinary arithmetic operators - used by
 // `infer_let_expr_type`'s own numeric-widening fallback, not a general
-// operator classifier (comparison/logical/bitwise operators are handled
+// operator classifier (comparison and logical operators are handled
 // elsewhere and never need a declared type resolved this way).
 fun is_arithmetic_operator(str op) flag {
   fit op {
@@ -15966,6 +15975,34 @@ impl Codegen {
   // effect when read twice; a call subject is hoisted into one
   // `__auto_type __fit_subjN = <call>;` temp whose bare-shorthand enum
   // type comes from the callee's declared return type.
+  // Declares a local holding `exp`, worked out once, typed as a `let`
+  // would type it, for a `fit` to match on; its name, or `.None` when its
+  // type can't be known.
+  _hoist_fit_subject(Node* exp) Option<str> {
+    let dt_opt = self.infer_let_expr_type(exp);
+    if dt_opt.is_none() {
+      ret .None;
+    }
+    DataType dt = dt_opt.unwrap();
+    str name = self.next_fit_subj_name();
+    str c_type = self.write_type_text(dt);
+    if equals(c_type, "") {
+      ret .None;
+    }
+    self.state.write(c_type);
+    self.state.write(" ");
+    self.state.write(name);
+    self.state.write(" = ");
+    let err = self.emit_expr(*exp);
+    if err.is_some() {
+      ret .None;
+    }
+    self.state.write(";\n");
+    self.state.write_indent();
+    self.record_local_typed(name, dt.type_str, dtype_is_pointer(dt), dt);
+    ret .Some(name);
+  }
+
   emit_fit(FitStmtNode f) Option<CodegenErrorKind> {
     str subj_name = "";
     flag subj_is_pointer = false;
@@ -16230,18 +16267,27 @@ impl Codegen {
             subj_type = resolved_rtype;
             subj_is_pointer = false;
           }
-        } else {
-          if !equals(dot_e.op, ".") {
-            ret .Some(.UnsupportedNode);
-          }
+        } elif equals(dot_e.op, ".") {
           let r = self.resolve_field_chain(f.exp)?!(.UnsupportedNode);
           subj_name = r.text;
           subj_type = .Some(r.type_name);
           subj_is_pointer = r.is_pointer;
           subj_dtype = r.dtype;
+        } else {
+          // Any other expression (`fit h & 7`) is worked out once into a
+          // local of its own, matched like any other.
+          let held = self._hoist_fit_subject(f.exp)?!(.UnsupportedNode);
+          subj_name = held;
+          subj_type = self.lookup_local_type_name(held);
+          subj_dtype = self.lookup_local_dtype(held);
         }
       }
-      _ -> { ret .Some(.UnsupportedNode); }
+      _ -> {
+        let held = self._hoist_fit_subject(f.exp)?!(.UnsupportedNode);
+        subj_name = held;
+        subj_type = self.lookup_local_type_name(held);
+        subj_dtype = self.lookup_local_dtype(held);
+      }
     }
 
     flag wrote_branch = false;
@@ -20230,6 +20276,9 @@ impl Codegen {
           DataType cmp_dt = dtype_new();
           cmp_dt.type_str = "flag";
           ret .Some(cmp_dt);
+        }
+        if is_bitwise_operator(e.op) && e.has_left && e.has_right {
+          ret self.infer_let_expr_type(e.left);
         }
         if is_arithmetic_operator(e.op) && e.has_left && e.has_right {
           let left_dt_opt = self.infer_let_expr_type(e.left);
