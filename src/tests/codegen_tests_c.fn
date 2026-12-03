@@ -4035,3 +4035,35 @@ test "integer constants fold where C needs a constant: array sizes and constants
   str out = run_source_forcing_msvc(src, "const_folding_msvc", label);
   assert contains(out, "9 1 7 3 19 0.5"), "expected the folded values at run time";
 }
+
+test "an open file is read and written at any offset, its buffer flushed first" {
+  str src = `use std.c.io;
+  `use std.c.file;
+  `fun main() num {
+  `  FILE* f = fopen("fun-out/file_at_test.bin", "w+b");
+  `  u8[4] head = [1, 2, 3, 4];
+  `  u8[2] tail = [9, 8];
+  `  num a = __fun_file_write_at(f, 0, &head[0], 4);
+  `  num b = __fun_file_write_at(f, 10, &tail[0], 2);
+  `  u8[8] got;
+  `  num c = __fun_file_read_at(f, 2, &got[0], 4);
+  `  num d = __fun_file_read_at(f, 9, &got[4], 8);
+  `  fputs("A", f);
+  `  u8[1] first;
+  `  num e = __fun_file_read_at(f, 0, &first[0], 1);
+  `  printf("%lld %lld %lld %lld %lld\n", a, b, c, d, e);
+  `  printf("%d %d %d %d %d\n", got[0], got[2], got[5], got[6], first[0]);
+  `  fclose(f);
+  `  remove("fun-out/file_at_test.bin");
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "file_at",
+    "an open file is read and written at any offset, its buffer flushed first"
+  );
+  // Four, two, four, then three up to the end; the gap reads as zeros,
+  // and the buffered "A" is in the file before it's read back.
+  assert contains(out, "4 2 4 3 1"), "expected the byte counts";
+  assert contains(out, "3 0 9 8 65"), "expected the bytes, the buffered one included";
+}

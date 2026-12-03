@@ -1,0 +1,18 @@
+// Reading and writing an open file at any offset, backing `std.io.File`'s
+// `read_at` and `write_at`.
+//
+// The compiler emits this into the prelude of any program that imports this
+// module: `pread` and `pwrite` on the stream's descriptor on POSIX, `ReadFile`
+// and `WriteFile` at an offset on its handle on Windows. The stream is
+// flushed first, so its buffer and the file agree. A read or write at an
+// offset doesn't move a shared position on POSIX, so threads can read one
+// file at once. Use `std.io.File` rather than calling these directly.
+
+use std.c.io;
+
+// Reads up to `len` bytes at `offset` into `buf`: the bytes read, fewer at
+// the end of the file, or -1.
+pub fun __fun_file_read_at(FILE* f, num offset, u8* buf, num len) num;
+
+// Writes the `len` bytes at `data` at `offset`: the bytes written, or -1.
+pub fun __fun_file_write_at(FILE* f, num offset, u8* data, num len) num;
