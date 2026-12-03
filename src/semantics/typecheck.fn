@@ -2887,10 +2887,14 @@ impl Checker {
     _call_args(items, &elements);
 
     CheckedType held = checked_unknown();
+    // Whether `held` came from a bare number literal, which takes on
+    // whatever number type the rest of the literal has.
+    flag held_literal = false;
     flag all_number_literals = elements.len > 0;
     num i = 0;
     for i < elements.len {
-      if !_is_number_literal_node(elements.get(i)) {
+      flag literal = _is_number_literal_node(elements.get(i));
+      if !literal {
         all_number_literals = false;
       }
       CheckedType element = self.infer(elements.get(i), env);
@@ -2900,7 +2904,19 @@ impl Checker {
       }
       if is_unknown(held) {
         held = element;
+        held_literal = literal;
         continue;
+      }
+      // Numbers take the most telling type among them: a value's own
+      // over a bare literal's, and a fraction's over a whole number's,
+      // so `[1, k]` with `k` an f32 is an f32 array.
+      if _is_numeric(held) && _is_numeric(element) {
+        flag widens = held.base == .Num && element.base == .Dec;
+        if widens || (held_literal && !literal && held.base == element.base) {
+          held = element;
+          held_literal = false;
+          continue;
+        }
       }
       if !can_assign(held, element) && !can_assign(element, held) {
         self.fail(

@@ -328,6 +328,27 @@ test "an array literal holds one type" {
   );
 }
 
+test "an array literal of whole numbers and floats is a float array" {
+  accepts(
+    `compound S { f32[2] a; }
+    `fun main() {
+    `  f32 k = 0.5;
+    `  flag on = true;
+    `  f32[3] d = [on ? 1 : 0, k, 2];
+    `  S s;
+    `  s.a = [1, k];
+    `}`,
+    "expected the whole numbers to take the floats' type"
+  );
+  rejects(
+    `fun main() {
+    `  f32 k = 0.5;
+    `  num[2] n = [1, k];
+    `}`,
+    "expected a float in a whole-number array to be rejected"
+  );
+}
+
 test "a ternary's two branches must share a type" {
   rejects(
     `fun main() {

@@ -11751,3 +11751,27 @@ test "a closure with a capture list gets its inferred-type inlay hint" {
   str hints = inlay_hints(&reads, doc, 0, 8);
   assert contains(hints, `": closure(num) flag"`), "expected the closure's type past its capture list";
 }
+
+test "a let of whole numbers and floats is hinted as a float array" {
+  str src = `fun main() {
+  `  f32 k = 0.5;
+  `  flag on = true;
+  `  let e = [on ? 3 : 0, k];
+  `  let f = [1, k];
+  `  let g = [1, 2];
+  `  _ = e;
+  `  _ = f;
+  `  _ = g;
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///mixed_literal_hint.fn";
+  doc.path = "mixed_literal_hint.fn";
+  doc.text = src;
+  doc.version = 1;
+  str hints = inlay_hints(&reads, doc, 0, 10);
+  assert contains(hints, `"line":3,"character":7},"label":": f32[]"`), "expected the ternary and float to give f32";
+  assert contains(hints, `"line":4,"character":7},"label":": f32[]"`), "expected a literal to take the float's type";
+  assert contains(hints, `"line":5,"character":7},"label":": num[]"`), "expected whole numbers to stay num";
+}

@@ -5552,6 +5552,30 @@ pub fun infer_let_local_type_with_args(
   ret _infer_type(tokens, val_tok_opt.unwrap(), program, file, line, out_args, 0);
 }
 
+// 1 for a whole-number type name, 2 for a fractional one, 0 otherwise.
+fun _number_kind(str name) num {
+  fit name {
+    "num", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64" -> { ret 1; }
+    "dec", "f32", "f64" -> { ret 2; }
+    _ -> { ret 0; }
+  }
+}
+
+// True when the array literal element starting at `start` is a bare
+// number, negated or not, running up to a `,` or the literal's closing
+// bracket at `close_idx`.
+fun _lone_number_element(Vec<Token>* tokens, num start, num close_idx) flag {
+  num i = start;
+  if i < close_idx && token_is_operator(tokens.get(i), "-") {
+    i += 1;
+  }
+  if i >= close_idx || tokens.get(i).type != .Number {
+    ret false;
+  }
+  i += 1;
+  ret i == close_idx || token_is_operator(tokens.get(i), ",");
+}
+
 // True when the tokens right after the '?' at `q_idx` contain a
 // genuine ternary ':' before the bounded context around them ends -
 // the same disambiguation the real parser's own
@@ -6453,7 +6477,37 @@ fun _infer_type_primary(
         if equals(elem_type, "") {
           ret "";
         }
-        *out_end_idx = close_opt.unwrap();
+        // Among numbers, the element type is judged across them all, as
+        // the type checker does: a value's own over a bare literal's,
+        // and a fraction's over a whole number's.
+        num close_idx = close_opt.unwrap();
+        flag held_literal = _lone_number_element(tokens, open_idx + 1, close_idx);
+        num nest = 0;
+        num k = open_idx + 1;
+        for k < close_idx {
+          Token kt = tokens.get(k);
+          if token_is_operator(kt, "(") || token_is_operator(kt, "[") || token_is_symbol(kt, '{') {
+            nest += 1;
+          } elif token_is_symbol(kt, ')') || token_is_symbol(kt, ']') || token_is_symbol(kt, '}') {
+            nest -= 1;
+          } elif nest == 0 && token_is_operator(kt, ",") {
+            let next_opt = token_after(tokens, k + 1);
+            if next_opt.is_some() && !token_is_symbol(next_opt.unwrap(), ']') {
+              num start = index_of_token(tokens, next_opt.unwrap());
+              str t = _infer_type(tokens, next_opt.unwrap(), program, file, line, nil, depth + 1);
+              num held_kind = _number_kind(elem_type);
+              num kind = _number_kind(t);
+              flag literal = _lone_number_element(tokens, start, close_idx);
+              if held_kind > 0 && kind > 0 &&
+                ((held_kind == 1 && kind == 2) || (held_literal && !literal && held_kind == kind)) {
+                elem_type = t;
+                held_literal = false;
+              }
+            }
+          }
+          k += 1;
+        }
+        *out_end_idx = close_idx;
         ret format("{str}[]", elem_type);
       }
       ret "";
