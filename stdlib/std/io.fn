@@ -1114,8 +1114,12 @@ test "a file is read and written at any offset" {
   assert f.seek(0, 0) && f.write("A"), "expected a buffered write";
   assert f.read_at(0, &got[0], 1) == 1 && got[0] == 65, "expected the buffered byte read back";
   f.close();
-  File again = open_update(path);
+  File again = try_open_update(path).unwrap();
   assert again.size() == 12, "expected the contents kept on reopening";
   again.close();
   remove(path);
+  // A file that can't be opened, and one closed: every form fails.
+  assert try_open_update("fun-out/no/such/dir/at.bin").is_err(), "expected no file opened";
+  assert again.read_at(0, &got[0], 1) == -1 && again.write_at(0, &got[0], 1) == -1, "expected a closed file refused";
+  assert again.try_read_at(0, &got[0], 1).is_err() && again.try_write_at(0, &got[0], 1).is_err(), "expected the try_ forms to fail too";
 }
