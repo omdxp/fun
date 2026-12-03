@@ -1,6 +1,7 @@
 // File and buffer IO utilities.
 
 use std.c.io;
+use std.c.file;
 use std.c.mem;
 use std.string;
 use std.vec;
@@ -281,6 +282,27 @@ pub fun try_open_write(str path) Result<File, Error> {
   ret .Ok(f);
 }
 
+// Opens a file to read and write anywhere in it (binary), keeping what's
+// in it and creating it when missing; returned File has a null handle on
+// failure.
+pub fun open_update(str path) File {
+  File f;
+  f.handle = fopen(path, "r+b");
+  if f.handle == nil {
+    f.handle = fopen(path, "w+b");
+  }
+  ret f;
+}
+
+// Open file to read and write anywhere in it (binary) with Result.
+pub fun try_open_update(str path) Result<File, Error> {
+  let f = open_update(path);
+  if f.handle == nil {
+    ret err_kind(.Io, "open_update failed", f);
+  }
+  ret .Ok(f);
+}
+
 // Opens a file for appending (binary); returned File has a null handle on failure.
 pub fun open_append(str path) File {
   File f;
@@ -486,6 +508,44 @@ impl File {
   }
 
   // Tell current file position.
+  // Reads up to `len` bytes at byte `offset` into `buf`, without moving
+  // the position reads and writes otherwise go from: how many were read,
+  // fewer than `len` only at the end of the file, or -1. On POSIX,
+  // threads can read one file this way at once.
+  pub read_at(num offset, u8* buf, num len) num {
+    if self.handle == nil {
+      ret -1;
+    }
+    ret __fun_file_read_at(self.handle, offset, buf, len);
+  }
+
+  // Reads at an offset with Result.
+  pub try_read_at(num offset, u8* buf, num len) Result<num, Error> {
+    num got = self.read_at(offset, buf, len);
+    if got < 0 {
+      ret err_kind(.Io, "read_at failed", 0);
+    }
+    ret .Ok(got);
+  }
+
+  // Writes the `len` bytes at `data` at byte `offset`, growing the file
+  // when that's past its end: how many were written, or -1.
+  pub write_at(num offset, u8* data, num len) num {
+    if self.handle == nil {
+      ret -1;
+    }
+    ret __fun_file_write_at(self.handle, offset, data, len);
+  }
+
+  // Writes at an offset with Result.
+  pub try_write_at(num offset, u8* data, num len) Result<num, Error> {
+    num put = self.write_at(offset, data, len);
+    if put < 0 {
+      ret err_kind(.Io, "write_at failed", 0);
+    }
+    ret .Ok(put);
+  }
+
   pub tell() num {
     if self.handle == nil {
       ret -1;
@@ -1033,4 +1093,29 @@ test "fmt_u64 prints the whole unsigned range" {
   assert equals(fmt_u64(0), "0"), "expected zero";
   assert equals(fmt_u64(18446744073709551615), "18446744073709551615"), "expected u64 max";
   assert equals(format("{u8}-{f32}", 7, 2.5), "7-2.5"), "expected fixed-width placeholders filled";
+}
+
+test "a file is read and written at any offset" {
+  str path = "fun-out/io_at_test.bin";
+  File f = open_update(path);
+  assert f.handle != nil, "expected the file opened";
+  u8[4] head = [1, 2, 3, 4];
+  u8[2] tail = [9, 8];
+  assert f.write_at(0, &head[0], 4) == 4, "expected four bytes written";
+  // Past the end: the gap reads back as zeros.
+  assert f.try_write_at(10, &tail[0], 2).unwrap() == 2, "expected two bytes further on";
+  assert f.size() == 12, "expected the file grown to twelve bytes";
+  u8[8] got;
+  assert f.read_at(2, &got[0], 4) == 4, "expected four bytes read";
+  assert got[0] == 3 && got[1] == 4 && got[2] == 0 && got[3] == 0, "expected the bytes from offset 2";
+  assert f.try_read_at(9, &got[0], 8).unwrap() == 3, "expected a read stopping at the end";
+  assert got[1] == 9 && got[2] == 8, "expected the last bytes";
+  // A buffered write is flushed before a read at an offset.
+  assert f.seek(0, 0) && f.write("A"), "expected a buffered write";
+  assert f.read_at(0, &got[0], 1) == 1 && got[0] == 65, "expected the buffered byte read back";
+  f.close();
+  File again = open_update(path);
+  assert again.size() == 12, "expected the contents kept on reopening";
+  again.close();
+  remove(path);
 }
