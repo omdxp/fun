@@ -6095,6 +6095,14 @@ fun _infer_type_primary(
       if equals(token_word(val_tok), "fun") {
         num fun_idx = index_of_token(tokens, val_tok);
         let lparen_opt = token_after(tokens, fun_idx + 1);
+        // A capture list (`fun[&x](...)`) comes before the parameters.
+        if lparen_opt.is_some() && token_is_operator(lparen_opt.unwrap(), "[") {
+          num bk = index_of_token(tokens, lparen_opt.unwrap()) + 1;
+          for bk < tokens.len && !token_is_symbol(tokens.get(bk), ']') {
+            bk = bk + 1;
+          }
+          lparen_opt = token_after(tokens, bk + 1);
+        }
         if lparen_opt.is_none() || !token_is_operator(lparen_opt.unwrap(), "(") {
           ret "";
         }

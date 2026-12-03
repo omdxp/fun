@@ -779,6 +779,15 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
     (next.type == .Keyword && (equals(nt, "nil") || equals(nt, "panic"))) ||
     next.type == .Boolean;
   if names_declaration {
+    // Nothing is declared where an operand is expected: `y += SIZE * n;`
+    // multiplies.
+    num before_base = base_idx >= 0 ? _prev_significant(tokens, base_idx) : -1;
+    if before_base >= 0 && _is_close_run(token_text(base)) == 0 {
+      str bt = token_text(tokens.get(before_base));
+      if _expects_operand(bt) || equals(bt, "ret") {
+        ret false;
+      }
+    }
     num after_idx = _next_significant(tokens, next_idx + 1);
     if after_idx < 0 {
       ret false;

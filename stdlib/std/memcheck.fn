@@ -864,7 +864,7 @@ fun __mc_slab_grow_arenas_if_needed() {
 // already hold `__mc_mu`.
 fun __mc_slab_new_arena(num slot_size) num {
   __mc_slab_grow_arenas_if_needed();
-  num data_bytes = __MC_SLAB_SLOTS* slot_size;
+  num data_bytes = __MC_SLAB_SLOTS * slot_size;
   num total_size = 0;
   raw* mmap_base = nil;
   raw* data_base = __fun_mc_guard_alloc(data_bytes, &total_size, &mmap_base);
