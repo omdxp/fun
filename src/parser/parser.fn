@@ -8869,6 +8869,7 @@ impl Parser {
       let merr = self._parse_impl_method(
         is_public,
         type_name,
+        impl_concrete_dt,
         type_params,
         shape_name,
         has_shape_name,
@@ -8918,6 +8919,7 @@ impl Parser {
   _parse_impl_method(
     flag impl_is_public,
     str type_name,
+    DataType* concrete_dt,
     Vec<str> type_params,
     str shape_name,
     flag has_shape_name,
@@ -9045,7 +9047,17 @@ impl Parser {
     self_dt.pointer_depth = 1;
     self_dt.flags.is_pointer = true;
     self_dt.type_str = type_name;
-    if type_params.len > 0 {
+    // An impl for one instantiation (`impl Bag<num>`) types `self` as
+    // that instantiation, so its fields resolve the way a declared
+    // `Bag<num>*` would.
+    if concrete_dt != nil {
+      DataType* own = dtype_clone(concrete_dt);
+      self_dt.type_str = own.type_str;
+      self_dt.generic_args = own.generic_args;
+      own.array_brackets.free();
+      own.tuple_members.free();
+      free(own);
+    } elif type_params.len > 0 {
       Vec<DataType*> self_gargs;
       self_gargs.init(0);
       for tp : type_params {

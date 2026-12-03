@@ -11705,3 +11705,49 @@ test "a parameter hint sits at the start of an argument that opens with a bracke
   assert contains(hints, `"character":11},"label":"size:"`), "expected the hint before the opening bracket, not at as";
   assert contains(hints, `"character":27},"label":"count:"`), "expected the hint before the array literal's bracket";
 }
+
+test "a let in an impl for one instantiation gets its inferred type from self's fields" {
+  str src = `shape Shown {
+  `  size() num;
+  `}
+  `compound Bag<T> {
+  `  T* data;
+  `  num len;
+  `}
+  `impl Bag<num> as Shown {
+  `  size() num {
+  `    let budget = self.len * 24 + self.len * 2 + 3;
+  `    ret budget;
+  `  }
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///concrete_impl_self.fn";
+  doc.path = "concrete_impl_self.fn";
+  doc.text = src;
+  doc.version = 1;
+  assert contains(hover(&reads, doc, 9, 18), "Bag<num>* self"), "expected self typed as the instantiation";
+  assert contains(hover(&reads, doc, 9, 22), "num len"), "expected the field found through self";
+  str hints = inlay_hints(&reads, doc, 0, 12);
+  assert contains(hints, `"line":9,"character":14},"label":": num"`), "expected the let's inferred type";
+}
+
+test "a closure with a capture list gets its inferred-type inlay hint" {
+  str src = `fun main() {
+  `  flag space = true;
+  `  let held = fun[&space](num s) flag {
+  `    ret space && s == 2;
+  `  };
+  `  _ = held;
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///capture_hint.fn";
+  doc.path = "capture_hint.fn";
+  doc.text = src;
+  doc.version = 1;
+  str hints = inlay_hints(&reads, doc, 0, 8);
+  assert contains(hints, `": closure(num) flag"`), "expected the closure's type past its capture list";
+}

@@ -119,6 +119,27 @@ test "formats pointer and address-of spacing" {
   assert equals(got, format("{str}\n", want)), "expected the formatted layout";
 }
 
+test "a constant times a name after an operator multiplies, never declares" {
+  str src = `const f32 SIZE = 2;
+  `const f32 GAP = 3;
+  `fun f(f32 y, f32 n) f32 {
+  `  y += SIZE*GAP;
+  `  f32 h = SIZE*GAP;
+  `  f32 w = 1 + n * SIZE*GAP;
+  `  ret SIZE*GAP;
+  `}`;
+  str want = `const f32 SIZE = 2;
+  `const f32 GAP = 3;
+  `fun f(f32 y, f32 n) f32 {
+  `  y += SIZE * GAP;
+  `  f32 h = SIZE * GAP;
+  `  f32 w = 1 + n * SIZE * GAP;
+  `  ret SIZE * GAP;
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, format("{str}\n", want)), "expected each star spaced as multiplication";
+}
+
 test "groups imports at top, leaving every other top-level statement where it was written" {
   str src = `fun main() num{ret 0;}
   `use std.c.io;
