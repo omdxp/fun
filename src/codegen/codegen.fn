@@ -23859,13 +23859,15 @@ impl Codegen {
   // `std.c.file`'s reads and writes at an offset on an open stream, for
   // `std.io.File`: the stream flushed first, then each call looping until
   // the whole range is done, since the system may move fewer bytes at a
-  // time than asked.
+  // time than asked. Neither moves the stream's position: Windows moves a
+  // handle's position on a read or write at an offset, so it's put back
+  // after.
   emit_file_runtime() {
     self.state.write(
       `#ifdef _WIN32
       `#include <io.h>
-      `static int64_t __fun_file_read_at(FILE* s, int64_t offset, uint8_t* buf, int64_t len) { if (fflush(s) != 0) return -1; HANDLE h = (HANDLE)_get_osfhandle(_fileno(s)); int64_t done = 0; while (done < len) { OVERLAPPED o; memset(&o, 0, sizeof o); uint64_t at = (uint64_t)(offset + done); o.Offset = (DWORD)at; o.OffsetHigh = (DWORD)(at >> 32); DWORD want = (DWORD)((len - done) > 0x40000000 ? 0x40000000 : (len - done)); DWORD got = 0; if (!ReadFile(h, buf + done, want, &got, &o)) { if (GetLastError() == ERROR_HANDLE_EOF) break; return -1; } if (got == 0) break; done += got; } return done; }
-      `static int64_t __fun_file_write_at(FILE* s, int64_t offset, const uint8_t* data, int64_t len) { if (fflush(s) != 0) return -1; HANDLE h = (HANDLE)_get_osfhandle(_fileno(s)); int64_t done = 0; while (done < len) { OVERLAPPED o; memset(&o, 0, sizeof o); uint64_t at = (uint64_t)(offset + done); o.Offset = (DWORD)at; o.OffsetHigh = (DWORD)(at >> 32); DWORD want = (DWORD)((len - done) > 0x40000000 ? 0x40000000 : (len - done)); DWORD put = 0; if (!WriteFile(h, data + done, want, &put, &o) || put == 0) return -1; done += put; } return done; }
+      `static int64_t __fun_file_read_at(FILE* s, int64_t offset, uint8_t* buf, int64_t len) { if (fflush(s) != 0) return -1; HANDLE h = (HANDLE)_get_osfhandle(_fileno(s)); LARGE_INTEGER zero, kept; zero.QuadPart = 0; if (!SetFilePointerEx(h, zero, &kept, FILE_CURRENT)) return -1; int64_t done = 0; while (done < len) { OVERLAPPED o; memset(&o, 0, sizeof o); uint64_t at = (uint64_t)(offset + done); o.Offset = (DWORD)at; o.OffsetHigh = (DWORD)(at >> 32); DWORD want = (DWORD)((len - done) > 0x40000000 ? 0x40000000 : (len - done)); DWORD got = 0; if (!ReadFile(h, buf + done, want, &got, &o)) { if (GetLastError() == ERROR_HANDLE_EOF) break; done = -1; break; } if (got == 0) break; done += got; } SetFilePointerEx(h, kept, NULL, FILE_BEGIN); return done; }
+      `static int64_t __fun_file_write_at(FILE* s, int64_t offset, const uint8_t* data, int64_t len) { if (fflush(s) != 0) return -1; HANDLE h = (HANDLE)_get_osfhandle(_fileno(s)); LARGE_INTEGER zero, kept; zero.QuadPart = 0; if (!SetFilePointerEx(h, zero, &kept, FILE_CURRENT)) return -1; int64_t done = 0; while (done < len) { OVERLAPPED o; memset(&o, 0, sizeof o); uint64_t at = (uint64_t)(offset + done); o.Offset = (DWORD)at; o.OffsetHigh = (DWORD)(at >> 32); DWORD want = (DWORD)((len - done) > 0x40000000 ? 0x40000000 : (len - done)); DWORD put = 0; if (!WriteFile(h, data + done, want, &put, &o) || put == 0) { done = -1; break; } done += put; } SetFilePointerEx(h, kept, NULL, FILE_BEGIN); return done; }
       `#else
       `#include <unistd.h>
       `#include <errno.h>

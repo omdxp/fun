@@ -4,9 +4,10 @@
 // The compiler emits this into the prelude of any program that imports this
 // module: `pread` and `pwrite` on the stream's descriptor on POSIX, `ReadFile`
 // and `WriteFile` at an offset on its handle on Windows. The stream is
-// flushed first, so its buffer and the file agree. A read or write at an
-// offset doesn't move a shared position on POSIX, so threads can read one
-// file at once. Use `std.io.File` rather than calling these directly.
+// flushed first, so its buffer and the file agree. Neither moves the
+// stream's position. On POSIX threads can read one file at once this way; on
+// Windows, where the position is moved and put back, they can't. Use
+// `std.io.File` rather than calling these directly.
 
 use std.c.io;
 
