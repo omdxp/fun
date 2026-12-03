@@ -349,6 +349,28 @@ test "an array literal of whole numbers and floats is a float array" {
   );
 }
 
+test "an array literal of whole-number expressions fits any number array" {
+  accepts(
+    `compound P { f32[3] u; u8[2] b; }
+    `fun main() {
+    `  flag on = true;
+    `  num n = 7;
+    `  P p;
+    `  p.u = [on ? 1 : 0, n, 2];
+    `  p.b = [n, on ? 2 : 3];
+    `  f32[2] q = [n, 3];
+    `}`,
+    "expected whole numbers to fit float and byte arrays one at a time"
+  );
+  rejects(
+    `fun main() {
+    `  str s = "x";
+    `  num[2] n = [1, s];
+    `}`,
+    "expected a string in a number array to be rejected"
+  );
+}
+
 test "a ternary's two branches must share a type" {
   rejects(
     `fun main() {
