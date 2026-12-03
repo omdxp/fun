@@ -1005,7 +1005,14 @@ fun program_uses_std_c_header(Vec<Node> nodes, str file) flag {
     if !n.has_pos {
       continue;
     }
-    if !ends_with(n.pos.filename, file) {
+    // The file's own name, whichever separator its path uses, so
+    // `file.fn` doesn't match `profile.fn`.
+    str name = n.pos.filename;
+    num cut = len(name);
+    for cut > 0 && name[cut - 1] != '/' && name[cut - 1] != '\\' {
+      cut -= 1;
+    }
+    if len(name) - cut != len(file) || !ends_with(name, file) {
       continue;
     }
     if contains(n.pos.filename, "/std/c/") || contains(n.pos.filename, "\\std\\c\\") {
@@ -23554,6 +23561,9 @@ impl Codegen {
     if program_uses_std_c_header(self.all_nodes, "filetime.fn") {
       self.emit_filetime_runtime();
     }
+    if program_uses_std_c_header(self.all_nodes, "file.fn") {
+      self.emit_file_runtime();
+    }
     if program_uses_std_c_header(self.all_nodes, "clock.fn") {
       self.emit_clock_runtime();
     }
@@ -23841,6 +23851,26 @@ impl Codegen {
       `return (int64_t)st.st_mtim.tv_sec * 1000000000LL + (int64_t)st.st_mtim.tv_nsec;
       `#endif
       `}
+      `#endif
+      ``
+    );
+  }
+
+  // `std.c.file`'s reads and writes at an offset on an open stream, for
+  // `std.io.File`: the stream flushed first, then each call looping until
+  // the whole range is done, since the system may move fewer bytes at a
+  // time than asked.
+  emit_file_runtime() {
+    self.state.write(
+      `#ifdef _WIN32
+      `#include <io.h>
+      `static int64_t __fun_file_read_at(FILE* s, int64_t offset, uint8_t* buf, int64_t len) { if (fflush(s) != 0) return -1; HANDLE h = (HANDLE)_get_osfhandle(_fileno(s)); int64_t done = 0; while (done < len) { OVERLAPPED o; memset(&o, 0, sizeof o); uint64_t at = (uint64_t)(offset + done); o.Offset = (DWORD)at; o.OffsetHigh = (DWORD)(at >> 32); DWORD want = (DWORD)((len - done) > 0x40000000 ? 0x40000000 : (len - done)); DWORD got = 0; if (!ReadFile(h, buf + done, want, &got, &o)) { if (GetLastError() == ERROR_HANDLE_EOF) break; return -1; } if (got == 0) break; done += got; } return done; }
+      `static int64_t __fun_file_write_at(FILE* s, int64_t offset, const uint8_t* data, int64_t len) { if (fflush(s) != 0) return -1; HANDLE h = (HANDLE)_get_osfhandle(_fileno(s)); int64_t done = 0; while (done < len) { OVERLAPPED o; memset(&o, 0, sizeof o); uint64_t at = (uint64_t)(offset + done); o.Offset = (DWORD)at; o.OffsetHigh = (DWORD)(at >> 32); DWORD want = (DWORD)((len - done) > 0x40000000 ? 0x40000000 : (len - done)); DWORD put = 0; if (!WriteFile(h, data + done, want, &put, &o) || put == 0) return -1; done += put; } return done; }
+      `#else
+      `#include <unistd.h>
+      `#include <errno.h>
+      `static int64_t __fun_file_read_at(FILE* s, int64_t offset, uint8_t* buf, int64_t len) { if (fflush(s) != 0) return -1; int fd = fileno(s); int64_t done = 0; while (done < len) { ssize_t got = pread(fd, buf + done, (size_t)(len - done), (off_t)(offset + done)); if (got < 0) { if (errno == EINTR) continue; return -1; } if (got == 0) break; done += got; } return done; }
+      `static int64_t __fun_file_write_at(FILE* s, int64_t offset, const uint8_t* data, int64_t len) { if (fflush(s) != 0) return -1; int fd = fileno(s); int64_t done = 0; while (done < len) { ssize_t put = pwrite(fd, data + done, (size_t)(len - done), (off_t)(offset + done)); if (put < 0) { if (errno == EINTR) continue; return -1; } done += put; } return done; }
       `#endif
       ``
     );
