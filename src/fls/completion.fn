@@ -117,6 +117,12 @@ pub fun completion(
   // is exactly when it does not parse. What the tree would have told us
   // is offered when there is a tree, and the words already in the file
   // are offered when there is not, rather than answering with nothing.
+  if !read.parsed && !equals(receiver, "") {
+    str repaired = _repaired_member_completion(cache, doc, line, character, snippets);
+    if !equals(repaired, "") {
+      ret repaired;
+    }
+  }
   if !read.parsed {
     // A bare `.Variant` shorthand has nothing after the dot yet the
     // instant a reader triggers completion by typing it, which is
@@ -1193,6 +1199,63 @@ fun _matching_lparen_backward(Vec<Token>* tokens, num close_idx) num {
     i = i - 1;
   }
   ret -1;
+}
+
+// Marks the uri of a copy of a document made by
+// `_repaired_member_completion`, so the copy is never repaired again.
+const str REPAIRED_SUFFIX = "#fls-repaired";
+
+// A member access being typed (`pair.`) is what keeps the file from
+// parsing, so the token-only path would have to guess the receiver's
+// type. A copy with a placeholder member written at the cursor, and a
+// `;` if one is missing too, parses instead, and completes through the
+// whole tree like any other member access: a `let` local, a call
+// chain, a tuple. "" when neither copy parses.
+fun _repaired_member_completion(
+  AnalysisCache* cache,
+  Document doc,
+  num line,
+  num character,
+  flag snippets
+) str {
+  if ends_with(doc.uri, REPAIRED_SUFFIX) {
+    ret "";
+  }
+  num at = _byte_offset_of(doc.text, line + 1, character + 1);
+  if at < 0 {
+    ret "";
+  }
+  str before = substr(doc.text, 0, at);
+  defer free(before);
+  str after = substr(doc.text, at, len(doc.text) - at);
+  defer free(after);
+  str uri = format("{str}{str}", doc.uri, REPAIRED_SUFFIX);
+  defer free(uri);
+  str[2] fills = ["__fls_member", "__fls_member;"];
+  for fill : fills {
+    str text = format("{str}{str}{str}", before, fill, after);
+    defer free(text);
+    Document copy = doc;
+    copy.uri = uri;
+    copy.text = text;
+    copy.has_edit_range = false;
+    flag parsed = cache.of(copy).parsed;
+    str reply = "";
+    if parsed {
+      reply = completion(cache, copy, line, character, snippets);
+    }
+    cache.forget(uri);
+    // The placeholder offered back means the receiver went unresolved
+    // and the reply is every name in scope, which the token-only path
+    // answers better.
+    if parsed && !contains(reply, `"label":"__fls_member"`) {
+      ret reply;
+    }
+    if parsed {
+      ret "";
+    }
+  }
+  ret "";
 }
 
 // The raw declared tuple-type text for `name` (e.g. "(num, str)"), read
@@ -3563,6 +3626,22 @@ fun _members_of(
   str current_file,
   Vec<str> concrete_args
 ) {
+  // An alias's members are the type it names.
+  Vec<str> alias_args;
+  alias_args.init(0);
+  defer alias_args.free();
+  str named = resolve_type_alias(program, type_name, &alias_args);
+  if !equals(named, type_name) {
+    _members_of(
+      program,
+      named,
+      items,
+      snippets,
+      current_file,
+      alias_args.len > 0 ? alias_args : concrete_args
+    );
+    ret;
+  }
   // A method declared only in a type-specific impl block (`impl
   // Atomic<num> { fetch_add... }`, next to the generic `impl
   // Atomic<T> { load... }`) is stored under its own mangled name

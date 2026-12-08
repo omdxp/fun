@@ -2623,6 +2623,13 @@ pub fun format_source(str src, str filename) Result<str, str> {
         (s.bool_chain_wrap || s.method_chain_wrap || mid_statement) &&
         s.open_delims == block_baseline {
         s.continuation = 1;
+      } elif mid_statement && s.open_delims > block_baseline &&
+        _leading_closers(&tokens, i) == 0 &&
+        s.delim_lines.get(s.delim_lines.len - 1) < s.line_count - 1 {
+        // The same inside a call's arguments or a literal opened on an
+        // earlier line: one level past the argument the operand belongs
+        // to, not level with the next one.
+        s.continuation = s.continuation + 1;
       }
     }
 
