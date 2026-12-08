@@ -1,0 +1,7 @@
+// A name in capitals that nothing declares is left for the C compiler, as
+// it could be one of its macros. This one isn't, so the error names it at
+// the line below rather than only in the generated C.
+fun main() num {
+  num n = MISSING_WORDS;
+  ret n;
+}

@@ -7,6 +7,8 @@
 // produces.
 
 use ..parser.import_resolver;
+use ..parser.macro_names;
+use cc_output;
 use ..semantics.typecheck;
 use ..semantics.warnings;
 use ..semantics.alias_expand;
@@ -1284,6 +1286,70 @@ fun _quoted_args(Vec<str>* args) str {
   ret b.build();
 }
 
+// Reports each identifier a failed C build's `output` calls undeclared
+// that Fun let through as a C macro, at the Fun line it was first used
+// on: nothing in Fun declares it, and the C compiler knows no macro by
+// that name, so it is most likely a misspelled or missing Fun name.
+fun _report_undeclared_macros(str output) {
+  Vec<str> names = undeclared_names(output);
+  for name : names {
+    fit macro_name_use(name) {
+      .Some(pos) -> {
+        str msg = format(
+          "\n[Error]\nunknown identifier '{str}': nothing in Fun declares it, and the C compiler knows no macro by that name\nLocation: {str}:{num}:{num}-{num}\n",
+          name,
+          pos.filename,
+          pos.line,
+          pos.start_col,
+          pos.end_col
+        );
+        writeln_to(Sink.Stderr, msg);
+        free(msg);
+      }
+      .None -> {}
+    }
+  }
+  free_names(&names);
+}
+
+// Shows a failed C build's output, both streams since cl.exe writes its
+// diagnostics to stdout, after any undeclared names it reports that Fun
+// can place.
+fun _print_cc_failure(ProcessResult r) {
+  _report_undeclared_macros(r.stderr_text);
+  _report_undeclared_macros(r.stdout_text);
+  if !equals(r.stderr_text, "") {
+    writeln_to(Sink.Stderr, r.stderr_text);
+  }
+  if !equals(r.stdout_text, "") {
+    writeln_to(Sink.Stderr, r.stdout_text);
+  }
+}
+
+// Runs C compiler command `argv`, showing what it prints, and on failure
+// what `_print_cc_failure` adds. Returns its exit code.
+fun _run_cc(str[] argv) num {
+  let result = run(argv);
+  if result.is_err() {
+    str msg = format("could not run the C compiler '{str}'", argv[0]);
+    writeln_to(Sink.Stderr, msg);
+    free(msg);
+    ret 1;
+  }
+  ProcessResult r = result.unwrap();
+  if r.exit_code != 0 {
+    _print_cc_failure(r);
+  } else {
+    if !equals(r.stderr_text, "") {
+      writeln_to(Sink.Stderr, r.stderr_text);
+    }
+    if !equals(r.stdout_text, "") {
+      writeln_to(Sink.Stdout, r.stdout_text);
+    }
+  }
+  ret r.exit_code;
+}
+
 fun _compile_with_msvc_bat(
   str vcvarsall,
   str c_path,
@@ -1351,12 +1417,7 @@ fun _compile_with_msvc_bat(
   }
   ProcessResult r = result.unwrap();
   if r.exit_code != 0 {
-    if !equals(r.stderr_text, "") {
-      writeln_to(Sink.Stderr, r.stderr_text);
-    }
-    if !equals(r.stdout_text, "") {
-      writeln_to(Sink.Stderr, r.stdout_text);
-    }
+    _print_cc_failure(r);
   }
   ret r.exit_code;
 }
@@ -1474,7 +1535,7 @@ fun _compile_with_cc(
 
   str[] argv = argv_from(&argv_args);
   if !compiler_is_msvc(cc) {
-    let code = spawn_inherited(argv);
+    let code = _run_cc(argv);
     free_argv(argv);
     ret code;
   }
@@ -1485,6 +1546,9 @@ fun _compile_with_cc(
     ret 1;
   }
   ProcessResult r = result.unwrap();
+  if r.exit_code != 0 {
+    _report_undeclared_macros(r.stdout_text);
+  }
   str filtered = _strip_cl_filename_echo(r.stdout_text);
   if !equals(filtered, "") {
     writeln_to(Sink.Stderr, filtered);
@@ -1586,14 +1650,7 @@ pub fun compile_c_to_exe_mode(
     }
     ProcessResult r = result.unwrap();
     if r.exit_code != 0 {
-      // cl.exe writes diagnostics to stdout; print both streams so the
-      // error is always visible regardless of which compiler ran.
-      if !equals(r.stderr_text, "") {
-        writeln_to(Sink.Stderr, r.stderr_text);
-      }
-      if !equals(r.stdout_text, "") {
-        writeln_to(Sink.Stderr, r.stdout_text);
-      }
+      _print_cc_failure(r);
     }
     ret r.exit_code;
   }
@@ -1690,6 +1747,7 @@ pub fun compile_c_to_fuzz_exe(str c_path, str exe_path, flag debug_info) num {
       ret 0;
     }
     last_code = r.exit_code;
+    _report_undeclared_macros(r.stderr_text);
     writeln_to(Sink.Stderr, r.stderr_text);
   }
   ret last_code;
@@ -1752,7 +1810,7 @@ pub fun compile_c_to_object_mode(str c_path, str obj_path, flag debug_info, flag
   }
 
   str[] argv = argv_from(&argv_args);
-  let code = spawn_inherited(argv);
+  let code = _run_cc(argv);
   free_argv(argv);
   ret code;
 }

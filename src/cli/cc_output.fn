@@ -1,0 +1,98 @@
+// Reading a C compiler's diagnostics: the identifiers it says are
+// undeclared, in the wording clang, gcc and MSVC each use.
+
+use std.vec;
+use std.string;
+use std.c.mem;
+
+// The first quoted name in `line`, between plain single quotes or the
+// curly ones gcc uses in a UTF-8 locale, or "" when there is none.
+fun first_quoted(str line) str {
+  num n = len(line);
+  num i = 0;
+  for i < n {
+    num open = 0;
+    if line[i] == '\'' {
+      open = 1;
+    } elif i + 2 < n && (line[i] as u8) == 0xE2 && (line[i + 1] as u8) == 0x80 &&
+      (line[i + 2] as u8) == 0x98 {
+      open = 3;
+    }
+    if open > 0 {
+      num start = i + open;
+      num j = start;
+      for j < n {
+        if line[j] == '\'' {
+          ret substr(line, start, j - start);
+        }
+        if j + 2 < n && (line[j] as u8) == 0xE2 && (line[j + 1] as u8) == 0x80 &&
+          (line[j + 2] as u8) == 0x99 {
+          ret substr(line, start, j - start);
+        }
+        j += 1;
+      }
+      ret "";
+    }
+    i += 1;
+  }
+  ret "";
+}
+
+// The identifiers `output` reports as undeclared, each once, in the order
+// first reported: clang's "use of undeclared identifier 'X'", gcc's "'X'
+// undeclared" and MSVC's "'X': undeclared identifier".
+pub fun undeclared_names(str output) Vec<str> {
+  Vec<str> names;
+  names.init(4);
+  Vec<str> lines = split_lines(output);
+  for line : lines {
+    if contains(line, "undeclared") && contains(line, "error") {
+      str name = first_quoted(line);
+      flag seen = len(name) == 0;
+      for known : names {
+        if !seen && equals(known, name) {
+          seen = true;
+        }
+      }
+      if seen {
+        if len(name) > 0 {
+          free(name);
+        }
+      } else {
+        names.push(name);
+      }
+    }
+    free(line);
+  }
+  lines.free();
+  ret names;
+}
+
+// Frees `names` and every name in it.
+pub fun free_names(Vec<str>* names) {
+  for n : *names {
+    free(n);
+  }
+  names.free();
+}
+
+test "undeclared names are read from clang, gcc and MSVC output" {
+  Vec<str> a = undeclared_names(
+    "fun-out/a.c:347:32: error: use of undeclared identifier 'MISSING'\n  347 |   x = MISSING;\n"
+  );
+  assert a.len() == 1 && equals(a.get(0), "MISSING"), "expected clang's wording read";
+  free_names(&a);
+  Vec<str> b = undeclared_names(
+    "a.c:3:11: error: \xE2\x80\x98LOST_WORDS\xE2\x80\x99 undeclared (first use in this function)\na.c:3:11: note: each undeclared identifier is reported only once\n"
+  );
+  assert b.len() == 1 && equals(b.get(0), "LOST_WORDS"), "expected gcc's curly quotes read and its note skipped";
+  free_names(&b);
+  Vec<str> c = undeclared_names(
+    "a.c(3): error C2065: 'GONE': undeclared identifier\r\na.c(4): error C2065: 'GONE': undeclared identifier\r\n"
+  );
+  assert c.len() == 1 && equals(c.get(0), "GONE"), "expected MSVC's wording read once";
+  free_names(&c);
+  Vec<str> d = undeclared_names("a.c:1:1: error: expected ';'\n");
+  assert d.len() == 0, "expected nothing from other errors";
+  free_names(&d);
+}

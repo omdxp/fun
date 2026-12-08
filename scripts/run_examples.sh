@@ -180,6 +180,7 @@ expected_content_for() {
     "examples/imports/main.fn") printf '%s' $'grand_child\nchild' ;;
     "examples/imports/private_names/main.fn") printf '%s' $'113 20 4 7 9' ;;
     "examples/imports/pub_globals/main.fn") printf '%s' $'42 9 3 2.5' ;;
+    "examples/error_cases/undeclared_macro_name.fn") printf '%s' $'unknown identifier \'MISSING_WORDS\'\nundeclared_macro_name.fn:5:' ;;
     *) return 1 ;;
   esac
 }
@@ -254,6 +255,17 @@ for full in "${files[@]}"; do
       unexpected_pass+=("$rel")
     else
       expected_fail_count=$((expected_fail_count + 1))
+      # An expected failure with expected content must also say it.
+      if expected_content="$(expected_content_for "$rel")"; then
+        while IFS= read -r needle; do
+          [[ -z "$needle" ]] && continue
+          if ! grep -Fq -e "$needle" <<<"$out"; then
+            failed+=("$rel (missing: $needle)")
+            fail_out_write "$rel" "$out"
+            break
+          fi
+        done <<<"$expected_content"
+      fi
     fi
     continue
   fi

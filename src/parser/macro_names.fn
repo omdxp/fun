@@ -1,0 +1,78 @@
+// Names the parser lets through as C macros because nothing in Fun
+// declares them, each with where it was first used. When the C compiler
+// knows no such macro either, the driver reports the name at that line
+// rather than only at a line of the generated C.
+
+use ..lexer.token;
+use std.vec;
+use std.string;
+use std.option;
+use std.sync;
+use std.atomic;
+
+compound MacroNameUse {
+  str name;
+  Pos pos;
+}
+
+// Modules may be parsed on several threads at once.
+Once uses_ready;
+Mutex uses_lock;
+Vec<MacroNameUse> uses;
+
+fun uses_start() {
+  if uses_ready.begin() {
+    uses_lock = mutex_new();
+    _ = uses_lock.init();
+    uses.init(8);
+    uses_ready.finish();
+  }
+}
+
+// Records that `name` was taken for a C macro at `pos`, unless an earlier
+// use of it already was.
+pub fun macro_name_used(str name, Pos pos) {
+  uses_start();
+  _ = uses_lock.lock();
+  flag seen = false;
+  for u : uses {
+    if equals(u.name, name) {
+      seen = true;
+      break;
+    }
+  }
+  if !seen {
+    Pos kept = pos;
+    if pos.filename != nil {
+      kept.filename = substr(pos.filename, 0, len(pos.filename));
+    }
+    uses.push(MacroNameUse{name = substr(name, 0, len(name)), pos = kept});
+  }
+  _ = uses_lock.unlock();
+}
+
+// Where `name` was first taken for a C macro, if it was.
+pub fun macro_name_use(str name) Option<Pos> {
+  uses_start();
+  _ = uses_lock.lock();
+  Option<Pos> found = .None;
+  for u : uses {
+    if equals(u.name, name) {
+      found = .Some(u.pos);
+      break;
+    }
+  }
+  _ = uses_lock.unlock();
+  ret found;
+}
+
+test "a name taken for a C macro is found at its first use" {
+  Pos first = Pos{line = 3, col = 5, start_col = 5, end_col = 12, end_line = 3, filename = "a.fn"};
+  Pos later = Pos{line = 9, col = 1, start_col = 1, end_col = 8, end_line = 9, filename = "a.fn"};
+  macro_name_used("MISSING", first);
+  macro_name_used("MISSING", later);
+  Option<Pos> found = macro_name_use("MISSING");
+  assert found.is_some(), "expected the name recorded";
+  assert found.unwrap().line == 3, "expected its first use kept";
+  assert macro_name_use("NEVER_USED").is_none(), "expected an unrecorded name not found";
+}
