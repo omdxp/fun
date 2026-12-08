@@ -194,6 +194,7 @@ try {
     'examples\imports\main.fn'                    = @('grand_child', 'child')
     'examples\imports\private_names\main.fn'      = @('113 20 4 7 9')
     'examples\imports\pub_globals\main.fn'        = @('42 9 3 2.5')
+    'examples\error_cases\undeclared_macro_name.fn' = @("unknown identifier 'MISSING_WORDS'", 'undeclared_macro_name.fn:5:')
   }
 
   # A directory under examples/ with its own fun.toml is a whole project
@@ -241,6 +242,15 @@ try {
       }
       else {
         $expectedFailCount++
+        # An expected failure with expected content must also say it.
+        if ($expected.ContainsKey($rel)) {
+          foreach ($needle in $expected[$rel]) {
+            if ($allOut -notmatch [regex]::Escape($needle)) {
+              $failed.Add("$rel (missing: $needle)")
+              break
+            }
+          }
+        }
       }
       continue
     }

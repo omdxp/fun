@@ -5,6 +5,7 @@
 // lexing to match.
 
 use parse_state;
+use macro_names;
 use datatype_defs;
 use expressionable_defs;
 use ..ast.ast;
@@ -2120,6 +2121,10 @@ impl Parser {
                     self.state.err(msg);
                     ret .Some(.InvalidIdentifier);
                   }
+                } elif self.state.emit_stderr {
+                  // Left for the C compiler as a macro; if it knows none,
+                  // the driver reports the name here.
+                  macro_name_used(name, t.pos);
                 }
               }
             }
