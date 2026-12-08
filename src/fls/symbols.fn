@@ -1738,12 +1738,57 @@ pub fun lookup_top_level(Vec<Node>* program, str name, str module_path = "") Opt
 // `lookup_method`'s own `concrete_args` handling for the same reason:
 // `box.v` on a `Box<AsyncCounter>` should read `AsyncCounter`, not the
 // bare `T` every field of every instantiation would otherwise share.
+// The type `name` stands for when it names a type alias (`als Ren =
+// Real;`), followed through an alias of an alias; `name` itself when it
+// doesn't. An alias body's own generic args (`als Bytes = Vec<u8>;`)
+// are written to `args`. A generic alias is left as it is: its params
+// would need the use site's arguments.
+pub fun resolve_type_alias(Vec<Node>* program, str name, Vec<str>* args) str {
+  str current = name;
+  num hops = 0;
+  for hops < 8 {
+    flag found = false;
+    num i = 0;
+    for i < program.len && !found {
+      Node n = program.get(i);
+      i = i + 1;
+      fit n.kind {
+        .TypeAlias(a) -> {
+          if equals(a.name, current) && a.body != nil && !a.has_type_params &&
+            !equals(a.body.type_str, "") {
+            current = a.body.type_str;
+            args.clear();
+            for ga : a.body.generic_args {
+              args.push(ga.type_str);
+            }
+            found = true;
+          }
+        }
+        _ -> {}
+      }
+    }
+    if !found {
+      break;
+    }
+    hops = hops + 1;
+  }
+  ret current;
+}
+
 pub fun lookup_field(
   Vec<Node>* program,
   str type_name,
   str field,
   Vec<str> concrete_args
 ) Option<Declaration> {
+  // An alias's fields are the type it names.
+  Vec<str> alias_args;
+  alias_args.init(0);
+  defer alias_args.free();
+  str named = resolve_type_alias(program, type_name, &alias_args);
+  if !equals(named, type_name) {
+    ret lookup_field(program, named, field, alias_args.len > 0 ? alias_args : concrete_args);
+  }
   num i = 0;
   for i < program.len {
     Node n = program.get(i);
@@ -1945,6 +1990,19 @@ pub fun lookup_method(
   str method_name,
   Vec<str> concrete_args
 ) Option<Declaration> {
+  // An alias's methods are the type it names.
+  Vec<str> alias_args;
+  alias_args.init(0);
+  defer alias_args.free();
+  str named = resolve_type_alias(program, type_name, &alias_args);
+  if !equals(named, type_name) {
+    ret lookup_method(
+      program,
+      named,
+      method_name,
+      alias_args.len > 0 ? alias_args : concrete_args
+    );
+  }
   // `impl Atomic<num> { fetch_add... }`, written for one concrete
   // instantiation rather than the generic `impl Atomic<T> { load... }`,
   // is stored under its own mangled name (`"Atomic__num"`, matching

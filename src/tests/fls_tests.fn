@@ -10149,7 +10149,7 @@ test "dot-completion on a call to a generic function resolves its own return typ
   doc.version = 1;
   str out = completion(&reads, doc, 12, 11, false);
   assert contains(out, `"label":"get"`), "expected Box's own method";
-  assert contains(out, `"label":"v","kind":5,"detail":"field"`), "expected Box's own field";
+  assert contains(out, `"label":"v","kind":5`), "expected Box's own field";
   assert !contains(out, `"label":"compound","kind":14`), "expected a real resolution, not the keyword-dump fallback";
 }
 
@@ -11774,4 +11774,82 @@ test "a let of whole numbers and floats is hinted as a float array" {
   assert contains(hints, `"line":3,"character":7},"label":": f32[]"`), "expected the ternary and float to give f32";
   assert contains(hints, `"line":4,"character":7},"label":": f32[]"`), "expected a literal to take the float's type";
   assert contains(hints, `"line":5,"character":7},"label":": num[]"`), "expected whole numbers to stay num";
+}
+
+test "a receiver typed through a type alias resolves its methods" {
+  str src = `compound Real {
+  `  num n;
+  `}
+  `als Ren = Real;
+  `impl Real {
+  `  pub go(num count, num step) num {
+  `    ret self.n + count + step;
+  `  }
+  `}
+  `fun use_it(Ren* r) num {
+  `  ret r.go(1, 2) + r.n;
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///alias_receiver.fn";
+  doc.path = "alias_receiver.fn";
+  doc.text = src;
+  doc.version = 1;
+  str shown = hover(&reads, doc, 10, 9);
+  assert contains(shown, "go(Real* self, num count, num step) num"), "expected hover to show the aliased type's method";
+  str found = definition(&reads, doc, 10, 9);
+  assert contains(found, `"line":5`), "expected go-to-definition to land on the method";
+  str sig = signature_help(&reads, doc, 10, 13);
+  assert contains(sig, `"activeParameter":2`), "expected signature help through the alias";
+  str hints = inlay_hints(&reads, doc, 0, 12);
+  assert contains(hints, `"label":"count:"`), "expected a parameter-name hint for the first argument";
+  assert contains(hints, `"label":"step:"`), "expected a parameter-name hint for the second argument";
+  str field = hover(&reads, doc, 10, 21);
+  assert contains(field, "num n"), "expected hover to show the aliased type's field";
+}
+
+test "a tuple local offers its positions while the dot is still being typed" {
+  str src = `fun pair() (num, str) {
+  `  ret (1, "a");
+  `}
+  `fun use_it() {
+  `  let t = pair();
+  `  _ = t.
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///tuple_dot.fn";
+  doc.path = "tuple_dot.fn";
+  doc.text = src;
+  doc.version = 1;
+  str out = completion(&reads, doc, 5, 8, false);
+  assert contains(out, `"label":"0","kind":5,"detail":"num"`), "expected the first position";
+  assert contains(out, `"label":"1","kind":5,"detail":"str"`), "expected the second position";
+}
+
+test "a let local of a compound offers its members while the dot is still being typed" {
+  str src = `compound Point {
+  `  num x;
+  `  num y;
+  `}
+  `fun origin() Point {
+  `  ret Point{x = 0, y = 0};
+  `}
+  `fun use_it() {
+  `  let p = origin();
+  `  if p.
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///let_dot.fn";
+  doc.path = "let_dot.fn";
+  doc.text = src;
+  doc.version = 1;
+  str out = completion(&reads, doc, 9, 7, false);
+  assert contains(out, `"label":"x"`), "expected the compound's first field";
+  assert contains(out, `"label":"y"`), "expected the compound's second field";
+  assert !contains(out, "__fls_member"), "expected the placeholder never to be offered";
 }

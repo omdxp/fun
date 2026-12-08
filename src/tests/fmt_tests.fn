@@ -1033,3 +1033,23 @@ test "a fit arm exactly as wide as the limit stays on one line, one wider breaks
   str broke = format_source(wide, "t.fn").unwrap();
   assert contains(broke, "6 -> {\n"), "expected the 101-column arm broken";
 }
+
+test "an operand carried onto its own line inside call arguments indents past them" {
+  str src = `fun go(num a, num b, num c) num {
+  `  ret a + b + c;
+  `}
+  `fun main() {
+  `  num x = go(
+  `    1,
+  `    go(1111111111, 2222222222, 3333333333) + go(4444444444, 5555555555, 66666666666) *
+  `    7,
+  `    3
+  `  );
+  `  num y = go((1111111111 + 2222222222 + 3333333333 + 4444444444 + 5555555555) >>
+  `    2, 3, 4);
+  `  _ = x + y;
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  assert contains(got, " *\n      7,\n    3\n"), "expected the operand one level past the arguments";
+  assert contains(got, " >>\n    2,"), "expected a delimiter opened on the operator's own line not to add a level";
+}
