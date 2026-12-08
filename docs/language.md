@@ -1986,7 +1986,9 @@ fun main() {
 ## C Interop
 
 - **C macros**: ALL_CAPS identifiers (`NULL`, `INT_MAX`) are allowed if
-  the right header is imported.
+  the right header is imported. One the C compiler doesn't know either,
+  such as a misspelled Fun constant, is reported as an unknown identifier
+  at the Fun line that uses it.
 - **Direct mapping**: `use std.c.*;` maps to C headers (`stdio.h`,
   `limits.h`, etc.). Fun stdlib modules under `std.c.*` only declare
   signatures; C provides the implementations.

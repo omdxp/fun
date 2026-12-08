@@ -1,0 +1,346 @@
+// The environment `vcvarsall.bat` sets up for MSVC, kept between runs. Running
+// the script takes seconds, and a build without that environment already in
+// place would otherwise run it every time. Only what the script changes is
+// saved: each variable it sets, and for one it extends, like PATH, what it
+// put in front, so the rest of the environment stays the running process's
+// own. The changes are saved with a key naming the installation, its
+// default toolset and the Windows SDKs present, and used again while all of
+// those are the same and every directory they put in INCLUDE and LIB is
+// still there.
+
+use std.vec;
+use std.string;
+use std.fs;
+use std.path;
+use std.sys;
+use std.io;
+use std.c.mem;
+
+// The line the capture script prints between the environment before
+// `vcvarsall.bat` and after it.
+pub const str MSVC_ENV_MARKER = "---fun-msvc-env---";
+
+// The batch script that prints the environment, the marker, then the
+// environment once `vcvarsall` has set up x64 MSVC.
+pub fun msvc_env_script(str vcvarsall) str {
+  ret format(
+    "@echo off\nset\necho {str}\ncall \"{str}\" x64 > NUL 2>&1\nset\n",
+    MSVC_ENV_MARKER,
+    vcvarsall
+  );
+}
+
+// What the saved changes depend on: `vcvarsall`'s path and when it last
+// changed, the default toolset version beside it, and the Windows SDK
+// versions installed.
+pub fun msvc_env_key(str vcvarsall) str {
+  num changed = 0;
+  let t = modified_time(vcvarsall);
+  if t.is_ok() {
+    changed = t.unwrap();
+  }
+  str dir = dirname(vcvarsall);
+  str toolset_path = path_join(dir, "Microsoft.VCToolsVersion.default.txt");
+  str toolset_text = exists(toolset_path) ? read_to_string(toolset_path) : "";
+  str toolset = trim(toolset_text);
+  str kits = path_join(
+    env_or("ProgramFiles(x86)", "C:\\Program Files (x86)"),
+    "Windows Kits\\10\\Include"
+  );
+  StringBuilder sdks = string_builder_init(64);
+  let listed = list_dir(kits);
+  if listed.is_ok() {
+    Vec<str> names = listed.unwrap();
+    names.sort();
+    for name : names {
+      sdks.append(name);
+      sdks.append(",");
+      free(name);
+    }
+    names.free();
+  }
+  str sdk_list = sdks.build();
+  str key = format("{str}|{num}|{str}|{str}", vcvarsall, changed, toolset, sdk_list);
+  free(sdk_list);
+  free(toolset);
+  if len(toolset_text) > 0 {
+    free(toolset_text);
+  }
+  free(kits);
+  free(toolset_path);
+  free(dir);
+  ret key;
+}
+
+// Where the saved changes live, under the user's local application data,
+// or "" when there's no such directory to keep them in.
+pub fun msvc_env_cache_path() str {
+  str base = env_or("LOCALAPPDATA", "");
+  if equals(base, "") {
+    ret "";
+  }
+  ret format("{str}\\fun\\msvc-env-x64.txt", base);
+}
+
+// The `NAME=VALUE` lines of `text`, trimmed.
+fun env_lines(str text) Vec<str> {
+  Vec<str> out;
+  out.init(64);
+  Vec<str> lines = split_lines(text);
+  for line : lines {
+    str kept = trim(line);
+    if index_of_char(kept, '=') > 0 {
+      out.push(kept);
+    } else {
+      free(kept);
+    }
+    free(line);
+  }
+  lines.free();
+  ret out;
+}
+
+// The value `name` has among the `NAME=VALUE` lines of `env`, or nil.
+fun value_in(Vec<str>* env, str name) str {
+  num n = len(name);
+  for line : *env {
+    if len(line) > n && line[n] == '=' && starts_with(line, name) {
+      ret &line[n + 1] as str;
+    }
+  }
+  ret nil;
+}
+
+fun free_lines(Vec<str>* lines) {
+  for line : *lines {
+    free(line);
+  }
+  lines.free();
+}
+
+// What `vcvarsall.bat` changed, from the capture script's `output`, a line
+// each: `set NAME=VALUE` for a variable it set or replaced, and, for one it
+// kept but extended, `prepend NAME=TEXT` and `append NAME=TEXT` for what it
+// put before and after the old value. Empty when the output has no marker.
+pub fun msvc_env_changes(str output) Vec<str> {
+  Vec<str> changes;
+  changes.init(16);
+  num at = index_of_str(output, MSVC_ENV_MARKER);
+  if at < 0 {
+    ret changes;
+  }
+  str before_text = substr(output, 0, at);
+  str after_text = substr(
+    output,
+    at + len(MSVC_ENV_MARKER),
+    len(output) - at - len(MSVC_ENV_MARKER)
+  );
+  Vec<str> before = env_lines(before_text);
+  Vec<str> after = env_lines(after_text);
+  for line : after {
+    num eq = index_of_char(line, '=');
+    str name = substr(line, 0, eq);
+    str value = &line[eq + 1] as str;
+    str was = value_in(&before, name);
+    if was == nil || !equals(was, value) {
+      num inside = was == nil || len(was) == 0 ? -1 : index_of_str(value, was);
+      if inside >= 0 {
+        num after_old = inside + len(was);
+        if inside > 0 {
+          str prefix = substr(value, 0, inside);
+          changes.push(format("prepend {str}={str}", name, prefix));
+          free(prefix);
+        }
+        if after_old < len(value) {
+          str suffix = substr(value, after_old, len(value) - after_old);
+          changes.push(format("append {str}={str}", name, suffix));
+          free(suffix);
+        }
+      } else {
+        changes.push(format("set {str}", line));
+      }
+    }
+    free(name);
+  }
+  free_lines(&before);
+  free_lines(&after);
+  free(before_text);
+  free(after_text);
+  ret changes;
+}
+
+// The operation of `change`, as `msvc_env_changes` writes it, its name and
+// its text: `kind` is "set", "prepend" or "append", or "" for a line that
+// is none of those.
+fun parse_change(str change, str* kind, str* name, str* text) {
+  *kind = "";
+  num space = index_of_char(change, ' ');
+  num eq = index_of_char(change, '=');
+  if space <= 0 || eq <= space + 1 {
+    ret;
+  }
+  str op = substr(change, 0, space);
+  if equals(op, "set") || equals(op, "prepend") || equals(op, "append") {
+    *kind = equals(op, "set") ? "set" : (equals(op, "prepend") ? "prepend" : "append");
+    *name = substr(change, space + 1, eq - space - 1);
+    *text = &change[eq + 1] as str;
+  }
+  free(op);
+}
+
+// Applies `changes`, as `msvc_env_changes` gives them, to this process's
+// environment, a prefix or suffix around the variable's current value.
+pub fun msvc_env_apply(Vec<str>* changes) {
+  for change : *changes {
+    str kind = "";
+    str name = "";
+    str text = "";
+    parse_change(change, &kind, &name, &text);
+    if len(kind) == 0 {
+      continue;
+    }
+    if equals(kind, "set") {
+      set_env(name, text);
+    } else {
+      str current = env_or(name, "");
+      str full = equals(kind, "prepend") ? format("{str}{str}", text, current) : format(
+        "{str}{str}",
+        current,
+        text
+      );
+      set_env(name, full);
+      free(full);
+    }
+    free(name);
+  }
+}
+
+// The saved form of `changes` under `key`: the key first, then the
+// changes, then `end`, so a file cut short is never taken for a whole one.
+pub fun msvc_env_cache_text(str key, Vec<str>* changes) str {
+  StringBuilder sb = string_builder_init(4096);
+  sb.append("key: ");
+  sb.append(key);
+  sb.append("\n");
+  for line : *changes {
+    sb.append(line);
+    sb.append("\n");
+  }
+  sb.append("end\n");
+  ret sb.build();
+}
+
+// Whether every directory in the `;`-separated `list` exists.
+fun all_dirs_exist(str list) flag {
+  Vec<str> parts = split(list, ';');
+  flag all = true;
+  for part : parts {
+    if all && len(part) > 0 && !is_dir(part) {
+      all = false;
+    }
+    free(part);
+  }
+  parts.free();
+  ret all;
+}
+
+// The changes saved in `text` under `key`, or none when the key differs,
+// the file is cut short, a line isn't a change, or a directory they name
+// for INCLUDE or LIB is gone.
+pub fun msvc_env_from_cache(str text, str key) Vec<str> {
+  Vec<str> out;
+  out.init(16);
+  Vec<str> lines = split_lines(text);
+  str header = format("key: {str}", key);
+  flag ok = false;
+  if lines.len() >= 2 {
+    str first = trim(lines.get(0));
+    ok = equals(first, header);
+    free(first);
+  }
+  flag ended = false;
+  num i = 1;
+  for ok && !ended && i < lines.len() {
+    str line = trim(lines.get(i));
+    if equals(line, "end") {
+      ended = true;
+    } else {
+      str kind = "";
+      str name = "";
+      str value = "";
+      parse_change(line, &kind, &name, &value);
+      if len(kind) == 0 {
+        ok = false;
+      } else {
+        if equals(name, "INCLUDE") || equals(name, "LIB") {
+          ok = all_dirs_exist(value);
+        }
+        free(name);
+        out.push(substr(line, 0, len(line)));
+      }
+    }
+    free(line);
+    i += 1;
+  }
+  free(header);
+  free_lines(&lines);
+  if !ok || !ended {
+    for line : out {
+      free(line);
+    }
+    out.clear();
+  }
+  ret out;
+}
+
+test "only what vcvarsall changes is kept, what it puts around a value apart" {
+  str output = "PATH=C:/a;C:/b\nX=1\nKEEP=same\n---fun-msvc-env---\nPATH=C:/vc;C:/a;C:/b;C:/tail\nX=2\nKEEP=same\nNEW=n\n";
+  Vec<str> changes = msvc_env_changes(output);
+  assert changes.len() == 4, "expected PATH twice, X and NEW, and not KEEP";
+  assert equals(changes.get(0), "prepend PATH=C:/vc;"), "expected PATH's prefix alone";
+  assert equals(changes.get(1), "append PATH=;C:/tail"), "expected PATH's suffix alone";
+  assert equals(changes.get(2), "set X=2") && equals(changes.get(3), "set NEW=n"), "expected the replaced and new values";
+  set_env("FUN_MSVC_ENV_TEST_PATH", "C:/mine");
+  Vec<str> apply;
+  apply.init(3);
+  apply.push("prepend FUN_MSVC_ENV_TEST_PATH=C:/vc;");
+  apply.push("append FUN_MSVC_ENV_TEST_PATH=;C:/tail");
+  apply.push("set FUN_MSVC_ENV_TEST_NEW=n");
+  msvc_env_apply(&apply);
+  assert equals(env_or("FUN_MSVC_ENV_TEST_PATH", ""), "C:/vc;C:/mine;C:/tail"), "expected the current value kept between";
+  assert equals(env_or("FUN_MSVC_ENV_TEST_NEW", ""), "n"), "expected the new value set";
+  apply.free();
+  free_lines(&changes);
+}
+
+test "saved changes are used only under their own key, whole, with their directories there" {
+  make_dir_all("fun-out");
+  Vec<str> changes;
+  changes.init(3);
+  changes.push("set INCLUDE=.;fun-out");
+  changes.push("prepend LIB=.;");
+  changes.push("prepend PATH=C:/nowhere;");
+  str text = msvc_env_cache_text("k1", &changes);
+  changes.free();
+  Vec<str> back = msvc_env_from_cache(text, "k1");
+  assert back.len() == 3 && equals(back.get(2), "prepend PATH=C:/nowhere;"), "expected every change back under its key";
+  free_lines(&back);
+  Vec<str> other = msvc_env_from_cache(text, "k2");
+  assert other.len() == 0, "expected nothing under another key";
+  other.free();
+  str cut = substr(text, 0, len(text) - 4);
+  Vec<str> partial = msvc_env_from_cache(cut, "k1");
+  assert partial.len() == 0, "expected nothing from a file cut short";
+  partial.free();
+  Vec<str> missing;
+  missing.init(1);
+  missing.push("set INCLUDE=.;fun-out/no_such_msvc_dir");
+  str gone_text = msvc_env_cache_text("k1", &missing);
+  missing.free();
+  Vec<str> gone = msvc_env_from_cache(gone_text, "k1");
+  assert gone.len() == 0, "expected nothing once a directory it names is gone";
+  gone.free();
+  free(gone_text);
+  free(cut);
+  free(text);
+}
