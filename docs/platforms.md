@@ -39,9 +39,15 @@ manual `VsDevCmd.bat`, no `FUN_CC` override needed.
 Specifically: if the `INCLUDE` environment variable is not set, Fun
 locates your Visual Studio installation via `vswhere.exe` (at its
 standard path under `Program Files (x86)\Microsoft Visual Studio\Installer`)
-and applies the x64 MSVC environment to the current process before
-invoking `cl.exe`. This is a one-time cost on the first compile in a
-given terminal session; subsequent compiles in the same session skip it.
+and applies the x64 MSVC environment to its own process before invoking
+the C compiler. Running `vcvarsall.bat` to find that environment takes a
+couple of seconds, so Fun does it once and keeps what it changes in
+`%LOCALAPPDATA%\fun\msvc-env-x64.txt`: the variables it sets, and what it
+puts before and after your own `PATH`, so the rest of your environment is
+always the current one. Later builds use the saved changes until Visual
+Studio, its default toolset or the installed Windows SDKs change, or a
+directory they name is gone, and then run `vcvarsall.bat` again. Deleting
+the file only means the next build finds it all afresh.
 
 If you do need to override the compiler (e.g., to use Clang explicitly),
 `FUN_CC` still works as described above.

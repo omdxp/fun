@@ -220,6 +220,21 @@ impl Fs {
     }
   }
 
+  // Moves the file at `from` to `to`, replacing any file already there.
+  // Where the system replaces in one step, as POSIX does within a volume, a
+  // reader of `to` sees the old file or the new one; on Windows, which won't
+  // move a file onto another, the old one is removed first, so for a moment
+  // there is none.
+  pub rename_file(str from, str to) Result<flag, Error> {
+    if rename(from, to) == 0 {
+      ret .Ok(true);
+    }
+    if exists(from) && exists(to) && remove(to) == 0 && rename(from, to) == 0 {
+      ret .Ok(true);
+    }
+    ret err_kind(.Io, format("can't move {str} to {str}", from, to), false);
+  }
+
   // Returns the file size in bytes, or -1 on failure.
   pub size(str path) num {
     FILE* h = fopen(path, "rb");
@@ -427,6 +442,12 @@ fun copy_bytes(str src, str dst) CopyOutcome {
 pub fun copy_file(str src, str dst) flag {
   let f = fs();
   ret f.copy_file(src, dst);
+}
+
+// Moves the file at `from` to `to`, replacing any file already there.
+pub fun rename_file(str from, str to) Result<flag, Error> {
+  let f = fs();
+  ret f.rename_file(from, to);
 }
 
 // Returns the file size in bytes (or -1 on failure).
@@ -849,4 +870,18 @@ test "a copy keeps every byte, zero bytes included" {
   assert read[1] == 0 && read[2] == 2 && read[5] == 3, "expected the bytes after a zero kept";
   _ = remove_file(src);
   _ = remove_file(dst);
+}
+
+test "a rename moves a file over another, replacing it" {
+  str dir = _scratch("rename");
+  str from = format("{str}/new.txt", dir);
+  str to = format("{str}/kept.txt", dir);
+  assert write_string(from, "new") && write_string(to, "old"), "expected both files written";
+  assert rename_file(from, to).is_ok(), "expected the move over an existing file";
+  assert !exists(from), "expected the moved file gone from where it was";
+  str moved = read_to_string(to);
+  assert equals(moved, "new"), "expected the replacing file's contents";
+  free(moved);
+  assert rename_file(from, to).is_err(), "expected a missing file's move to fail";
+  _ = remove_file(to);
 }

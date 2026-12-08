@@ -9,6 +9,7 @@
 use ..parser.import_resolver;
 use ..parser.macro_names;
 use cc_output;
+use msvc_env;
 use ..semantics.typecheck;
 use ..semantics.warnings;
 use ..semantics.alias_expand;
@@ -41,6 +42,7 @@ use std.sync;
 use std.time;
 use std.dynlib;
 use std.c.time;
+use std.c.pid;
 use std.thread_pool;
 use std.atomic;
 
@@ -1208,13 +1210,27 @@ fun _find_vcvarsall() str {
   ret vcvarsall;
 }
 
+// A batch file path in the temporary directory starting with `stem`, of
+// this process's own, so builds running at once don't write over each
+// other's.
+fun _temp_bat_path(str stem) str {
+  str temp_dir = env_or("TEMP", env_or("TMP", "C:\\Temp"));
+  str name = format("{str}_{num}.bat", stem, __fun_process_id());
+  str path = path_join(temp_dir, name);
+  free(name);
+  ret path;
+}
+
 // On Windows, if INCLUDE is not set (vcvarsall.bat has not been sourced
-// into the current process), finds the Visual Studio installation via
-// vswhere.exe and applies the x64 MSVC environment to the current process
-// via set_env().  Best-effort: on some Windows configurations the env
-// update does not propagate to child processes; `_compile_with_msvc_bat`
-// is the reliable fallback for that case.  A no-op on POSIX, when INCLUDE
-// is already set, or when no VS installation is found.
+// into the current process), applies what vcvarsall.bat changes for x64
+// MSVC, for the Visual Studio installation vswhere.exe finds, to the
+// current process via set_env(): the changes saved by an earlier run while
+// they still hold (see `msvc_env`), or else those it makes now, saved for
+// the next.
+// Best-effort: on some Windows configurations the env update does not
+// propagate to child processes; `_compile_with_msvc_bat` is the reliable
+// fallback for that case.  A no-op on POSIX, when INCLUDE is already set,
+// or when no VS installation is found.
 fun _ensure_msvc_env() {
   if !runtime_backend_is_windows() {
     ret;
@@ -1230,12 +1246,30 @@ fun _ensure_msvc_env() {
   if equals(vcvarsall, "") {
     ret;
   }
-  str temp_dir = env_or("TEMP", env_or("TMP", "C:\\Temp"));
-  str bat_path = path_join(temp_dir, "fun_msvc_env.bat");
-  write_string(
-    bat_path,
-    format("@echo off\ncall \"{str}\" x64 > NUL 2>&1\nset\n", vcvarsall)
-  );
+  str key = msvc_env_key(vcvarsall);
+  defer free(key);
+  str cache = msvc_env_cache_path();
+  if !equals(cache, "") && exists(cache) {
+    str saved = read_to_string(cache);
+    Vec<str> kept = msvc_env_from_cache(saved, key);
+    free(saved);
+    flag found = kept.len() > 0;
+    if found {
+      msvc_env_apply(&kept);
+    }
+    for line : kept {
+      free(line);
+    }
+    kept.free();
+    if found {
+      ret;
+    }
+  }
+  str bat_path = _temp_bat_path("fun_msvc_env");
+  defer free(bat_path);
+  str script = msvc_env_script(vcvarsall);
+  write_string(bat_path, script);
+  free(script);
   Vec<str> bat_args;
   bat_args.init(3);
   bat_args.push("cmd.exe");
@@ -1253,19 +1287,25 @@ fun _ensure_msvc_env() {
   if bat_r.exit_code != 0 {
     ret;
   }
-  Vec<str> lines = split(bat_r.stdout_text, '\n');
-  defer lines.free();
-  num i = 0;
-  for i < lines.len {
-    str line = trim(lines.get(i));
-    num eq = index_of_char(line, '=');
-    if eq > 0 {
-      str name = substr(line, 0, eq);
-      str value = substr(line, eq + 1, len(line) - eq - 1);
-      set_env(name, value);
+  Vec<str> changes = msvc_env_changes(bat_r.stdout_text);
+  msvc_env_apply(&changes);
+  // Saved whole or not at all: written beside the cache, then moved over it.
+  if !equals(cache, "") && changes.len() > 0 {
+    str dir = dirname(cache);
+    _ = make_dir_all(dir);
+    free(dir);
+    str text = msvc_env_cache_text(key, &changes);
+    str partial = format("{str}.{num}.tmp", cache, __fun_process_id());
+    if write_string(partial, text) && rename_file(partial, cache).is_err() {
+      _ = remove_file(partial);
     }
-    i = i + 1;
+    free(partial);
+    free(text);
   }
+  for line : changes {
+    free(line);
+  }
+  changes.free();
 }
 
 // Compiles `c_path` to `exe_path` via cl.exe, routing through a temporary
@@ -1358,8 +1398,8 @@ fun _compile_with_msvc_bat(
   flag optimize,
   flag shared = false
 ) num {
-  str temp_dir = env_or("TEMP", env_or("TMP", "C:\\Temp"));
-  str bat_path = path_join(temp_dir, "fun_cl.bat");
+  str bat_path = _temp_bat_path("fun_cl");
+  defer free(bat_path);
   str debug_flag = "";
   if debug_info {
     debug_flag = " /Zi";
