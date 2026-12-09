@@ -26,3 +26,7 @@ pub fun __fun_path_is_dir(str path) num;
 // Creates a single directory (not recursive; the parent must already
 // exist). Returns 0 on success, -1 on failure (including if it already exists).
 pub fun __fun_make_dir(str path) num;
+
+// Removes the empty directory at `path`. Returns 0 on success, -1 on
+// failure (including if it isn't empty or doesn't exist).
+pub fun __fun_remove_dir(str path) num;

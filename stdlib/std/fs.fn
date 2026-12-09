@@ -495,6 +495,15 @@ pub fun make_dir(str path) Result<flag, Error> {
   ret f.make_dir(path);
 }
 
+// Removes the empty directory at `path` (not recursive); errs if it isn't
+// empty or doesn't exist.
+pub fun remove_dir(str path) Result<flag, Error> {
+  if __fun_remove_dir(path) != 0 {
+    ret err_kind(.Io, "remove_dir failed", false);
+  }
+  ret .Ok(true);
+}
+
 // Creates `path` and any missing parent directories. Succeeds when the
 // directory already exists. Accepts either separator, so a path written
 // for one platform still works on another.
@@ -801,10 +810,21 @@ fun _tree_cleanup(str root) {
   remove(format("{str}/a/b/c/three.txt", root));
   remove(format("{str}/a/b/two.fn", root));
   remove(format("{str}/a/one.fn", root));
-  remove(format("{str}/a/b/c", root));
-  remove(format("{str}/a/b", root));
-  remove(format("{str}/a", root));
-  remove(format("{str}/d", root));
+  _ = remove_dir(format("{str}/a/b/c", root));
+  _ = remove_dir(format("{str}/a/b", root));
+  _ = remove_dir(format("{str}/a", root));
+  _ = remove_dir(format("{str}/d", root));
+}
+
+test "an empty directory is removed, and a full or missing one isn't" {
+  str dir = _scratch("remove_dir");
+  str inner = format("{str}/inner", dir);
+  str file = format("{str}/f.txt", inner);
+  assert make_dir_all(inner).is_ok() && write_string(file, "x"), "expected the directory and its file made";
+  assert remove_dir(inner).is_err(), "expected a directory holding a file kept";
+  assert remove_file(file), "expected the file removed";
+  assert remove_dir(inner).is_ok() && !is_dir(inner), "expected the empty directory removed";
+  assert remove_dir(inner).is_err(), "expected a missing directory's removal to fail";
 }
 
 test "directories can be made, listed and walked" {

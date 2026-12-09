@@ -735,7 +735,10 @@ fun _inline_dep(str url, str tag) str {
 // its `file://` URL, or "" when this environment has no absolute working
 // directory to build one from.
 fun _local_repo(str name, str file_name, str file_text, str tag, str branch) str {
-  str pwd = env_or("PWD", "");
+  str found = current_dir();
+  str pwd = replace_char(found, '\\', '/');
+  free(found);
+  defer free(pwd);
   if equals(pwd, "") {
     ret "";
   }

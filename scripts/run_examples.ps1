@@ -58,6 +58,9 @@ function Is-ExpectedFail([string]$relPath) {
     return $true
   }
 
+  # Fails where the C compiler can't build it; see Test-MayPass.
+  if (Test-MayPass -relPath $relPath) { return $true }
+
   # Direct files in examples/error_cases are meant to fail.
   if ($relPath -match '^examples\\error_cases\\[^\\]+\.fn$') { return $true }
 
@@ -67,6 +70,15 @@ function Is-ExpectedFail([string]$relPath) {
   # NOTE: Files under examples/error_cases/duplicate_symbols/* are helper modules;
   # they should compile successfully on their own.
   return $false
+}
+
+# An expected failure that some C compilers build: `u256` in
+# let_and_lowlevel_types.fn needs a `_BitInt` wider than 128 bits, which
+# LLVM clang 23 and GCC 15 provide and MSVC and older compilers don't.
+# It's run like the other expected failures, and passing isn't counted
+# against it.
+function Test-MayPass([string]$relPath) {
+  return $relPath -ieq 'examples\let_and_lowlevel_types.fn'
 }
 
 function Get-ExpectedRunExitCode([string]$relPath) {
@@ -238,7 +250,9 @@ try {
 
     if ($isExpectedFail) {
       if ($res.ExitCode -eq 0) {
-        $unexpectedPass.Add($rel)
+        if (-not (Test-MayPass -relPath $rel)) {
+          $unexpectedPass.Add($rel)
+        }
       }
       else {
         $expectedFailCount++

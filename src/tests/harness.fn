@@ -27,6 +27,17 @@ fun process_id() num {
   ret __fun_process_id();
 }
 
+// The system libraries a build by a compiler other than MSVC links:
+// Winsock on Windows, whose math functions live in the C runtime, and the
+// separate math library everywhere else. As the driver links them.
+fun push_system_libs(Vec<str>* build) {
+  if runtime_backend_is_windows() {
+    build.push("-lws2_32");
+  } else {
+    build.push("-lm");
+  }
+}
+
 // Every helper below stages `src`/`name` as a real file under
 // `src/tests/fixtures/` before compiling it, so its own generated C and
 // exe siblings need a base path too. Building that base from `name`
@@ -511,9 +522,10 @@ pub fun run_source_result_forcing_msvc(str src, str name, str label) ProcessResu
     build.push("-pedantic-errors");
     build.push("-O0");
     build.push("-pthread");
-    build.push("-lm");
+    push_system_libs(&build);
     build.push("-o");
-    build.push(base);
+    // clang on Windows writes exactly the -o path, adding no `.exe`.
+    build.push(runtime_backend_is_windows() ? format("{str}.exe", base) : base);
     build.push(c_path);
   }
   let built = run(argv_from(&build));
@@ -525,10 +537,11 @@ pub fun run_source_result_forcing_msvc(str src, str name, str label) ProcessResu
     built.unwrap().stderr_text
   );
 
-  // `cl` writes `base.exe`; the fixture name's own dotted part means
-  // Windows won't add `.exe` when running a bare `base`.
+  // On Windows the program is `base.exe`, whichever compiler wrote it; the
+  // fixture name's own dotted part means Windows won't add `.exe` when
+  // running a bare `base`.
   str exe_path = base;
-  if equals(cc, "cl") || equals(cc, "cl.exe") {
+  if runtime_backend_is_windows() {
     exe_path = format("{str}.exe", base);
   }
   defer remove_file(exe_path);
@@ -628,10 +641,7 @@ fun _run_source_result_mode(str src, str name, str label, flag memcheck) Process
   } else {
     build.push("-O0");
     build.push("-pthread");
-    build.push("-lm");
-    if runtime_backend_is_windows() {
-      build.push("-lws2_32");
-    }
+    push_system_libs(&build);
     build.push("-o");
     // clang on Windows does not auto-append .exe when the -o path has no
     // extension, so supply it explicitly here so the exe_path lookup below

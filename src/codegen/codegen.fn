@@ -3383,9 +3383,22 @@ impl Codegen {
   // Forward-declares a plain (non-generic) top-level function's or impl
   // method's C prototype under its real name, which for a method is
   // already the pre-mangled `Type__method`.
+  // Marks function `n` exported, ahead of its prototype or definition, when
+  // it's what a shared library's entry file makes `pub`. Prototype and
+  // definition must agree, as MSVC refuses one exported and the other not.
+  write_export_mark(Node n) {
+    if !equals(self.shared_lib_entry, "") && n.flags.is_public && n.has_pos &&
+      equals(n.pos.filename, self.shared_lib_entry) {
+      self.state.write("__FUN_EXPORT ");
+    }
+  }
+
   emit_function_prototype(Node n) Option<CodegenErrorKind> {
     fit n.kind {
       .Function(f) -> {
+        if !equals(f.name, "main") {
+          self.write_export_mark(n);
+        }
         ret self.emit_generic_impl_method_prototype(
           n,
           self.effective_function_name(f.name)
@@ -17842,10 +17855,8 @@ impl Codegen {
         // `fun(T) R` value, not `R` alone), so it's suppressed the same
         // way `main`'s own forced `int` suppresses its real Fun rtype.
         flag suppress_direct_rtype_write = is_main || f.rtype.has_fn_sig;
-        // A shared library exports what its entry file makes `pub`.
-        if !is_main && !equals(self.shared_lib_entry, "") && node.flags.is_public &&
-          node.has_pos && equals(node.pos.filename, self.shared_lib_entry) {
-          self.state.write("__FUN_EXPORT ");
+        if !is_main {
+          self.write_export_mark(node);
         }
         CodegenState rtype_scratch = self.new_scratch_state();
         CodegenState* saved_rtype_state = self.state;
@@ -22229,7 +22240,16 @@ impl Codegen {
         `    DWORD listed_prev[3];
         `    DWORD nlisted = 0;
         `
+        `    /* The program goes first on the command line, where Windows reads
+        `       a relative path only with backslashes between its parts. */
+        `    char* program = _strdup(argv[0]);
+        `    if (program == NULL) return -1;
+        `    for (char* q = program; *q; q++) { if (*q == '/') *q = '\\'; }
+        `    char* given = argv[0];
+        `    argv[0] = program;
         `    char* cmdline = __fun_win_build_cmdline(argv);
+        `    argv[0] = given;
+        `    free(program);
         `    if (cmdline == NULL) return -1;
         `
         `    /* A handle marked inheritable is inherited by EVERY child a process
@@ -23596,6 +23616,7 @@ impl Codegen {
       `static long long __fun_dir_close(void* dirp) { __fun_dir_iter* it = (__fun_dir_iter*)dirp; if (!it) return -1; FindClose(it->h); free(it); return 0; }
       `static long long __fun_path_is_dir(const char* path) { if (!path) return 0; if (path[0] != '\0' && path[1] == ':' && path[2] == '\0') return 1; struct _stat st; if (_stat(path, &st) != 0) return 0; return (st.st_mode & _S_IFDIR) ? 1 : 0; }
       `static long long __fun_make_dir(const char* path) { if (!path) return -1; return _mkdir(path); }
+      `static long long __fun_remove_dir(const char* path) { if (!path) return -1; return _rmdir(path); }
       `#else
       `#include <dirent.h>
       `#include <sys/stat.h>
@@ -23604,6 +23625,8 @@ impl Codegen {
       `static long long __fun_dir_close(void* dirp) { if (!dirp) return -1; return (long long)closedir((DIR*)dirp); }
       `static long long __fun_path_is_dir(const char* path) { if (!path) return 0; struct stat st; if (stat(path, &st) != 0) return 0; return S_ISDIR(st.st_mode) ? 1 : 0; }
       `static long long __fun_make_dir(const char* path) { if (!path) return -1; return mkdir(path, 0755); }
+      `#include <unistd.h>
+      `static long long __fun_remove_dir(const char* path) { if (!path) return -1; return rmdir(path); }
       `#endif
       ``
     );
@@ -29786,6 +29809,7 @@ test "pub transpile hoists a generic compound's monomorphized typedef BEFORE ano
     `static long long __fun_dir_close(void* dirp) { __fun_dir_iter* it = (__fun_dir_iter*)dirp; if (!it) return -1; FindClose(it->h); free(it); return 0; }
     `static long long __fun_path_is_dir(const char* path) { if (!path) return 0; if (path[0] != '\0' && path[1] == ':' && path[2] == '\0') return 1; struct _stat st; if (_stat(path, &st) != 0) return 0; return (st.st_mode & _S_IFDIR) ? 1 : 0; }
     `static long long __fun_make_dir(const char* path) { if (!path) return -1; return _mkdir(path); }
+    `static long long __fun_remove_dir(const char* path) { if (!path) return -1; return _rmdir(path); }
     `#else
     `#include <dirent.h>
     `#include <sys/stat.h>
@@ -29794,6 +29818,8 @@ test "pub transpile hoists a generic compound's monomorphized typedef BEFORE ano
     `static long long __fun_dir_close(void* dirp) { if (!dirp) return -1; return (long long)closedir((DIR*)dirp); }
     `static long long __fun_path_is_dir(const char* path) { if (!path) return 0; struct stat st; if (stat(path, &st) != 0) return 0; return S_ISDIR(st.st_mode) ? 1 : 0; }
     `static long long __fun_make_dir(const char* path) { if (!path) return -1; return mkdir(path, 0755); }
+    `#include <unistd.h>
+    `static long long __fun_remove_dir(const char* path) { if (!path) return -1; return rmdir(path); }
     `#endif
     `#ifdef _WIN32
     `#include <windows.h>

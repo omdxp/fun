@@ -3377,10 +3377,22 @@ pub fun apply_manifest_coverage(CoverOptions* cover) {
   }
 }
 
-// The directory absolute paths are shown relative to in a coverage report,
-// where the shell tells us (empty otherwise, leaving paths as they came).
+// The working directory, with forward slashes, found once: the shell's
+// `PWD` isn't set by every shell (not by `cmd.exe` or PowerShell) and goes
+// stale when one that doesn't update it changes directory.
+Once working_dir_found;
+str working_dir_path;
+
+// The directory absolute paths are shown relative to in a coverage report
+// (empty when it can't be found, leaving paths as they came).
 fun _cover_pwd() str {
-  ret env_or("PWD", "");
+  if working_dir_found.begin() {
+    str found = current_dir();
+    working_dir_path = replace_char(found, '\\', '/');
+    free(found);
+    working_dir_found.finish();
+  }
+  ret working_dir_path;
 }
 
 // Where the test binary built for `input` writes its raw counts. Absolute
@@ -5969,6 +5981,13 @@ test "a shared library exports its entry file's pub functions and initializes it
   f(&score);
   lib.close();
   _ = remove_file(lib_path);
+  // A Windows linker also writes the library's import library beside it,
+  // and MSVC's an exports file.
+  for extra : ["game_test.lib", "game_test.exp"] {
+    str beside = path_join("src/cli/shared_lib_fixtures", extra);
+    _ = remove_file(beside);
+    free(beside);
+  }
   assert score == 102, format("expected the global initialized on load, got {num}", score);
 }
 
