@@ -117,14 +117,8 @@ is_expected_fail() {
     return 0
   fi
 
-  # `u256` in this example needs a `_BitInt` past 128 bits, which no
-  # compiler CI actually provides today: Apple's clang and
-  # mainline LLVM clang both cap `_BitInt` at 128 bits regardless of
-  # platform, and Ubuntu's default GCC (13.x) doesn't recognize
-  # `_BitInt` as a keyword at all, under any -std flag - only a newer
-  # GCC (confirmed on GCC 15) lifts the cap. Expected to fail on every
-  # CI platform until CI ships a new enough GCC.
-  if [[ "$rel" == "examples/let_and_lowlevel_types.fn" ]]; then
+  # Fails where the C compiler can't build it; see `may_pass`.
+  if may_pass "$rel"; then
     return 0
   fi
 
@@ -141,6 +135,15 @@ is_expected_fail() {
   # NOTE: Files under examples/error_cases/duplicate_symbols/* are helper modules;
   # they should compile successfully on their own.
   return 1
+}
+
+# An expected failure that some C compilers build: `u256` in
+# let_and_lowlevel_types.fn needs a `_BitInt` wider than 128 bits, which
+# LLVM clang 23 and GCC 15 provide and MSVC and older compilers don't.
+# It's run like the other expected failures, and passing isn't counted
+# against it.
+may_pass() {
+  [[ "$1" == "examples/let_and_lowlevel_types.fn" ]]
 }
 
 expected_run_exit_code() {
@@ -252,7 +255,9 @@ for full in "${files[@]}"; do
     set -e
 
     if [[ $ec -eq 0 ]]; then
-      unexpected_pass+=("$rel")
+      if ! may_pass "$rel"; then
+        unexpected_pass+=("$rel")
+      fi
     else
       expected_fail_count=$((expected_fail_count + 1))
       # An expected failure with expected content must also say it.
