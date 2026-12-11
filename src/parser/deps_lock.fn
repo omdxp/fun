@@ -14,10 +14,13 @@ use std.string;
 use std.option;
 use std.fs;
 use std.sys;
+use std.path;
 
 // One dependency, fully resolved: an exact commit pinned, and fetched
 // into the shared cache. `local_root` is `path` joined onto the
-// checkout - what `use deps.<name>...` actually resolves against.
+// checkout - what `use deps.<name>...` actually resolves against. A
+// local dependency has no `git` and no commit, its `path` relative to
+// the project's root (see `local_dep_root`).
 pub compound ResolvedDep {
   str name;
   str git;
@@ -129,7 +132,9 @@ pub fun read_lock(str root) Vec<ResolvedDep> {
     d.path = entry_val.table_field("path");
     d.spec_text = entry_val.table_field("spec");
     d.resolved_rev = entry_val.table_field("resolved_rev");
-    if equals(d.path, "") {
+    if equals(d.git, "") {
+      d.local_root = local_dep_root(root, d.path);
+    } elif equals(d.path, "") {
       d.local_root = dep_cache_dir(d.git, d.resolved_rev);
     } else {
       d.local_root = format(
@@ -152,13 +157,19 @@ pub fun write_lock(str root, Vec<ResolvedDep>* deps) {
   for i < deps.len {
     let d = deps.get(i);
     b.append(d.name);
-    b.append(" = { git = \"");
-    b.append(d.git);
-    b.append("\"");
-    if !equals(d.path, "") {
-      b.append(", path = \"");
+    if equals(d.git, "") {
+      b.append(" = { path = \"");
       b.append(d.path);
       b.append("\"");
+    } else {
+      b.append(" = { git = \"");
+      b.append(d.git);
+      b.append("\"");
+      if !equals(d.path, "") {
+        b.append(", path = \"");
+        b.append(d.path);
+        b.append("\"");
+      }
     }
     b.append(", spec = \"");
     b.append(d.spec_text);
@@ -168,6 +179,15 @@ pub fun write_lock(str root, Vec<ResolvedDep>* deps) {
     i = i + 1;
   }
   write_string(fun_lock_path(root), b.build());
+}
+
+// Where a local dependency at `path` is: as written when absolute, else
+// from the project's root `root` ("" being the working directory).
+pub fun local_dep_root(str root, str path) str {
+  if is_abs(path) || equals(root, "") {
+    ret path;
+  }
+  ret path_join(root, path);
 }
 
 // The resolved local root for `name`, or None when `name` isn't among

@@ -443,8 +443,12 @@ fun _resolve_one_reusing(
   Vec<ResolvedDep>* locked,
   flag force_update,
   num* fetched_count,
-  str required_by
+  str required_by,
+  str root
 ) Result<ResolvedDep, str> {
+  if equals(d.git, "") {
+    ret _resolve_local(d, root);
+  }
   flag is_rev = false;
   fit d.spec {
     .Rev(_) -> { is_rev = true; }
@@ -463,6 +467,29 @@ fun _resolve_one_reusing(
   }
   *fetched_count = *fetched_count + 1;
   ret resolve_one(d, required_by);
+}
+
+// A dependency on a directory on this machine: nothing to fetch or pin,
+// only a check that the directory is there.
+fun _resolve_local(Dependency* d, str root) Result<ResolvedDep, str> {
+  str dir = local_dep_root(root, d.path);
+  if !is_dir(dir) {
+    ret .Err(format("[deps] `{str}`: no directory at `{str}`", d.name, d.path));
+  }
+  ResolvedDep out;
+  out.name = d.name;
+  out.git = "";
+  out.path = d.path;
+  out.spec_text = "local";
+  out.resolved_rev = "";
+  out.local_root = dir;
+  ret .Ok(out);
+}
+
+// What pins a resolved dependency, for messages: its commit, or where a
+// local one is.
+fun _pin_text(ResolvedDep* d) str {
+  ret equals(d.git, "") ? format("`{str}`", d.path) : d.resolved_rev;
 }
 
 fun _index_of_name(Vec<ResolvedDep>* v, str name) num {
@@ -506,7 +533,7 @@ pub fun resolve_all(Manifest* m, str root, flag force_update) Result<Vec<Resolve
   for i < m.deps.len {
     let d = m.deps.get(i);
     top_level_names.push(d.name);
-    let resolved = _resolve_one_reusing(&d, &locked, force_update, &fetched, "")!;
+    let resolved = _resolve_one_reusing(&d, &locked, force_update, &fetched, "", root)!;
     out.push(resolved);
     owners.push("the project itself");
     i = i + 1;
@@ -563,8 +590,25 @@ pub fun resolve_all(Manifest* m, str root, flag force_update) Result<Vec<Resolve
 
     num j = 0;
     for j < child_m.deps.len {
-      let cd = child_m.deps.get(j);
+      Dependency cd = child_m.deps.get(j);
       j = j + 1;
+      if equals(cd.git, "") {
+        // A fetched dependency can't name a directory on whatever
+        // machine builds it; a local one names its own from where it
+        // is, made relative to the project here.
+        if !equals(parent.git, "") {
+          ret .Err(
+            format(
+              "[deps] `{str}` is fetched from git but names a local path dependency `{str}`",
+              parent.name,
+              cd.name
+            )
+          );
+        }
+        if !is_abs(cd.path) {
+          cd.path = path_join(parent.path, cd.path);
+        }
+      }
       if top_level_names.contains(cd.name) {
         // The project's own [deps] entry for this name always wins over
         // anything a dependency transitively asks for.
@@ -577,7 +621,8 @@ pub fun resolve_all(Manifest* m, str root, flag force_update) Result<Vec<Resolve
           &locked,
           force_update,
           &fetched,
-          parent.name
+          parent.name,
+          root
         )!;
         out.push(resolved_child);
         owners.push(parent.name);
@@ -597,7 +642,8 @@ pub fun resolve_all(Manifest* m, str root, flag force_update) Result<Vec<Resolve
         &locked,
         force_update,
         &fetched,
-        parent.name
+        parent.name,
+        root
       )!;
       if equals(resolved_child.resolved_rev, existing.resolved_rev) &&
         equals(resolved_child.git, existing.git) &&
@@ -606,12 +652,12 @@ pub fun resolve_all(Manifest* m, str root, flag force_update) Result<Vec<Resolve
       }
       ret .Err(
         format(
-          "[deps] `{str}` is required by both `{str}` and `{str}` pinned to different commits ({str} vs {str}); add `{str}` to this project's own [deps] to pick one",
+          "[deps] `{str}` is required by both `{str}` and `{str}` pinned differently ({str} vs {str}); add `{str}` to this project's own [deps] to pick one",
           cd.name,
           owners.get(existing_idx),
           parent.name,
-          existing.resolved_rev,
-          resolved_child.resolved_rev,
+          _pin_text(&existing),
+          _pin_text(&resolved_child),
           cd.name
         )
       );
@@ -960,4 +1006,79 @@ test "removing a directory best-effort deletes it, and a dependency's spec has a
   assert equals(_dep_ref_text(&d), "branch:main"), "expected a branch";
   d.spec = .Rev("abc");
   assert equals(_dep_ref_text(&d), "rev:abc"), "expected a revision";
+}
+
+test "local path dependencies resolve where they are, their own local ones from theirs, and lock without a commit" {
+  str base = "fun-out/deps_test_local";
+  remove_dir_best_effort(base);
+  make_dir_all(path_join(base, "game"));
+  make_dir_all(path_join(base, "engine/lib"));
+  make_dir_all(path_join(base, "engine/tools"));
+  write_string(
+    path_join(base, "engine/fun.toml"),
+    `[package]
+    `name = "engine"
+    `
+    `[deps]
+    `tools = { path = "tools" }`
+  );
+  write_string(path_join(base, "engine/tools/fun.toml"), "[package]\nname = \"tools\"\n");
+  let game = parse_manifest(
+    `[package]
+    `name = "game"
+    `
+    `[deps]
+    `engine = { path = "../engine" }`
+  )
+    .unwrap();
+  str root = path_join(base, "game");
+  let resolved = resolve_all(&game, root, false);
+  assert resolved.is_ok(), "expected local dependencies to resolve";
+  Vec<ResolvedDep> deps = resolved.unwrap();
+  assert deps.len == 2, "expected the engine and its own tools";
+  assert equals(deps.get(1).path, "../engine/tools"), "expected the tools found from the engine's own root";
+  assert is_dir(deps.get(1).local_root), "expected the tools' directory reached";
+  let locked = read_lock(root);
+  num at = _index_of_name(&locked, "tools");
+  assert locked.len == 2 && at >= 0, "expected both dependencies locked";
+  assert equals(locked.get(at).git, "") && equals(locked.get(at).resolved_rev, ""), "expected no commit locked";
+  assert equals(locked.get(at).local_root, deps.get(1).local_root), "expected the lock to lead back to the same directory";
+  let missing = parse_manifest(
+    `[package]
+    `name = "game"
+    `
+    `[deps]
+    `engine = { path = "../nowhere" }`
+  )
+    .unwrap();
+  let gone = resolve_all(&missing, root, false);
+  assert gone.is_err() && contains(gone.unwrap_err(), "no directory at `../nowhere`"), "expected a missing directory named";
+  remove_dir_best_effort(base);
+}
+
+sequential test "a dependency fetched from git can't name a local path dependency" {
+  set_env("FUN_DEPS_CACHE", "fun-out/deps_test_cache");
+  str url = _local_repo(
+    "names_local",
+    "fun.toml",
+    `[package]
+    `name = "fetched"
+    `
+    `[deps]
+    `nearby = { path = "../nearby" }`,
+    "v1.0.0",
+    "main"
+  );
+  if equals(url, "") {
+    ret;
+  }
+  str base = "fun-out/deps_test_names_local";
+  remove_dir_best_effort(base);
+  make_dir_all(base);
+  Manifest m = parse_manifest(_manifest_with_dep("game", "fetched", url, "v1.0.0")).unwrap();
+  let outcome = resolve_all(&m, base, false);
+  assert outcome.is_err() &&
+    contains(outcome.unwrap_err(), "names a local path dependency `nearby`"), "expected the local path refused";
+  remove_dir_best_effort(base);
+  clear_env("FUN_DEPS_CACHE");
 }
