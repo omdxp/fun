@@ -12,11 +12,17 @@ use std.result;
 // Parses `src` and reports what the analysis notices, joined into one
 // string, or the message of the expectation that went unmet.
 fun notice(str src, flag report_unused) str {
-  let tokens = tokenize(src, "t.fn");
+  ret notice_in(src, report_unused, "t.fn", "t.fn");
+}
+
+// `notice`, with the file parsed as `parsed_as` and handed to the
+// analysis as `named_as`, two spellings of one path.
+fun notice_in(str src, flag report_unused, str parsed_as, str named_as) str {
+  let tokens = tokenize(src, parsed_as);
   if tokens.is_err() {
     ret "lex error";
   }
-  ParseState state = parse_state_new("t.fn", src);
+  ParseState state = parse_state_new(parsed_as, src);
   state.tokens = tokens.unwrap();
   state.emit_stderr = false;
   Parser p = parser_new(&state);
@@ -24,7 +30,7 @@ fun notice(str src, flag report_unused) str {
   if failed.is_some() {
     ret "parse error";
   }
-  let found = analyze(&state.nodes, &state.nodes, report_unused, "t.fn");
+  let found = analyze(&state.nodes, &state.nodes, report_unused, named_as);
   if found.is_err() {
     ret found.unwrap_err().message;
   }
@@ -53,6 +59,23 @@ fun notices_unused(str src, str needle, str label) {
 
 fun says_nothing(str src, str label) {
   assert equals(notice(src, false), ""), label;
+}
+
+test "a file named with backslashes gets its own warnings and expectations" {
+  str unused = `fun main() {
+  `  num unused_one = 3;
+  `}`;
+  assert contains(
+    notice_in(unused, true, "C:/w/t.fn", "C:\\w\\t.fn"),
+    "unused variable 'unused_one'"
+  ), "expected the warning for a path written with backslashes";
+  str unmet = `fun main() {
+  `  expect unused_variable, "nothing here is unused";
+  `}`;
+  assert contains(
+    notice_in(unmet, false, "C:/w/t.fn", "C:\\w\\t.fn"),
+    "was not emitted"
+  ), "expected the unmet expectation reported for a path written with backslashes";
 }
 
 test "returning the address of a local is noticed" {
