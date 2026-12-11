@@ -1203,7 +1203,7 @@ fun _location_result(Document doc, Declaration d) str {
 // a local/field/parameter/global jumps to what it was declared *as*,
 // the way an editor's "Go to Type Definition" is meant to work. `[]`
 // for anything whose type can't be resolved to a real declaration (a
-// primitive, an inferred `let` local, a function's own name).
+// primitive, a function's own name).
 pub fun type_definition(AnalysisCache* cache, Document doc, num line, num character) str {
   Analyzed read = cache.of(doc);
   if !read.lexed || !read.parsed {
@@ -1250,8 +1250,12 @@ pub fun type_definition(AnalysisCache* cache, Document doc, num line, num charac
   // plain call anywhere) means its own declared return type, not
   // whatever `bare_type_from_detail`'s "Type name" splitting would
   // make of a whole signature.
+  // A `let` local's type is inferred from what it was given, the same
+  // way hover and inlay hints read it.
   str type_name = "";
-  if d.kind == .Function {
+  if detail_is_unresolved_let_infer(d.detail) {
+    type_name = type_name_of_local(&tokens, &read.program.nodes, d.name, doc.path, line + 1);
+  } elif d.kind == .Function {
     type_name = return_type_from_detail(d.detail);
   } else {
     type_name = bare_type_from_detail(d.detail);

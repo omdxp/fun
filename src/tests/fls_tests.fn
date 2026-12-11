@@ -213,6 +213,77 @@ test "a generic method on a let-inferred receiver specializes, not the bare temp
   assert !contains(hovered, "self) T"), "expected no unspecialized template leaking through";
 }
 
+test "a local is the one declared in the block the cursor is in, not a sibling block's" {
+  str src = `compound Swarm {
+  `  num critters;
+  `}
+  `compound Stats {
+  `  num loads;
+  `}
+  `fun swarm() Swarm {
+  `  Swarm s;
+  `  ret s;
+  `}
+  `fun run() Stats {
+  `  Stats s;
+  `  ret s;
+  `}
+  `fun main(num c) num {
+  `  if c == 1 {
+  `    let stats = swarm();
+  `    ret stats.critters;
+  `  }
+  `  for i : 0..c {
+  `    let stats = run();
+  `    ret stats.loads + i;
+  `  }
+  `  ret 0;
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///sibling_scopes.fn";
+  doc.path = "sibling_scopes.fn";
+  doc.text = src;
+  doc.version = 1;
+
+  // Line 21 is "    ret stats.loads + i;": `stats` at 8, `loads` at 14.
+  assert contains(hover(&reads, doc, 21, 9), "Stats stats"), "expected the loop's own stats";
+  assert contains(hover(&reads, doc, 21, 15), "num loads"), "expected the field of the loop's own type";
+  assert contains(definition(&reads, doc, 21, 9), `"line":20`), "expected the let in the same block";
+  assert contains(definition(&reads, doc, 21, 15), `"line":4`), "expected the field's own declaration";
+  assert contains(type_definition(&reads, doc, 21, 9), `"line":3`), "expected the loop's own type";
+  str done = completion(&reads, doc, 21, 14, false);
+  assert contains(done, `"loads"`) && !contains(done, `"critters"`), "expected only the loop's own fields";
+  // Line 17 is "    ret stats.critters;", in the first block.
+  assert contains(hover(&reads, doc, 17, 15), "num critters"), "expected the first block's own field";
+}
+
+test "go to type definition follows a let-inferred local to its type" {
+  str src = `compound Stats {
+  `  num loads;
+  `}
+  `fun run() Stats {
+  `  Stats s;
+  `  ret s;
+  `}
+  `fun main() num {
+  `  let a = run();
+  `  ret a.loads;
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///let_type_definition.fn";
+  doc.path = "let_type_definition.fn";
+  doc.text = src;
+  doc.version = 1;
+
+  // Line 9 is "  ret a.loads;": `a` at 6.
+  str found = type_definition(&reads, doc, 9, 6);
+  assert contains(found, `"line":0`) && contains(found, `"character":9`), "expected the compound Stats";
+}
+
 test "hover and inlay hints show a let-inferred local's own concrete generic type, not just the bare template" {
   str src = `use std.option;
   `fun make() Option<num> {
