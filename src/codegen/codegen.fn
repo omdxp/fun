@@ -17829,7 +17829,7 @@ impl Codegen {
         self.defer_stack.init(0);
         self.defer_scope_starts.init(0);
         // Anchor the function declaration itself to its Fun source position.
-        // Without this, cl.exe /Zi attributes the signature to whatever line
+        // Without this, cl.exe debug info attributes the signature to whatever line
         // the C preprocessor auto-incremented to from the previous #line,
         // so stack traces and "Go to Definition" in cppvsdbg land on the
         // wrong (often blank or comment) line in the .fn source file.
