@@ -2641,11 +2641,19 @@ pub compound UnmetExpectation {
 }
 
 // Reads a program and reports what it notices, or the `expect` that
-// never fired.
+// never fired. `file` is normalized the way the import resolver names
+// every node's file, so a Windows path written with backslashes still
+// matches.
 pub fun analyze(Vec<Node>* nodes, Vec<Node>* program, flag report_unused, str file) Result<Vec<Warning>, UnmetExpectation> {
   Analysis state = _analysis_new();
   state.report_unused = report_unused;
-  state.file = file;
+  str normalized = equals(file, "") ? "" : _normalize_path(file);
+  defer {
+    if len(normalized) > 0 {
+      free(normalized);
+    }
+  }
+  state.file = normalized;
   // What each enum declares is read first, so a `fit` over one can be
   // judged wherever it is written.
   num e = 0;
