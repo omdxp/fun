@@ -1173,19 +1173,27 @@ fun _default_cc_candidates() Vec<str> {
   ret out;
 }
 
-// Returns the path to vcvarsall.bat for the latest VS installation on this
-// machine (located via vswhere.exe at its standard installer path), or ""
-// if VS is not installed or vswhere fails.  Windows-only helper used by
-// both `_ensure_msvc_env` and `_compile_with_msvc_bat`.
+// The MSVC architecture this build of fun drives, `x64` or `arm64`.
+fun _msvc_arch() str {
+  ret msvc_arch(host_arch_name());
+}
+
+// Returns the path to vcvarsall.bat for the latest Visual Studio installation
+// of any edition, Build Tools included, that has the C++ tools for
+// `_msvc_arch`, or "" when vswhere.exe finds none.
 fun _find_vcvarsall() str {
   str vswhere = "C:\\Program Files (x86)\\Microsoft Visual Studio\\Installer\\vswhere.exe";
   if !exists(vswhere) {
     ret "";
   }
   Vec<str> probe_args;
-  probe_args.init(4);
+  probe_args.init(8);
   probe_args.push(vswhere);
   probe_args.push("-latest");
+  probe_args.push("-products");
+  probe_args.push("*");
+  probe_args.push("-requires");
+  probe_args.push(msvc_tools_component(_msvc_arch()));
   probe_args.push("-property");
   probe_args.push("installationPath");
   str[] probe_argv = argv_from(&probe_args);
@@ -1222,8 +1230,8 @@ fun _temp_bat_path(str stem) str {
 }
 
 // On Windows, if INCLUDE is not set (vcvarsall.bat has not been sourced
-// into the current process), applies what vcvarsall.bat changes for x64
-// MSVC, for the Visual Studio installation vswhere.exe finds, to the
+// into the current process), applies what vcvarsall.bat changes for
+// `_msvc_arch`, for the Visual Studio installation vswhere.exe finds, to the
 // current process via set_env(): the changes saved by an earlier run while
 // they still hold (see `msvc_env`), or else those it makes now, saved for
 // the next.
@@ -1248,7 +1256,7 @@ fun _ensure_msvc_env() {
   }
   str key = msvc_env_key(vcvarsall);
   defer free(key);
-  str cache = msvc_env_cache_path();
+  str cache = msvc_env_cache_path(_msvc_arch());
   if !equals(cache, "") && exists(cache) {
     str saved = read_to_string(cache);
     Vec<str> kept = msvc_env_from_cache(saved, key);
@@ -1267,7 +1275,7 @@ fun _ensure_msvc_env() {
   }
   str bat_path = _temp_bat_path("fun_msvc_env");
   defer free(bat_path);
-  str script = msvc_env_script(vcvarsall);
+  str script = msvc_env_script(vcvarsall, _msvc_arch());
   write_string(bat_path, script);
   free(script);
   Vec<str> bat_args;
@@ -1308,13 +1316,6 @@ fun _ensure_msvc_env() {
   changes.free();
 }
 
-// Compiles `c_path` to `exe_path` via cl.exe, routing through a temporary
-// batch file that sources vcvarsall.bat x64 first, so that cl.exe sees the
-// full MSVC build environment (INCLUDE, LIB, PATH) even when fun.exe itself
-// was started from a plain PowerShell or CMD terminal.  Used as the reliable
-// fallback when `_ensure_msvc_env` could not propagate INCLUDE to the current
-// process environment (which happens on some Windows configurations where
-// _putenv_s does not update the Windows environment block for child processes).
 // Each of `args` as ` "arg"`, for a batch-file command line.
 fun _quoted_args(Vec<str>* args) str {
   StringBuilder b = string_builder_init(16);
@@ -1336,7 +1337,11 @@ fun _report_undeclared_macros(str output) {
     fit macro_name_use(name) {
       .Some(pos) -> {
         str msg = format(
-          "\n[Error]\nunknown identifier '{str}': nothing in Fun declares it, and the C compiler knows no macro by that name\nLocation: {str}:{num}:{num}-{num}\n",
+          `
+          `[Error]
+          `unknown identifier '{str}': nothing in Fun declares it, and the C compiler knows no macro by that name
+          `Location: {str}:{num}:{num}-{num}
+          ``,
           name,
           pos.filename,
           pos.line,
@@ -1390,6 +1395,9 @@ fun _run_cc(str[] argv) num {
   ret r.exit_code;
 }
 
+// Compiles `c_path` to `exe_path` with cl.exe through a temporary batch file
+// that runs vcvarsall.bat for `_msvc_arch` first, so cl.exe sees the whole
+// MSVC environment even when `_ensure_msvc_env` could not pass it on.
 fun _compile_with_msvc_bat(
   str vcvarsall,
   str c_path,
@@ -1425,8 +1433,13 @@ fun _compile_with_msvc_bat(
   if !write_string(
     bat_path,
     format(
-      "@echo off\ncall \"{str}\" x64 > NUL 2>&1\ncl.exe {str}{str}{str} \"{str}\"{str}{str} \"/Fe:{str}\" /link{str}{str}\nexit /b %ERRORLEVEL%\n",
+      `@echo off
+      `call "{str}" {str} > NUL 2>&1
+      `cl.exe {str}{str}{str} "{str}"{str}{str} "/Fe:{str}" /link{str}{str}
+      `exit /b %ERRORLEVEL%
+      ``,
       vcvarsall,
+      _msvc_arch(),
       MSVC_BASE_FLAGS,
       kind_flag,
       _quoted_args(&bat_pre),
@@ -1695,9 +1708,10 @@ pub fun compile_c_to_exe_mode(
     ret r.exit_code;
   }
 
+  str last = runtime_backend_is_windows() ? "cl" : "cc";
   writeln_to(
     Sink.Stderr,
-    "no C compiler found (tried clang, gcc, cc); set FUN_CC to override"
+    format("no C compiler found (tried clang, gcc, {str}); set FUN_CC to override", last)
   );
   ret 1;
 }
@@ -2041,7 +2055,17 @@ test "fun build takes the names of the targets to build" {
   assert o.build_targets.len == 2 && equals(o.build_targets.get(1), "gameplay"), "expected both names";
   assert equals(o.input, ""), "expected no input file";
   let parsed = parse_manifest(
-    "[package]\nname = \"game\"\n\n[[exe]]\nname = \"host\"\npath = \"src/host.fn\"\n\n[[shared]]\nname = \"gameplay\"\npath = \"src/gameplay.fn\"\n"
+    `[package]
+    `name = "game"
+    `
+    `[[exe]]
+    `name = "host"
+    `path = "src/host.fn"
+    `
+    `[[shared]]
+    `name = "gameplay"
+    `path = "src/gameplay.fn"
+    ``
   );
   assert parsed.is_ok(), "expected the manifest to parse";
   Manifest m = parsed.unwrap();
@@ -3150,7 +3174,11 @@ pub fun add_dependency(
   }
   if !replaced {
     if !has_deps_table {
-      out.append("\n[deps]\n");
+      out.append(
+        `
+        `[deps]
+        ``
+      );
     }
     out.append(entry_line);
     out.append("\n");
@@ -3291,25 +3319,52 @@ pub fun init_project(str kind) num {
   }
 
   StringBuilder toml = string_builder_init(64);
-  toml.append(format("[package]\nname = \"{str}\"\nversion = \"0.1.0\"\n", name));
+  toml.append(
+    format(
+      `[package]
+      `name = "{str}"
+      `version = "0.1.0"
+      ``,
+      name
+    )
+  );
   // Commented out: every one of these is optional (see
   // `docs/get-started.md`'s "[package]" section), so a fresh project
   // isn't forced to fill them in, but `fun init` still shows what's
   // available rather than leaving a newcomer to find them in the docs.
   toml.append(
     format(
-      "# description = \"\"\n# license = \"\"\n# authors = []\n# repository = \"\"\n# min_fun_version = \"{str}\"\n",
+      `# description = ""
+      `# license = ""
+      `# authors = []
+      `# repository = ""
+      `# min_fun_version = "{str}"
+      ``,
       PACKAGE_VERSION
     )
   );
 
   if wants_lib {
-    toml.append("\n[lib]\npath = \"src/lib.fn\"\n");
+    toml.append(
+      `
+      `[lib]
+      `path = "src/lib.fn"
+      ``
+    );
     write_string("src/lib.fn", _init_lib_source());
     println("created src/lib.fn");
   }
   if wants_exe {
-    toml.append(format("\n[[exe]]\nname = \"{str}\"\npath = \"src/main.fn\"\n", name));
+    toml.append(
+      format(
+        `
+        `[[exe]]
+        `name = "{str}"
+        `path = "src/main.fn"
+        ``,
+        name
+      )
+    );
     write_string("src/main.fn", _init_main_source());
     println("created src/main.fn");
   }
@@ -5171,9 +5226,29 @@ test "lint reports a warning per finding across a tree and counts the files it l
   str dirty = "fun-out/_lint_scan/dirty.fn";
   str nested = "fun-out/_lint_scan/sub/nested.fn";
   str clean = "fun-out/_lint_scan/clean.fn";
-  write_string(dirty, "fun main() num {\n  num unused = 1;\n  ret 0;\n}\n");
-  write_string(nested, "fun main() num {\n  num also_unused = 2;\n  ret 0;\n}\n");
-  write_string(clean, "fun main() num {\n  ret 0;\n}\n");
+  write_string(
+    dirty,
+    `fun main() num {
+    `  num unused = 1;
+    `  ret 0;
+    `}
+    ``
+  );
+  write_string(
+    nested,
+    `fun main() num {
+    `  num also_unused = 2;
+    `  ret 0;
+    `}
+    ``
+  );
+  write_string(
+    clean,
+    `fun main() num {
+    `  ret 0;
+    `}
+    ``
+  );
   defer remove_file(dirty);
   defer remove_file(nested);
   defer remove_file(clean);
@@ -5200,7 +5275,14 @@ test "lint reports a file that does not parse instead of stopping" {
   str broken = "fun-out/_lint_bad/broken.fn";
   str fine = "fun-out/_lint_bad/fine.fn";
   write_string(broken, "fun main( {\n");
-  write_string(fine, "fun main() num {\n  num unused = 1;\n  ret 0;\n}\n");
+  write_string(
+    fine,
+    `fun main() num {
+    `  num unused = 1;
+    `  ret 0;
+    `}
+    ``
+  );
   defer remove_file(broken);
   defer remove_file(fine);
 
@@ -5221,7 +5303,14 @@ test "lint reports a file that does not parse instead of stopping" {
 test "lint of a single file reports just that file, and a missing path is an error" {
   make_dir_all("fun-out/_lint_one");
   str only = "fun-out/_lint_one/only.fn";
-  write_string(only, "fun main() num {\n  num unused = 1;\n  ret 0;\n}\n");
+  write_string(
+    only,
+    `fun main() num {
+    `  num unused = 1;
+    `  ret 0;
+    `}
+    ``
+  );
   defer remove_file(only);
 
   let linted = lint_paths(only);
@@ -5278,7 +5367,12 @@ test "lint leaves out fixtures directories when scanning, but lints a fixture na
   str a = "fun-out/_lint_fx/sub_fixtures/a.fn";
   str b = "fun-out/_lint_fx/fixtures/b.fn";
   str c = "fun-out/_lint_fx/real/c.fn";
-  str body = "fun main() num {\n  num unused = 1;\n  ret 0;\n}\n";
+  str body =
+    `fun main() num {
+    `  num unused = 1;
+    `  ret 0;
+    `}
+    ``;
   write_string(a, body);
   write_string(b, body);
   write_string(c, body);
@@ -5416,11 +5510,16 @@ test "a suite with a failing test, or a file that does not compile, exits nonzer
   str dir = _scratch_project("failing");
   write_string(
     path_join(dir, "fails.fn"),
-    "test \"always fails\" {\n  assert false, \"boom\";\n}\n"
+    `test "always fails" {
+    `  assert false, "boom";
+    `}
+    ``
   );
   write_string(
     path_join(dir, "broken.fn"),
-    "fun broken( {\ntest \"never\" { assert true, \"x\"; }\n"
+    `fun broken( {
+    `test "never" { assert true, "x"; }
+    ``
   );
   Vec<Define> defines;
   defines.init(0);
@@ -5809,11 +5908,22 @@ test "compiling a std.memcheck dependency directly under -memcheck does not doub
 
 test "lint reports findings and gives a nonzero exit for them" {
   str dir = _scratch_project("lint");
-  write_string(path_join(dir, "a.fn"), "fun main() {\n  num unused = 1;\n}\n");
+  write_string(
+    path_join(dir, "a.fn"),
+    `fun main() {
+    `  num unused = 1;
+    `}
+    ``
+  );
   assert run_lint(dir, false) == 1, "expected an unused variable to be a finding";
   assert run_lint(dir, true) == 1, "expected the summary form to fail the same way";
   str clean = _scratch_project("lint_clean");
-  write_string(path_join(clean, "ok.fn"), "fun main() {\n}\n");
+  write_string(
+    path_join(clean, "ok.fn"),
+    `fun main() {
+    `}
+    ``
+  );
   assert run_lint(clean, false) == 0, "expected a clean directory to pass";
   assert run_lint("fun-out/driver_no_such_path", false) == 1, "expected a missing path to be an error";
 }
@@ -5823,7 +5933,12 @@ test "format_file_and_imports rewrites an unformatted file and its imports" {
   str helper = path_join(dir, "helper.fn");
   str main_path = path_join(dir, "main.fn");
   write_string(helper, "pub fun helper()   num {  ret   1;}\n");
-  write_string(main_path, "use helper;\nfun main() {   num x=helper( );}\n");
+  write_string(
+    main_path,
+    `use helper;
+    `fun main() {   num x=helper( );}
+    ``
+  );
   let first = format_file_and_imports(main_path);
   assert first.is_ok() && first.unwrap() == 2, "expected both files to be rewritten";
   let second = format_file_and_imports(main_path);
@@ -5837,7 +5952,11 @@ test "fuzz targets are read from a file by name" {
   str path = path_join(dir, "targets.fn");
   write_string(
     path,
-    "fuzz \"first target\" (raw* data, num len) {\n}\nfuzz \"second\" (raw* data, num len) {\n}\n"
+    `fuzz "first target" (raw* data, num len) {
+    `}
+    `fuzz "second" (raw* data, num len) {
+    `}
+    ``
   );
   Vec<str> found = _collect_fuzz_targets(path);
   assert found.len == 2 && equals(found.get(0), "first target") &&
@@ -5902,7 +6021,12 @@ test "project file discovery honors .gitignore rules, nested ones included" {
   make_dir_all(path_join(dir, "nested"));
   write_string(
     path_join(dir, ".gitignore"),
-    "# generated\ngen/\n*.tmp.fn\n!keep.tmp.fn\n/anchored.fn\n"
+    `# generated
+    `gen/
+    `*.tmp.fn
+    `!keep.tmp.fn
+    `/anchored.fn
+    ``
   );
   write_string(path_join(dir, "nested/.gitignore"), "local.fn\n");
   Vec<str> names;
@@ -6007,13 +6131,26 @@ test "an import is used by what it brings in from its own imports" {
   str through = "fun-out/_lint_reach/through.fn";
   write_string(
     through,
-    "use std.math;\nuse std.io;\n\nfun main() {\n  println(format(\"{f64}\", cos(1.0)));\n}\n"
+    `use std.math;
+    `use std.io;
+    `
+    `fun main() {
+    `  println(format("{f64}", cos(1.0)));
+    `}
+    ``
   );
   defer remove_file(through);
   str both = "fun-out/_lint_reach/both.fn";
   write_string(
     both,
-    "use std.math;\nuse std.c.math;\nuse std.io;\n\nfun main() {\n  println(format(\"{f64}\", cos(1.0)));\n}\n"
+    `use std.math;
+    `use std.c.math;
+    `use std.io;
+    `
+    `fun main() {
+    `  println(format("{f64}", cos(1.0)));
+    `}
+    ``
   );
   defer remove_file(both);
   let first = lint_paths(through);
@@ -6051,19 +6188,46 @@ test "a private name another file also declares publicly is still seen as used" 
   str lib = "fun-out/_lint_renamed/lib.fn";
   write_string(
     lib,
-    "pub compound Input {\n  num key;\n}\n\npub fun press(Input i) num {\n  ret i.key;\n}\n"
+    `pub compound Input {
+    `  num key;
+    `}
+    `
+    `pub fun press(Input i) num {
+    `  ret i.key;
+    `}
+    ``
   );
   defer remove_file(lib);
   str used = "fun-out/_lint_renamed/used.fn";
   write_string(
     used,
-    "use lib;\n\ncompound Input {\n  num seq;\n}\n\nfun main() {\n  Input x = Input{seq = 1};\n  _ = x.seq;\n  _ = press;\n}\n"
+    `use lib;
+    `
+    `compound Input {
+    `  num seq;
+    `}
+    `
+    `fun main() {
+    `  Input x = Input{seq = 1};
+    `  _ = x.seq;
+    `  _ = press;
+    `}
+    ``
   );
   defer remove_file(used);
   str idle = "fun-out/_lint_renamed/idle.fn";
   write_string(
     idle,
-    "use lib;\n\ncompound Input {\n  num seq;\n}\n\nfun main() {\n  _ = press;\n}\n"
+    `use lib;
+    `
+    `compound Input {
+    `  num seq;
+    `}
+    `
+    `fun main() {
+    `  _ = press;
+    `}
+    ``
   );
   defer remove_file(idle);
   let a = lint_paths(used);

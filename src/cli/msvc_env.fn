@@ -20,13 +20,31 @@ use std.c.mem;
 // `vcvarsall.bat` and after it.
 pub const str MSVC_ENV_MARKER = "---fun-msvc-env---";
 
+// The `vcvarsall.bat` architecture for a build of fun running as `host_arch`,
+// as `host_arch_name` names it: `arm64` on ARM64, `x64` everywhere else.
+pub fun msvc_arch(str host_arch) str {
+  ret equals(host_arch, "aarch64") ? "arm64" : "x64";
+}
+
+// The Visual Studio component holding the C++ tools for `machine`, as
+// `msvc_arch` names it.
+pub fun msvc_tools_component(str machine) str {
+  ret equals(machine, "arm64") ? "Microsoft.VisualStudio.Component.VC.Tools.ARM64" : "Microsoft.VisualStudio.Component.VC.Tools.x86.x64";
+}
+
 // The batch script that prints the environment, the marker, then the
-// environment once `vcvarsall` has set up x64 MSVC.
-pub fun msvc_env_script(str vcvarsall) str {
+// environment once `vcvarsall` has set up MSVC for `machine`.
+pub fun msvc_env_script(str vcvarsall, str machine) str {
   ret format(
-    "@echo off\nset\necho {str}\ncall \"{str}\" x64 > NUL 2>&1\nset\n",
+    `@echo off
+    `set
+    `echo {str}
+    `call "{str}" {str} > NUL 2>&1
+    `set
+    ``,
     MSVC_ENV_MARKER,
-    vcvarsall
+    vcvarsall,
+    machine
   );
 }
 
@@ -72,14 +90,14 @@ pub fun msvc_env_key(str vcvarsall) str {
   ret key;
 }
 
-// Where the saved changes live, under the user's local application data,
-// or "" when there's no such directory to keep them in.
-pub fun msvc_env_cache_path() str {
+// Where the saved changes for `machine` live, under the user's local application
+// data, or "" when there's no such directory to keep them in.
+pub fun msvc_env_cache_path(str machine) str {
   str base = env_or("LOCALAPPDATA", "");
   if equals(base, "") {
     ret "";
   }
-  ret format("{str}\\fun\\msvc-env-x64.txt", base);
+  ret format("{str}\\fun\\msvc-env-{str}.txt", base, machine);
 }
 
 // The `NAME=VALUE` lines of `text`, trimmed.
@@ -293,8 +311,34 @@ pub fun msvc_env_from_cache(str text, str key) Vec<str> {
   ret out;
 }
 
+test "msvc tools follow the architecture fun runs as" {
+  assert equals(msvc_arch("aarch64"), "arm64"), "expected arm64 on ARM64";
+  assert equals(msvc_arch("x86_64"), "x64"), "expected x64 on x86_64";
+  assert equals(msvc_tools_component("arm64"), "Microsoft.VisualStudio.Component.VC.Tools.ARM64"), "expected the ARM64 tools";
+  assert equals(msvc_tools_component("x64"), "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"), "expected the x64 tools";
+  str script = msvc_env_script("C:/vs/vcvarsall.bat", "arm64");
+  str want =
+    `@echo off
+    `set
+    `echo ---fun-msvc-env---
+    `call "C:/vs/vcvarsall.bat" arm64 > NUL 2>&1
+    `set
+    ``;
+  assert equals(script, want), "expected vcvarsall called for arm64 between the two listings";
+  free(script);
+}
+
 test "only what vcvarsall changes is kept, what it puts around a value apart" {
-  str output = "PATH=C:/a;C:/b\nX=1\nKEEP=same\n---fun-msvc-env---\nPATH=C:/vc;C:/a;C:/b;C:/tail\nX=2\nKEEP=same\nNEW=n\n";
+  str output =
+    `PATH=C:/a;C:/b
+    `X=1
+    `KEEP=same
+    `---fun-msvc-env---
+    `PATH=C:/vc;C:/a;C:/b;C:/tail
+    `X=2
+    `KEEP=same
+    `NEW=n
+    ``;
   Vec<str> changes = msvc_env_changes(output);
   assert changes.len() == 4, "expected PATH twice, X and NEW, and not KEEP";
   assert equals(changes.get(0), "prepend PATH=C:/vc;"), "expected PATH's prefix alone";
