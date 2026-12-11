@@ -259,6 +259,37 @@ test "a local is the one declared in the block the cursor is in, not a sibling b
   assert contains(hover(&reads, doc, 17, 15), "num critters"), "expected the first block's own field";
 }
 
+test "a document with a very long array literal is analyzed without running out of stack" {
+  StringBuilder b = string_builder_init(160000);
+  b.append("pub u32[20000] TABLE = [");
+  num i = 0;
+  for i < 20000 {
+    if i > 0 {
+      b.append(", ");
+    }
+    b.append(format_num(i));
+    i += 1;
+  }
+  b.append(
+    `];
+    `fun main() num {
+    `  num x = 1;
+    `  ret x;
+    `}
+    ``
+  );
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///long_table.fn";
+  doc.path = "long_table.fn";
+  doc.text = b.build();
+  doc.version = 1;
+
+  // Line 3 is "  ret x;": `x` at 6.
+  assert contains(hover(&reads, doc, 3, 6), "num x"), "expected the local after the table";
+}
+
 test "go to type definition follows a let-inferred local to its type" {
   str src = `compound Stats {
   `  num loads;
