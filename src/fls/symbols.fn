@@ -7889,6 +7889,9 @@ fun _lookup_in_body(
     // ordinary local is - checked here before recursing in, the same
     // shape a fit's own destructuring bindings already get above.
     .StatementFor(fk) -> {
+      if !_nested_spans_line(body, for_body(fk), line) {
+        ret .None;
+      }
       fit fk {
         .Iter(fi) -> {
           let bindings = for_iter_bindings(tokens, fi, program, file, line);
@@ -7911,12 +7914,26 @@ fun _lookup_in_body(
     _ -> {
       let nested = single_nested_body(body);
       if nested.is_some() {
+        if !_nested_spans_line(body, nested.unwrap(), line) {
+          ret .None;
+        }
         ret _lookup_in_body(tokens, nested.unwrap(), name, program, file, line);
       }
       ret _lookup_in_closures(tokens, body, name, program, file, line);
     }
   }
   ret .None;
+}
+
+// Whether `line` falls within `stmt`, from its own first line to the last
+// line of `nested`, the block it carries. What a nested block declares is in
+// scope only inside it, so a sibling block reusing a name is not this one.
+// A statement without a position is taken to span every line.
+fun _nested_spans_line(Node* stmt, Node* nested, num line) flag {
+  if stmt == nil || !stmt.has_pos {
+    ret true;
+  }
+  ret line >= stmt.pos.line && line <= _last_line(nested);
 }
 
 // `name` as a parameter of, or a local inside, a closure literal within
