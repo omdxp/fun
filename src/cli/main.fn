@@ -75,7 +75,8 @@ fun main(str[] args) num {
       opts.dep_tag,
       opts.dep_branch,
       opts.dep_rev,
-      opts.dep_token_env
+      opts.dep_token_env,
+      opts.dep_raw_flags
     );
   }
   if equals(opts.subcommand, "deps") {

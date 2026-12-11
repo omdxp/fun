@@ -28,6 +28,8 @@ use std.c.mem;
 use std.atomic;
 use std.map;
 use std.runtime_backend;
+use std.path;
+use ..parser.deps_lock;
 
 // A source file compiled to an executable.
 pub compound ExeTarget {
@@ -53,7 +55,8 @@ pub enum DepRef {
 // root itself) - this is what lets a dependency live in an arbitrary
 // subfolder of someone else's repo with no cooperation needed from the
 // repo owner, unlike ecosystems that require the owner to declare each
-// subpackage in its own manifest file.
+// subpackage in its own manifest file. With no `git`, it is a directory
+// on this machine instead, `path` relative to the manifest naming it.
 pub compound Dependency {
   str name;
   str git;
@@ -64,6 +67,10 @@ pub compound Dependency {
   // a checkout's own .git/config or interpolated into a URL - see
   // `src/cli/deps.fn`.
   str token_env;
+  // Whether a dependency fetched from git may add raw compiler and linker
+  // flags of its own `[build]` to this project's: a flag can make the
+  // compiler load and run code, so it takes the project's say-so.
+  flag raw_flags;
 }
 
 // A source file compiled as a library: checked and compiled to an
@@ -181,6 +188,16 @@ pub fun project_build_settings() BuildSettings {
       if parsed.is_ok() {
         Manifest m = parsed.unwrap();
         _project_build = build_for_host(&m, host_os_name());
+        // Every dependency's own native settings come with it, from the
+        // lock `fun build` wrote resolving them; a conflict is reported
+        // by `fun build` itself (see `build_with_deps`).
+        if m.deps.len > 0 {
+          let locked = read_lock("");
+          let merged = build_with_deps(&m, &locked, host_os_name());
+          if merged.is_ok() {
+            _project_build = merged.unwrap();
+          }
+        }
       }
     }
     _project_build_loaded.finish();
@@ -223,6 +240,124 @@ pub fun build_for_host(Manifest* m, str os_name) BuildSettings {
     b.c_runtime = e.c_runtime;
   }
   ret b;
+}
+
+// `m`'s settings for `os_name` with every resolved dependency's own added
+// after them, so what a dependency's code needs to compile and link comes
+// with it. A dependency's relative sources and directories are taken
+// from its own root. Each source, directory and library is kept once, a
+// library at its last place, since a static library must follow what
+// uses it; raw flags are added as written, and taken from a dependency
+// fetched from git only when the project's own `[deps]` entry for it
+// says `raw_flags = true`. Any package asking for the
+// first thread gets it, and every package naming a C runtime must name
+// the same one. `freestanding`, the target CPU and the output kind are
+// the project's own.
+pub fun build_with_deps(Manifest* m, Vec<ResolvedDep>* deps, str os_name) Result<BuildSettings, str> {
+  BuildSettings own = build_for_host(m, os_name);
+  BuildSettings b = build_settings_new();
+  b.freestanding = own.freestanding;
+  b.os_main_thread = own.os_main_thread;
+  b.c_runtime = own.c_runtime;
+  b.target_arch = own.target_arch;
+  b.output = own.output;
+  str runtime_owner = "this project";
+  _add_build_lists(&b, &own, "");
+  for d : *deps {
+    str toml_path = path_join(d.local_root, "fun.toml");
+    if !exists(toml_path) {
+      continue;
+    }
+    let parsed = parse_manifest(read_to_string(toml_path));
+    if parsed.is_err() {
+      ret .Err(
+        format("[deps] `{str}`'s own fun.toml is invalid: {str}", d.name, parsed.unwrap_err())
+      );
+    }
+    Manifest dm = parsed.unwrap();
+    defer dm.free();
+    BuildSettings e = build_for_host(&dm, os_name);
+    if !equals(d.git, "") && (e.cflags.len > 0 || e.ldflags.len > 0) &&
+      !_trusts_raw_flags(m, d.name) {
+      ret .Err(
+        format(
+          "[deps] `{str}` is fetched from git and adds raw compiler or linker flags; add `raw_flags = true` to its entry in this project's [deps] to allow them",
+          d.name
+        )
+      );
+    }
+    _add_build_lists(&b, &e, d.local_root);
+    if e.os_main_thread {
+      b.os_main_thread = true;
+    }
+    if !equals(e.c_runtime, "") {
+      if equals(b.c_runtime, "") {
+        b.c_runtime = e.c_runtime;
+        runtime_owner = format("`{str}`", d.name);
+      } elif !equals(b.c_runtime, e.c_runtime) {
+        ret .Err(
+          format(
+            "[deps] {str} links the {str} C runtime but `{str}` the {str}; a program links one",
+            runtime_owner,
+            b.c_runtime,
+            d.name,
+            e.c_runtime
+          )
+        );
+      }
+    }
+  }
+  ret .Ok(b);
+}
+
+// Whether `m`'s own `[deps]` lets `name` add raw flags.
+fun _trusts_raw_flags(Manifest* m, str name) flag {
+  for d : m.deps {
+    if equals(d.name, name) {
+      ret d.raw_flags;
+    }
+  }
+  ret false;
+}
+
+// Adds `e`'s lists onto `b`, its relative paths taken from `root` ("" for
+// the project's own).
+fun _add_build_lists(BuildSettings* b, BuildSettings* e, str root) {
+  for v : e.sources {
+    _push_once(&b.sources, _from_root(root, v));
+  }
+  for v : e.include_dirs {
+    _push_once(&b.include_dirs, _from_root(root, v));
+  }
+  for v : e.lib_dirs {
+    _push_once(&b.lib_dirs, _from_root(root, v));
+  }
+  for v : e.links {
+    num at = b.links.index_of(v);
+    if at >= 0 {
+      _ = b.links.remove_at(at);
+    }
+    b.links.push(v);
+  }
+  for v : e.cflags {
+    b.cflags.push(v);
+  }
+  for v : e.ldflags {
+    b.ldflags.push(v);
+  }
+}
+
+fun _from_root(str root, str path) str {
+  if equals(root, "") || is_abs(path) {
+    ret path;
+  }
+  ret path_join(root, path);
+}
+
+fun _push_once(Vec<str>* v, str item) {
+  if !v.contains(item) {
+    v.push(item);
+  }
 }
 
 // The OS this compiler is running on: "macos", "linux", or "windows", or
@@ -789,9 +924,41 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
       str dbranch = entry_val.table_field("branch");
       str drev = entry_val.table_field("rev");
       str dtoken_env = entry_val.table_field("token_env");
+      flag draw_flags = false;
+      let raw_field = entry_val.field("raw_flags");
+      if raw_field.is_some() {
+        let raw_value = raw_field.unwrap().as_bool();
+        if raw_value.is_none() {
+          ret .Err(format("[deps] `{str}`: `raw_flags` must be true or false", dname));
+        }
+        draw_flags = raw_value.unwrap();
+      }
 
       if equals(dgit, "") {
-        ret .Err(format("[deps] `{str}` is missing a `git` URL", dname));
+        if equals(dpath, "") {
+          ret .Err(format("[deps] `{str}` is missing a `git` URL or a local `path`", dname));
+        }
+        // A directory on this machine: nothing is fetched, so nothing
+        // pins it.
+        if !equals(dtag, "") || !equals(dbranch, "") || !equals(drev, "") ||
+          !equals(dtoken_env, "") || raw_field.is_some() {
+          ret .Err(
+            format(
+              "[deps] `{str}`: a local `path` dependency takes no `tag`, `branch`, `rev`, `token_env` or `raw_flags`",
+              dname
+            )
+          );
+        }
+        Dependency local;
+        local.name = dname;
+        local.git = "";
+        local.path = dpath;
+        local.spec = .Auto;
+        local.token_env = "";
+        local.raw_flags = false;
+        m.deps.push(local);
+        di = di + 1;
+        continue;
       }
       if !is_safe_git_url(dgit) {
         ret .Err(
@@ -854,6 +1021,7 @@ pub fun parse_manifest(str text) Result<Manifest, str> {
       d.path = dpath;
       d.spec = spec;
       d.token_env = dtoken_env;
+      d.raw_flags = draw_flags;
       m.deps.push(d);
       di = di + 1;
     }
@@ -1259,14 +1427,34 @@ test "a [deps] entry giving both tag and branch is rejected" {
   assert r.is_err(), "expected conflicting tag/branch to be rejected";
 }
 
-test "a [deps] entry missing git is rejected" {
+test "a [deps] entry missing both git and path is rejected" {
   str text = `[package]
   `name = "demo"
   `
   `[deps]
   `somejson = { tag = "v1.0.0" }`;
   let r = parse_manifest(text);
-  assert r.is_err(), "expected a dependency with no git url to be rejected";
+  assert r.is_err(), "expected a dependency with no git url or path to be rejected";
+}
+
+test "a [deps] entry with only a path is a local directory, unpinned" {
+  str text = `[package]
+  `name = "demo"
+  `
+  `[deps]
+  `engine = { path = "../engine" }`;
+  let r = parse_manifest(text);
+  assert r.is_ok(), "expected a local path dependency to parse";
+  Manifest m = r.unwrap();
+  defer m.free();
+  let d = m.deps.get(0);
+  assert equals(d.git, "") && equals(d.path, "../engine"), "expected the path kept as written";
+  str pinned = `[package]
+  `name = "demo"
+  `
+  `[deps]
+  `engine = { path = "../engine", tag = "v1.0.0" }`;
+  assert parse_manifest(pinned).is_err(), "expected a pin on a local path to be rejected";
 }
 
 test "a [deps] entry with a disallowed git scheme is rejected" {
@@ -1480,4 +1668,86 @@ test "[[shared]] targets parse, and each needs a name and a path" {
     contains(unnamed.unwrap_err(), "[[shared]] is missing a `name`"), "expected a nameless target refused";
   let pathless = parse_manifest("[package]\nname = \"g\"\n\n[[shared]]\nname = \"a\"\n");
   assert pathless.is_err() && contains(pathless.unwrap_err(), "`a` is missing a `path`"), "expected a pathless target refused";
+}
+
+test "a dependency's native settings come with it, from its own root" {
+  str base = "fun-out/manifest_test_dep_build";
+  make_dir_all(path_join(base, "engine"));
+  write_string(
+    path_join(base, "engine/fun.toml"),
+    `[package]
+    `name = "engine"
+    `
+    `[build]
+    `lib_dirs = ["vendor/lib"]
+    `sources = ["/abs/shim.c"]
+    `links = ["glfw3", "m"]
+    `
+    `[build.macos]
+    `os_main_thread = true
+    `
+    `[build.windows]
+    `c_runtime = "dll"`
+  );
+  let game = parse_manifest(
+    `[package]
+    `name = "game"
+    `
+    `[build]
+    `links = ["m", "game_audio"]`
+  )
+    .unwrap();
+  Vec<ResolvedDep> deps;
+  deps.init(1);
+  defer deps.free();
+  ResolvedDep engine;
+  engine.name = "engine";
+  engine.git = "";
+  engine.path = "../engine";
+  engine.spec_text = "local";
+  engine.resolved_rev = "";
+  engine.local_root = path_join(base, "engine");
+  deps.push(engine);
+  BuildSettings mac = build_with_deps(&game, &deps, "macos").unwrap();
+  assert equals(mac.lib_dirs.get(0), path_join(base, "engine/vendor/lib")), "expected the dependency's directory from its root";
+  assert equals(mac.sources.get(0), "/abs/shim.c"), "expected an absolute source kept";
+  assert mac.links.len == 3 && equals(mac.links.get(0), "game_audio") &&
+    equals(mac.links.get(2), "m"), "expected each library once, at its last place";
+  assert mac.os_main_thread, "expected the dependency's first thread asked for";
+  BuildSettings win = build_with_deps(&game, &deps, "windows").unwrap();
+  assert equals(win.c_runtime, "dll"), "expected the dependency's C runtime taken";
+  let static_game = parse_manifest(
+    `[package]
+    `name = "game"
+    `
+    `[build]
+    `c_runtime = "static"`
+  )
+    .unwrap();
+  let clash = build_with_deps(&static_game, &deps, "windows");
+  assert clash.is_err() &&
+    contains(clash.unwrap_err(), "this project links the static C runtime but `engine` the dll"), "expected the runtimes' clash named";
+  // Fetched from git, its flags need the project's say-so.
+  write_string(
+    path_join(base, "engine/fun.toml"),
+    `[package]
+    `name = "engine"
+    `
+    `[build]
+    `ldflags = ["-framework", "Cocoa"]`
+  );
+  deps.get_ptr(0).git = "https://example.com/engine";
+  let refused = build_with_deps(&game, &deps, "macos");
+  assert refused.is_err() && contains(refused.unwrap_err(), "add `raw_flags = true`"), "expected fetched flags refused";
+  let trusting = parse_manifest(
+    `[package]
+    `name = "game"
+    `
+    `[deps]
+    `engine = { git = "https://example.com/engine", raw_flags = true }`
+  )
+    .unwrap();
+  BuildSettings trusted = build_with_deps(&trusting, &deps, "macos").unwrap();
+  assert trusted.ldflags.len == 2, "expected the flags taken once allowed";
+  _ = remove_file(path_join(base, "engine/fun.toml"));
 }

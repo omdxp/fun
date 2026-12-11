@@ -542,8 +542,9 @@ fun bindgen <header.h> [-out <file.fn>] [-name <Name>] [-prefix <prefix>] [-D na
                          (writes Fun bindings for a C header, see Binding a C Library)
 fun build                (reads ./fun.toml, installs optimized binaries under fun-out/bin/)
 fun init [lib|exe|mix]   (scaffolds fun.toml and src/, default exe, see Get Started)
-fun add <name> -git <url> [-path <subfolder>] [-tag <ref> | -branch <ref> | -rev <sha>] [-token-env <VAR>]
-                         (adds or updates a [deps] entry in fun.toml, see Get Started)
+fun add <name> -git <url> [-path <subfolder>] [-tag <ref> | -branch <ref> | -rev <sha>] [-token-env <VAR>] [-raw-flags]
+fun add <name> -path <dir>
+                         (adds or updates a [deps] entry in fun.toml, fetched from git or a local directory, see Get Started)
 fun deps update [<name>] (re-resolves tag/branch [deps] entries and rewrites fun.lock)
 fun upgrade [-check]    (downloads and installs the latest fun release over whatever's on PATH; -check only reports whether one exists)
 ```

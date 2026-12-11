@@ -301,6 +301,51 @@ privatelib = { git = "git@github.com:org/private-repo.git", tag = "latest", toke
   the value is never written into `fun.toml`, `fun.lock`, or the
   checkout's own git config, and is passed to `git` only as a one-shot
   header on that fetch.
+- `raw_flags = true` lets the dependency add raw compiler and linker
+  flags (see Native settings below).
+
+### Local dependencies
+
+A dependency can also be a directory on this machine, with `path` and no
+`git`: a library you're working on next to the program using it, or one
+installed somewhere fixed.
+
+```sh
+fun add engine -path ../engine
+```
+
+```toml
+[deps]
+engine = { path = "../engine" }
+```
+
+`path` is relative to the `fun.toml` naming it, or absolute. Nothing is
+fetched or pinned, so it takes no `tag`, `branch`, `rev` or `token_env`;
+`fun.lock` records where it is, and every build reads it as it is on
+disk. A local dependency's own local dependencies are found from its
+own directory. A dependency fetched from git can't name a local one,
+since the directory would be on whatever machine fetched it.
+
+### Native settings
+
+A dependency's own `[build]` and `[build.<os>]` settings (see Native
+code and libraries) come with it: a library wrapping a C library links
+that library into every program using it, with nothing to copy into the
+program's own `fun.toml`.
+
+- A dependency's relative `sources`, `include_dirs` and `lib_dirs` are
+  found from its own root.
+- Each source, directory and library is used once. Libraries keep their
+  last place, after everything using them, as static libraries need.
+- Any package asking for `os_main_thread` gets it, and every package
+  naming a `c_runtime` must name the same one; a mismatch stops the
+  build, naming both.
+- `freestanding`, `arch` and `output` are the program's own.
+- Raw `cflags` and `ldflags` can make the compiler or linker load and
+  run code, so a dependency fetched from git may add them only when its
+  entry in the program's own `[deps]` says `raw_flags = true` (`fun add
+  ... -raw-flags`). Otherwise the build stops and says so. A local
+  dependency's flags are always used.
 
 Fetching shells out to the system `git`, so private repos work exactly
 the way `git clone` already works for you: an SSH key in your agent for
@@ -375,8 +420,8 @@ other lockfile; a library may leave that choice to whatever consumes it.
   that looks like a flag (starts with `-`) or contains `..`, since a
   crafted ref value passed straight into `git clone --branch <ref>` is a
   known real attack against the git CLI itself.
-- `path` is validated to never escape the checkout: no `../`, no leading
-  `/`, no backslashes.
+- A fetched dependency's `path` is validated to never escape the
+  checkout: no `../`, no leading `/`, no backslashes.
 - `git` URLs are restricted to `https://`, `ssh://`/`git@`, and
   `file://`; anything else (`ext::`, `fd::`, and similar transport
   helpers with a history of local command execution via a crafted "URL")
@@ -384,7 +429,10 @@ other lockfile; a library may leave that choice to whatever consumes it.
 - A fetched dependency is source text, parsed and compiled the same as
   any other `use`. There is no build-script/install-hook concept at
   all, so a dependency never runs arbitrary code as a side effect of
-  being fetched.
+  being fetched. Its `[build]` settings can add C sources, directories
+  and libraries to the build, but raw compiler and linker flags, which
+  can make those tools run code, only with `raw_flags = true` in your
+  own `[deps]`.
 - A git-based system has no central review or yank mechanism the way a
   hosted registry can. `fun.lock`'s pinned `resolved_rev` is the actual
   defense against a dependency's content silently changing out from

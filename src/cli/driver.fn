@@ -117,14 +117,15 @@ pub compound Options {
   // name already uses.
   str deps_action;
   // `fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> |
-  // -rev <r>] [-token-env <VAR>]`'s own flags. Only meaningful when
-  // `subcommand` is `"add"`.
+  // -rev <r>] [-token-env <VAR>] [-raw-flags]`'s own flags. Only
+  // meaningful when `subcommand` is `"add"`.
   str dep_git;
   str dep_path;
   str dep_tag;
   str dep_branch;
   str dep_rev;
   str dep_token_env;
+  flag dep_raw_flags;
   // `fun bindgen`'s `-name` and `-prefix`.
   str bindgen_name;
   str bindgen_prefix;
@@ -194,6 +195,7 @@ fun _options_new() Options {
   o.dep_branch = "";
   o.dep_rev = "";
   o.dep_token_env = "";
+  o.dep_raw_flags = false;
   o.bindgen_name = "";
   o.bindgen_prefix = "";
   o.cover = _cover_options_new();
@@ -385,6 +387,7 @@ pub fun parse_args(str[] argv) Options {
   o.dep_branch = parsed.get_or("branch", "");
   o.dep_rev = parsed.get_or("rev", "");
   o.dep_token_env = parsed.get_or("token-env", "");
+  o.dep_raw_flags = parsed.has("raw-flags");
   o.bindgen_name = parsed.get_or("name", "");
   o.bindgen_prefix = parsed.get_or("prefix", "");
   _parse_cover_options(&parsed, &o);
@@ -1969,8 +1972,9 @@ pub fun help_text() str {
   `  fun lint [<path>] [-summary]  reports every warning under <path> (a file or directory, default '.'), then totals; exits 1 if any
   `  fun build [name...] [-obj]  reads ./fun.toml, installs binaries under fun-out/bin/ and shared libraries under fun-out/lib/, only the named targets when any are given; -obj builds objects under fun-out/obj/ instead
   `  fun init [lib|exe|mix]   scaffolds fun.toml and src/ (default exe)
-  `  fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> | -rev <sha>] [-token-env <VAR>]
-  `                           adds or updates a [deps] entry in fun.toml
+  `  fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> | -rev <sha>] [-token-env <VAR>] [-raw-flags]
+  `  fun add <name> -path <dir>
+  `                           adds or updates a [deps] entry in fun.toml, fetched from git or a directory on this machine
   `  fun deps update [<name>]  re-resolves tag/branch [deps] entries and rewrites fun.lock
   `  fun upgrade [-check]     downloads and installs the latest fun release; -check only reports whether one exists
   `  fun -fmt-check-all [-in <file_or_dir>]
@@ -2877,7 +2881,15 @@ pub fun build_project(
       writeln_to(Sink.Stderr, format("[Error]\n{str}", resolved.unwrap_err()));
       ret 1;
     }
-    resolved.unwrap().free();
+    Vec<ResolvedDep> deps = resolved.unwrap();
+    defer deps.free();
+    // What the dependencies need to link must agree with the project.
+    let merged = build_with_deps(&m, &deps, host_os_name());
+    if merged.is_err() {
+      writeln_to(Sink.Stderr, format("[Error]\n{str}", merged.unwrap_err()));
+      ret 1;
+    }
+    merged.unwrap().free();
   }
 
   // Re-reads and re-parses fun.toml a second time (already loaded as
@@ -3064,8 +3076,9 @@ fun _unknown_build_target(Manifest* m, Vec<str>* only) str {
 }
 
 // `fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> |
-// -rev <r>] [-token-env <VAR>]`: writes or updates one `[deps]` entry
-// in `fun.toml` in place. Line-based, matching this file's own
+// -rev <r>] [-token-env <VAR>]`, or `fun add <name> -path <dir>` for a
+// directory on this machine: writes or updates one `[deps]` entry in
+// `fun.toml` in place. Line-based, matching this file's own
 // hand-built-text approach for `fun init` rather than a general TOML
 // writer (`std.toml`'s own `stringify` only round-trips flat top-level
 // scalars, not sections - see `manifest.fn`'s module doc).
@@ -3076,7 +3089,8 @@ pub fun add_dependency(
   str tag,
   str branch,
   str rev,
-  str token_env
+  str token_env,
+  flag raw_flags = false
 ) num {
   if !exists("fun.toml") {
     writeln_to(Sink.Stderr, "[Error]\nno fun.toml in this directory");
@@ -3086,8 +3100,21 @@ pub fun add_dependency(
     writeln_to(Sink.Stderr, "[Error]\nfun add requires a dependency name");
     ret 1;
   }
-  if equals(git, "") {
-    writeln_to(Sink.Stderr, "[Error]\nfun add requires -git <url>");
+  if equals(git, "") && equals(path, "") {
+    writeln_to(
+      Sink.Stderr,
+      "[Error]\nfun add requires -git <url>, or -path <dir> for a local directory"
+    );
+    ret 1;
+  }
+  flag local = equals(git, "");
+  if local &&
+    (!equals(tag, "") || !equals(branch, "") || !equals(rev, "") || !equals(token_env, "") ||
+    raw_flags) {
+    writeln_to(
+      Sink.Stderr,
+      "[Error]\na local -path dependency takes no -tag, -branch, -rev, -token-env or -raw-flags"
+    );
     ret 1;
   }
   num spec_count = 0;
@@ -3115,14 +3142,14 @@ pub fun add_dependency(
     );
     ret 1;
   }
-  if !is_safe_git_url(git) {
+  if !local && !is_safe_git_url(git) {
     writeln_to(
       Sink.Stderr,
       "[Error]\n-git must start with https://, ssh://, git@, or file://"
     );
     ret 1;
   }
-  if !is_safe_dep_path(path) {
+  if !local && !is_safe_dep_path(path) {
     writeln_to(Sink.Stderr, "[Error]\n-path must be a relative path with no .. segments");
     ret 1;
   }
@@ -3145,13 +3172,19 @@ pub fun add_dependency(
 
   StringBuilder entry = string_builder_init(64);
   entry.append(name);
-  entry.append(" = { git = \"");
-  entry.append(git);
-  entry.append("\"");
-  if !equals(path, "") {
-    entry.append(", path = \"");
+  if local {
+    entry.append(" = { path = \"");
     entry.append(path);
     entry.append("\"");
+  } else {
+    entry.append(" = { git = \"");
+    entry.append(git);
+    entry.append("\"");
+    if !equals(path, "") {
+      entry.append(", path = \"");
+      entry.append(path);
+      entry.append("\"");
+    }
   }
   if !equals(tag, "") {
     entry.append(", tag = \"");
@@ -3170,6 +3203,9 @@ pub fun add_dependency(
     entry.append(", token_env = \"");
     entry.append(token_env);
     entry.append("\"");
+  }
+  if raw_flags {
+    entry.append(", raw_flags = true");
   }
   entry.append(" }");
   str entry_line = entry.build();
