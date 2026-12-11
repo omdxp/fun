@@ -577,3 +577,62 @@ test "every stdlib module can be imported into one program" {
     checked.is_err() ? checked.unwrap_err().message : ""
   );
 }
+
+test "a child process never holds another thread's child's output open" {
+  // While one thread waits on a slow child, another thread's quick runs
+  // must each end as soon as their own child does: a child inheriting
+  // another's pipe would hold it open until the slow one exits.
+  str src = `use std.io;
+  `use std.process;
+  `use std.vec;
+  `use std.time;
+  `use std.thread_spawn;
+  `use std.runtime_backend;
+  `
+  `fun run_ms(str[] argv) num {
+  `  num start = monotonic_ns();
+  `  _ = run(argv);
+  `  free_argv(argv);
+  `  ret (monotonic_ns() - start) / 1000000;
+  `}
+  `
+  `fun command(flag slow) str[] {
+  `  Vec<str> a;
+  `  a.init(3);
+  `  if runtime_backend_is_windows() {
+  `    a.push("cmd.exe");
+  `    a.push("/c");
+  `    a.push(slow ? "ping -n 3 127.0.0.1 > nul" : "echo hi");
+  `  } else {
+  `    a.push("sh");
+  `    a.push("-c");
+  `    a.push(slow ? "sleep 2" : "echo hi");
+  `  }
+  `  str[] argv = argv_from(&a);
+  `  a.free();
+  `  ret argv;
+  `}
+  `
+  `fun main() {
+  `  Spawned<num> slow = spawn_value(fun() num {
+  `    ret run_ms(command(true));
+  `  });
+  `  num worst = 0;
+  `  num k = 0;
+  `  for k < 10 {
+  `    num ms = run_ms(command(false));
+  `    if ms > worst {
+  `      worst = ms;
+  `    }
+  `    k += 1;
+  `  }
+  `  num slow_ms = slow.join().unwrap_or(0);
+  `  println(worst * 2 < slow_ms ? "quick runs ended on their own" : "a quick run waited for the slow one");
+  `}`;
+  str out = run_source(
+    src,
+    "child_pipes_apart",
+    "a child process never holds another thread's child's output open"
+  );
+  assert contains(out, "quick runs ended on their own"), "expected each quick run to end with its own child";
+}

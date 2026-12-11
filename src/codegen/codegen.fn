@@ -22222,7 +22222,7 @@ impl Codegen {
         `static __fun_win_child* __fun_win_children = NULL;
         `static size_t __fun_win_children_len = 0;
         `static size_t __fun_win_children_cap = 0;
-        `static SRWLOCK __fun_win_spawn_lock = SRWLOCK_INIT;
+        `static SRWLOCK __fun_win_children_lock = SRWLOCK_INIT;
         `
         `long long posix_spawnp(pid_t* pid, char* file, posix_spawn_file_actions_t* file_actions, posix_spawnattr_t* attrp, char** argv, char** envp) {
         `    (void)file; (void)attrp; (void)envp;
@@ -22236,9 +22236,8 @@ impl Codegen {
         `    si->cb = sizeof(six);
         `    DWORD create_flags = 0;
         `    LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
-        `    HANDLE listed[3];
-        `    DWORD listed_prev[3];
-        `    DWORD nlisted = 0;
+        `    HANDLE dups[3];
+        `    DWORD ndups = 0;
         `
         `    /* The program goes first on the command line, where Windows reads
         `       a relative path only with backslashes between its parts. */
@@ -22252,45 +22251,47 @@ impl Codegen {
         `    free(program);
         `    if (cmdline == NULL) return -1;
         `
-        `    /* A handle marked inheritable is inherited by EVERY child a process
-        `       creates with bInheritHandles while the mark is set, not just the
-        `       one it was meant for. Marking it, spawning, and unmarking it all
-        `       under one lock means a concurrent spawn on another thread can
-        `       never pick up this child's pipe ends (which would hold the pipe
-        `       open, stalling the reader until an unrelated child exits). */
-        `    AcquireSRWLockExclusive(&__fun_win_spawn_lock);
+        `    /* The child gets inheritable copies of its own three standard
+        `       handles, listed explicitly, and nothing else: a child inherits
+        `       only what its list names, so spawns on other threads at the same
+        `       moment can never pick up this child's pipe ends (which would hold
+        `       the pipe open, stalling the reader until an unrelated child
+        `       exits), and spawns don't wait on each other. Windows can take a
+        `       while to start a program it hasn't seen before. */
         `    BOOL inherit = FALSE;
         `    if (file_actions != NULL && (file_actions->has_dup2_1 || file_actions->has_dup2_2)) {
         `        si->dwFlags |= STARTF_USESTDHANDLES;
-        `        si->hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-        `        si->hStdOutput = file_actions->has_dup2_1 ? (HANDLE)_get_osfhandle(file_actions->dup2_1_fd) : GetStdHandle(STD_OUTPUT_HANDLE);
-        `        si->hStdError = file_actions->has_dup2_2 ? (HANDLE)_get_osfhandle(file_actions->dup2_2_fd) : GetStdHandle(STD_ERROR_HANDLE);
-        `        /* Only these three handles may reach the child. Without an
-        `           explicit list, bInheritHandles hands over EVERY inheritable
-        `           handle in the process, including a file another thread has
-        `           open for writing at this moment (a freshly written C file,
-        `           say), which then stays locked until this child exits. */
-        `        HANDLE wanted[3] = { si->hStdInput, si->hStdOutput, si->hStdError };
+        `        HANDLE wanted[3];
+        `        wanted[0] = GetStdHandle(STD_INPUT_HANDLE);
+        `        wanted[1] = file_actions->has_dup2_1 ? (HANDLE)_get_osfhandle(file_actions->dup2_1_fd) : GetStdHandle(STD_OUTPUT_HANDLE);
+        `        wanted[2] = file_actions->has_dup2_2 ? (HANDLE)_get_osfhandle(file_actions->dup2_2_fd) : GetStdHandle(STD_ERROR_HANDLE);
+        `        HANDLE given[3] = { NULL, NULL, NULL };
         `        for (int wi = 0; wi < 3; wi++) {
-        `            DWORD flags_now = 0;
         `            if (wanted[wi] == NULL || wanted[wi] == INVALID_HANDLE_VALUE) continue;
-        `            if (!GetHandleInformation(wanted[wi], &flags_now)) continue;
-        `            int seen = 0;
-        `            for (DWORD li = 0; li < nlisted; li++) { if (listed[li] == wanted[wi]) seen = 1; }
-        `            if (seen) continue;
-        `            listed[nlisted] = wanted[wi];
-        `            listed_prev[nlisted] = flags_now;
-        `            nlisted++;
-        `            SetHandleInformation(wanted[wi], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        `            int same = -1;
+        `            for (int k = 0; k < wi; k++) { if (wanted[k] == wanted[wi]) same = k; }
+        `            if (same >= 0) { given[wi] = given[same]; continue; }
+        `            HANDLE d = NULL;
+        `            if (DuplicateHandle(GetCurrentProcess(), wanted[wi], GetCurrentProcess(), &d, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+        `                given[wi] = d;
+        `                dups[ndups++] = d;
+        `            }
         `        }
+        `        si->hStdInput = given[0];
+        `        si->hStdOutput = given[1];
+        `        si->hStdError = given[2];
         `        SIZE_T attr_size = 0;
         `        InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
-        `        if (nlisted > 0 && attr_size > 0) {
+        `        if (ndups > 0 && attr_size > 0) {
         `            attrs = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(attr_size);
         `            if (attrs != NULL && InitializeProcThreadAttributeList(attrs, 1, 0, &attr_size)) {
-        `                if (UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, listed, nlisted * sizeof(HANDLE), NULL, NULL)) {
+        `                if (UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, dups, ndups * sizeof(HANDLE), NULL, NULL)) {
         `                    six.lpAttributeList = attrs;
         `                    create_flags |= EXTENDED_STARTUPINFO_PRESENT;
+        `                    /* Without the list, every inheritable handle in the
+        `                       process would go along, so inheriting is only
+        `                       switched on once it is in place. */
+        `                    inherit = TRUE;
         `                } else {
         `                    DeleteProcThreadAttributeList(attrs);
         `                    free(attrs);
@@ -22301,11 +22302,10 @@ impl Codegen {
         `                attrs = NULL;
         `            }
         `        }
-        `        inherit = TRUE;
         `    }
         `    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, inherit, create_flags, NULL, NULL, (LPSTARTUPINFOA)&six, &pi);
-        `    for (DWORD li = 0; li < nlisted; li++) {
-        `        SetHandleInformation(listed[li], HANDLE_FLAG_INHERIT, listed_prev[li] & HANDLE_FLAG_INHERIT);
+        `    for (DWORD di = 0; di < ndups; di++) {
+        `        CloseHandle(dups[di]);
         `    }
         `    if (attrs != NULL) {
         `        DeleteProcThreadAttributeList(attrs);
@@ -22316,6 +22316,7 @@ impl Codegen {
         `       once a fast child has exited and nothing holds a handle to it, its
         `       process object is gone and OpenProcess can no longer find it (or,
         `       worse, finds a different process that reused the pid). */
+        `    AcquireSRWLockExclusive(&__fun_win_children_lock);
         `    if (ok) {
         `        if (__fun_win_children_len == __fun_win_children_cap) {
         `            size_t ncap = __fun_win_children_cap ? __fun_win_children_cap * 2 : 16;
@@ -22330,7 +22331,7 @@ impl Codegen {
         `            CloseHandle(pi.hProcess);
         `        }
         `    }
-        `    ReleaseSRWLockExclusive(&__fun_win_spawn_lock);
+        `    ReleaseSRWLockExclusive(&__fun_win_children_lock);
         `    free(cmdline);
         `    if (!ok) return -1;
         `
@@ -22346,7 +22347,7 @@ impl Codegen {
         `       into a random exit code. */
         `    if (status != NULL) *status = (int32_t)(127 << 8);
         `    HANDLE h = NULL;
-        `    AcquireSRWLockExclusive(&__fun_win_spawn_lock);
+        `    AcquireSRWLockExclusive(&__fun_win_children_lock);
         `    for (size_t i = 0; i < __fun_win_children_len; i++) {
         `        if (__fun_win_children[i].pid == (DWORD)pid) {
         `            h = __fun_win_children[i].h;
@@ -22354,7 +22355,7 @@ impl Codegen {
         `            break;
         `        }
         `    }
-        `    ReleaseSRWLockExclusive(&__fun_win_spawn_lock);
+        `    ReleaseSRWLockExclusive(&__fun_win_children_lock);
         `    if (h == NULL) {
         `        h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_INFORMATION, FALSE, (DWORD)pid);
         `        if (h == NULL) return -1;
