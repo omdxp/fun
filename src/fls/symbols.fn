@@ -705,11 +705,9 @@ pub fun infer_global_const_type(Node* val, Vec<Node>* program) str {
   ret _infer_global_const_type_depth(val, program, 0);
 }
 
-// An array literal's own elements parse as a left-associative
-// `.Expression{op:","}` chain (the leftmost/first-written element is
-// the deepest `.left`); walks down to it, the same direction
-// `flatten_call_args` (codegen.fn) already flattens the identical
-// shape in left-to-right order.
+// An array literal's elements parse as a balanced `.Expression{op:","}`
+// tree whose leftmost leaf is the first element written; walks down the
+// left edge to it.
 fun _first_array_elem(Node* n) Node* {
   fit n.kind {
     .Expression(e) -> {

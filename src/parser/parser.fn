@@ -1980,6 +1980,30 @@ pub fun parser_new(ParseState* state) Parser {
   ret p;
 }
 
+// The elements `elems[lo..hi]` joined into a balanced `.Expression{op:","}`
+// tree, read back left to right in the order given. Each comma node takes
+// its leftmost element's position. `hi` is past the last element, and the
+// range holds at least one.
+fun _balanced_comma_tree(Vec<Node*>* elems, num lo, num hi) Node* {
+  if hi - lo == 1 {
+    ret elems.get(lo);
+  }
+  num mid = lo + (hi - lo) / 2;
+  Node* l = _balanced_comma_tree(elems, lo, mid);
+  Node* r = _balanced_comma_tree(elems, mid, hi);
+  ExprNode comma = expr_node_new();
+  comma.left = l;
+  comma.has_left = true;
+  comma.right = r;
+  comma.has_right = true;
+  comma.op = ",";
+  Node* joined = malloc(sizeof(Node));
+  *joined = node_new(.Expression(comma));
+  joined.pos = l.pos;
+  joined.has_pos = l.has_pos;
+  ret joined;
+}
+
 // Flattens a left-associative `.Expression{op:","}` chain (the shape
 // `parse_expressionable_root` already builds for any comma-separated run
 // inside parens, call-argument list or not) into its own leaves, in
@@ -3424,12 +3448,23 @@ impl Parser {
     let prev_stop_binary = self.stop_at_binary_op;
     self.stop_at_binary_op = false;
     // Elements are parsed one at a time, each stopping at its own comma,
-    // and joined into the same left-nested `,` chain the comma operator
-    // would build. Parsed as one comma expression instead, every element
-    // nested one level deeper, so a table of a few hundred entries ran
-    // into the parser's depth limit.
+    // then joined into a balanced `,` tree. Every reader flattens that tree
+    // left to right, so the order is the one written, and its depth grows
+    // with the logarithm of the element count: a table of thousands of
+    // entries stays a few levels deep for every pass that walks it.
     self.stop_at_comma = true;
+    Vec<Node*> elems;
+    elems.init(16);
+    defer elems.free();
     let eerr = self.parse_expressionable_root();
+    if eerr.is_none() {
+      let first = self.state.node_pop();
+      if first.is_some() {
+        Node* f = malloc(sizeof(Node));
+        *f = first.unwrap();
+        elems.push(f);
+      }
+    }
     for eerr.is_none() && self.state.next_token_is_operator(",") {
       self.state.token_next();
       // A comma after the last element, as a literal written one
@@ -3437,30 +3472,27 @@ impl Parser {
       if self.state.next_token_is_symbol(']') {
         break;
       }
-      let left_elem = self.state.node_pop();
       eerr = self.parse_expressionable_root();
-      if eerr.is_some() || left_elem.is_none() {
+      if eerr.is_some() {
         break;
       }
-      Node* l = malloc(sizeof(Node));
-      *l = left_elem.unwrap();
-      Node* r = malloc(sizeof(Node));
-      *r = self.state.node_pop().unwrap();
-      ExprNode comma = expr_node_new();
-      comma.left = l;
-      comma.has_left = true;
-      comma.right = r;
-      comma.has_right = true;
-      comma.op = ",";
-      Node comma_node = node_new(.Expression(comma));
-      comma_node.pos = l.pos;
-      comma_node.has_pos = l.has_pos;
-      self.state.nodes.push(comma_node);
+      let elem = self.state.node_pop();
+      if elem.is_none() {
+        break;
+      }
+      Node* e = malloc(sizeof(Node));
+      *e = elem.unwrap();
+      elems.push(e);
     }
     self.stop_at_comma = prev_stop_comma;
     self.stop_at_binary_op = prev_stop_binary;
     if eerr.is_some() {
       ret eerr;
+    }
+    if elems.len > 0 {
+      Node* joined = _balanced_comma_tree(&elems, 0, elems.len);
+      self.state.nodes.push(*joined);
+      free(joined);
     }
 
     let rberr = self.state.expect_sym(']');
@@ -10835,6 +10867,66 @@ test "parse_expressionable_root parses an array literal (no left operand)" {
       fit inner.kind {
         .Expression(e) -> { assert equals(e.op, ","), "expected the elements joined by ','"; }
         _ -> { panic("expected a comma-Expression for multiple elements"); }
+      }
+    }
+    _ -> { panic("expected a Bracket node"); }
+  }
+}
+
+// How many `,` nodes deep `n` goes, and its leaves appended to `out` in
+// order.
+fun _comma_depth(Node* n, Vec<Node*>* out) num {
+  fit n.kind {
+    .Expression(e) -> {
+      if equals(e.op, ",") {
+        num l = _comma_depth(e.left, out);
+        num r = _comma_depth(e.right, out);
+        ret 1 + (l > r ? l : r);
+      }
+    }
+    _ -> {}
+  }
+  out.push(n);
+  ret 0;
+}
+
+test "a long array literal stays shallow and keeps its order" {
+  StringBuilder b = string_builder_init(8192);
+  b.append("[");
+  num i = 0;
+  for i < 1000 {
+    if i > 0 {
+      b.append(", ");
+    }
+    b.append(format_num(i));
+    i += 1;
+  }
+  b.append("]");
+  str src = b.build();
+  ParseState st = _state_from(src);
+  Parser p = parser_new(&st);
+  assert p.parse_expressionable_root().is_none(), "expected the literal to parse";
+  let top = st.nodes.get(st.nodes.len - 1);
+  fit top.kind {
+    .Bracket(inner) -> {
+      Vec<Node*> leaves;
+      leaves.init(1000);
+      defer leaves.free();
+      num depth = _comma_depth(inner, &leaves);
+      assert depth <= 10, "expected about log2(1000) levels, not one per element";
+      assert leaves.len == 1000, "expected every element";
+      num k = 0;
+      for k < leaves.len {
+        fit leaves.get(k).kind {
+          .Number(data) -> {
+            fit data {
+              .Num(v) -> { assert v == k, "expected the elements in the order written"; }
+              _ -> { panic("expected a whole number"); }
+            }
+          }
+          _ -> { panic("expected a number element"); }
+        }
+        k += 1;
       }
     }
     _ -> { panic("expected a Bracket node"); }
