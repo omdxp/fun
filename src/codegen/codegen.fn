@@ -22383,10 +22383,9 @@ impl Codegen {
         `}
         `
         `long long pipe(int32_t* fds) {
-        `    /* Non-inheritable by default: posix_spawnp above marks just the
-        `       ends a specific child needs, only for the duration of that
-        `       spawn. Inheritable pipe ends would leak into every child any
-        `       thread spawns while they're open. */
+        `    /* Non-inheritable: posix_spawnp above hands a child inheritable
+        `       copies of just the ends it needs. Inheritable pipe ends would
+        `       leak into every child any thread spawns while they're open. */
         `    return (long long)_pipe(fds, 4096, _O_BINARY | _O_NOINHERIT);
         `}
         `#else
@@ -22394,6 +22393,41 @@ impl Codegen {
         `#include <sys/wait.h>
         `#include <unistd.h>
         `#include <signal.h>
+        `#include <fcntl.h>
+        `#include <pthread.h>
+        `/* Pipe ends are close-on-exec, so a child another thread spawns while
+        `   they're open never inherits them: one that did would hold the pipe
+        `   open, stalling its reader until that unrelated child exits. A child
+        `   still gets the ends posix_spawn's file actions dup2 onto its stdout
+        `   and stderr, since dup2 clears the flag on the copy. macOS has no
+        `   pipe2, so there the pipe and its flags are set under a lock that
+        `   spawns also take, which keeps a spawn out of the moment between. */
+        `#if defined(__APPLE__)
+        `static pthread_mutex_t __fun_spawn_fd_mu = PTHREAD_MUTEX_INITIALIZER;
+        `static int __fun_pipe_cloexec(int32_t* fds) {
+        `    pthread_mutex_lock(&__fun_spawn_fd_mu);
+        `    int rc = pipe((int*)fds);
+        `    if (rc == 0) {
+        `        fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+        `        fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+        `    }
+        `    pthread_mutex_unlock(&__fun_spawn_fd_mu);
+        `    return rc;
+        `}
+        `static int __fun_posix_spawnp(pid_t* pid, const char* file, const posix_spawn_file_actions_t* fa, const posix_spawnattr_t* attr, char* const argv[], char* const envp[]) {
+        `    pthread_mutex_lock(&__fun_spawn_fd_mu);
+        `    int rc = posix_spawnp(pid, file, fa, attr, argv, envp);
+        `    pthread_mutex_unlock(&__fun_spawn_fd_mu);
+        `    return rc;
+        `}
+        `#define posix_spawnp __fun_posix_spawnp
+        `#else
+        `extern int pipe2(int fds[2], int flags);
+        `static int __fun_pipe_cloexec(int32_t* fds) {
+        `    return pipe2((int*)fds, O_CLOEXEC);
+        `}
+        `#endif
+        `#define pipe __fun_pipe_cloexec
         `#endif
         `#ifdef _WIN32
         `static char** environ_ptr(void){ return _environ; }
