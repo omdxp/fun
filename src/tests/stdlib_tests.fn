@@ -655,3 +655,38 @@ test "the runtime finds the program's own file and directory, and reads and sets
   _ = remove_file(path);
   assert __fun_file_mode("fun-out/no-such-file") < 0, "expected a missing file's mode refused";
 }
+
+test "a child sharing the program's output writes after what the program wrote before it" {
+  str src = `use std.io;
+  `use std.process;
+  `use std.vec;
+  `use std.runtime_backend;
+  `fun main() num {
+  `  println("first");
+  `  Vec<str> args;
+  `  args.init(4);
+  `  if runtime_backend_is_windows() {
+  `    args.push("cmd");
+  `    args.push("/c");
+  `    args.push("echo second");
+  `  } else {
+  `    args.push("sh");
+  `    args.push("-c");
+  `    args.push("echo second");
+  `  }
+  `  str[] argv = argv_from(&args);
+  `  num code = spawn_inherited(argv);
+  `  free_argv(argv);
+  `  println("third");
+  `  ret code;
+  `}`;
+  str out = run_source(
+    src,
+    "spawn_inherited_order",
+    "a child sharing the program's output writes after what the program wrote before it"
+  );
+  num first = index_of_str(out, "first");
+  num second = index_of_str(out, "second");
+  num third = index_of_str(out, "third");
+  assert first >= 0 && second > first && third > second, out;
+}

@@ -3,6 +3,7 @@
 use std.c.process;
 use std.c.fsinfo;
 use std.c.mem;
+use std.c.io;
 use std.string;
 use std.result;
 use std.error;
@@ -251,8 +252,10 @@ pub fun run(str[] argv) Result<ProcessResult, Error> {
 // exit, and returns its exit code (shell-style: 128+signal on a fatal
 // signal), or -1 if the process could not be spawned at all. Used for
 // running a compiled program interactively rather than capturing a tool's
-// diagnostic output.
+// diagnostic output. What this program has written but not yet flushed is
+// flushed first, so it comes out before anything the child writes.
 pub fun spawn_inherited(str[] argv) num {
+  _ = fflush(nil);
   pid_t pid = 0;
   str[] envp = _child_env();
   let spawn_rc = posix_spawnp(&pid, argv[0], nil, nil, argv, envp);
@@ -268,8 +271,10 @@ pub fun spawn_inherited(str[] argv) num {
 // of waiting for it to exit. Pair with `wait_exit_code` to reap it later,
 // or `kill_pid` to force-terminate it first. Used where the caller needs
 // to do something else (like enforce a timeout) while the child runs,
-// which `spawn_inherited`'s own blocking wait doesn't allow.
+// which `spawn_inherited`'s own blocking wait doesn't allow. Unflushed
+// output is flushed first, as `spawn_inherited` does.
 pub fun spawn_background(str[] argv) Result<num, Error> {
+  _ = fflush(nil);
   pid_t pid = 0;
   str[] envp = _child_env();
   let spawn_rc = posix_spawnp(&pid, argv[0], nil, nil, argv, envp);
