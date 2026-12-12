@@ -1,7 +1,7 @@
 // ZIP archives: writing one a file at a time, each deflated or stored,
-// whichever is smaller, and reading them back. Names are UTF-8, each entry
-// carries its permission bits and when it last changed, and an archive
-// past 4 GB or 65,535 files uses ZIP64.
+// whichever is smaller, and reading them back. Names are UTF-8, each file
+// keeps its permission bits and when it last changed, and an archive past
+// 4 GB or 65,535 files uses ZIP64.
 
 use std.zlib;
 use std.io;
@@ -288,13 +288,14 @@ impl ZipWriter {
     ret self._add(e, nil, 0);
   }
 
-  // Adds the file at `path` as `name`, with permission bits `mode` and
-  // when it last changed.
-  pub add_file(str name, str path, num mode = ZIP_FILE_MODE, num level = 6) Result<flag, Error> {
+  // Adds the file at `path` as `name`, with when it last changed and its
+  // own permission bits, or `mode` when that isn't -1.
+  pub add_file(str name, str path, num mode = -1, num level = 6) Result<flag, Error> {
     Vec<u8> data = read_binary(path)!;
     defer data.free();
+    num bits = mode >= 0 ? mode : file_mode(path).unwrap_or(ZIP_FILE_MODE);
     num changed = modified_time(path).unwrap_or(0) / 1000000000;
-    ret self.add_bytes(name, data.data, data.len(), mode, changed, level);
+    ret self.add_bytes(name, data.data, data.len(), bits, changed, level);
   }
 
   // Adds every file under the directory `dir`, each named by its path
@@ -307,7 +308,7 @@ impl ZipWriter {
     defer files.free();
     for rel : files {
       str name = equals(prefix, "") ? rel : format("{str}/{str}", prefix, rel);
-      self.add_file(name, format("{str}/{str}", dir, rel), ZIP_FILE_MODE, level)!;
+      self.add_file(name, format("{str}/{str}", dir, rel), -1, level)!;
     }
     ret .Ok(true);
   }
@@ -612,7 +613,8 @@ impl ZipReader {
     ret .Ok(out);
   }
 
-  // Writes every entry into the directory `dir`, making what's missing. An
+  // Writes every entry into the directory `dir`, making what's missing and
+  // giving each file its permission bits where the archive keeps them. An
   // entry whose name would land outside `dir` is refused before anything
   // is written.
   pub extract(str dir) Result<flag, Error> {
@@ -634,6 +636,9 @@ impl ZipReader {
         Vec<u8> data = self.read(i)!;
         defer data.free();
         write_binary(target, data.data, data.len())!;
+      }
+      if e.mode != 0 {
+        _ = set_file_mode(target, e.mode);
       }
       i += 1;
     }
@@ -738,4 +743,23 @@ test "DOS times convert both ways, clamped to the years they hold" {
   assert _dos_time(0) == (0x21 << 16), "expected times before 1980 as its first day";
   assert equals(_bad_name("ok/name.txt"), ""), "expected a plain name allowed";
   assert len(_bad_name("a\\b")) > 0 && len(_bad_name("/etc")) > 0, "expected backslashes and absolute paths refused";
+}
+
+test "a file's own mode goes into the archive and back out" {
+  str dir = "fun-out/zip_test_modes";
+  make_dir_all(dir).unwrap();
+  str tool = format("{str}/tool", dir);
+  write_binary(tool, _bytes("#!/bin/sh"), 9).unwrap();
+  // `rwxr-xr-x`, as far as the system keeps modes.
+  set_file_mode(tool, ZIP_DIR_MODE).unwrap();
+  num mode = file_mode(tool).unwrap();
+  str path = "fun-out/zip_test_modes.zip";
+  ZipWriter w = zip_create(path).unwrap();
+  w.add_file("bin/tool", tool).unwrap();
+  w.finish().unwrap();
+  ZipReader r = zip_open(path).unwrap();
+  assert r.entries.get(0).mode == mode, "expected the file's own mode in the archive";
+  r.extract(format("{str}/out", dir)).unwrap();
+  r.close();
+  assert file_mode(format("{str}/out/bin/tool", dir)).unwrap() == mode, "expected the mode given back on extraction";
 }
