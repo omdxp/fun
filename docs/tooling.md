@@ -640,11 +640,22 @@ quick orientation.
   `rename_file` moves a file over another, so a file written beside its
   destination and moved into place is never read half written;
   `make_dir`/`remove_dir` make and remove one directory, `remove_dir`
-  only an empty one.
+  only an empty one; `walk_files` lists every file under a directory,
+  sorted, and `copy_dir` copies one whole.
 - `std.base64`: `encode` bytes as base64 text and `decode` it back.
-- `std.zlib`: `inflate` for raw DEFLATE data and `zlib_decompress` for zlib
-  streams (header and checksum checked), as PNG images and HTTP bodies hold
-  them, plus the `adler32` and `crc32` checksums.
+- `std.zlib`: `deflate`/`inflate` for raw DEFLATE data and
+  `zlib_compress`/`zlib_decompress` for zlib streams (header and checksum
+  checked on the way in), as PNG images, ZIP archives and HTTP bodies
+  hold them, at levels 0 (stored) to 9 (smallest), plus the `adler32` and
+  `crc32` checksums.
+- `std.zip`: ZIP archives. `zip_create` starts one and `add_bytes`,
+  `add_file`, `add_dir` and `add_tree` add to it, each file deflated
+  unless that saves nothing, with its permission bits and when it last
+  changed; `finish` writes its directory. `zip_open` reads one back:
+  `entries` lists it, `read` gives a file's bytes checked against its
+  CRC, and `extract` writes everything into a directory, refusing any
+  name that would land outside it. Names are UTF-8, and archives past
+  4 GB or 65,535 files use ZIP64.
 - `std.json`: typed JSON via the `JsonValue` data enum (`Null`/`Bool`/
   `Num`/`Str`/`Array`/`Object`); `parse(str) -> Result<JsonValue>`,
   Option-returning accessors, and `to_string`/`stringify`.
