@@ -690,3 +690,15 @@ test "a child sharing the program's output writes after what the program wrote b
   num third = index_of_str(out, "third");
   assert first >= 0 && second > first && third > second, out;
 }
+
+test "a host is found before any socket is opened" {
+  str src = `use std.io;
+  `use std.net;
+  `fun main() num {
+  `  let at = net_addr("127.0.0.1", 4040);
+  `  println(at.is_ok() ? "found" : "not found");
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "net_addr_first", "a host is found before any socket is opened");
+  assert contains(out, "found") && !contains(out, "not found"), out;
+}

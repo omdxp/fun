@@ -23824,7 +23824,9 @@ impl Codegen {
     // step; `socket` is macro-redirected the same way `close` already is
     // above, to a wrapper that runs it lazily (once, via `InitOnceExecuteOnce`,
     // so concurrent first callers from separate `fork` workers can't race)
-    // before delegating to the real Winsock `socket()`.
+    // before delegating to the real Winsock `socket()`. Looking a host up
+    // runs it too, since a program may name its server before it opens any
+    // socket.
     //
     // `__fun_win_close` tries `closesocket` before `_close`, not the other
     // way around: a Winsock `SOCKET` is never a valid CRT file descriptor,
@@ -23891,6 +23893,9 @@ impl Codegen {
       `}
       `#endif
       `static char* __fun_resolve_host(const char* host) {
+      `#ifdef _WIN32
+      `  InitOnceExecuteOnce(&__fun_win_wsa_once, __fun_win_wsa_init_cb, NULL, NULL);
+      `#endif
       `  struct addrinfo hints;
       `  struct addrinfo* res = NULL;
       `  memset(&hints, 0, sizeof(hints));
@@ -30025,6 +30030,9 @@ test "pub transpile hoists a generic compound's monomorphized typedef BEFORE ano
     `}
     `#endif
     `static char* __fun_resolve_host(const char* host) {
+    `#ifdef _WIN32
+    `  InitOnceExecuteOnce(&__fun_win_wsa_once, __fun_win_wsa_init_cb, NULL, NULL);
+    `#endif
     `  struct addrinfo hints;
     `  struct addrinfo* res = NULL;
     `  memset(&hints, 0, sizeof(hints));
