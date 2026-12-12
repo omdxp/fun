@@ -17911,9 +17911,10 @@ impl Codegen {
         // Only the written C signature is overridden here;
         // `current_fn_rtype_name`/`_dt` above stay set from the declared
         // return type for the body's own bookkeeping. No params emits the
-        // standard `argc`/`argv` pair; a single `str[] name` param keeps
-        // that name but still takes OS argv; anything else emits the
-        // declared params verbatim.
+        // OS's count and arguments under names no Fun local can take, so
+        // `main` may have an `argv` or `argc` of its own; a single `str[]
+        // name` param keeps that name but still takes OS argv; anything
+        // else emits the declared params verbatim.
         flag main_is_single_str_array = false;
         if is_main && f.has_args && f.args.len == 1 {
           let main_arg0 = f.args.get(0);
@@ -17941,9 +17942,9 @@ impl Codegen {
         self.state.write(emit_name);
         self.state.write("(");
         if is_main && (!f.has_args || f.args.len == 0) {
-          self.state.write("int argc, char** argv");
+          self.state.write("int __fun_argc, char** __fun_argv");
         } elif is_main && main_is_single_str_array {
-          self.state.write("int argc, ");
+          self.state.write("int __fun_argc, ");
           let margerr = self.emit_function_param(*f.args.get(0));
           if margerr.is_some() {
             ret margerr;
@@ -30241,7 +30242,7 @@ test "pub transpile hoists a generic impl method's monomorphized definition BEFO
     out,
     "int64_t Box__num__get(Box__num* self) {\n    return self->value;\n}"
   );
-  num main_pos = index_of_str(out, "int __fun_shadow__main(int argc, char** argv) {");
+  num main_pos = index_of_str(out, "int __fun_shadow__main(int __fun_argc, char** __fun_argv) {");
   assert typedef_pos >= 0 && proto_pos >= 0 && def_pos >= 0 && main_pos >= 0, "expected every piece present in the output";
   assert typedef_pos < main_pos && proto_pos < main_pos && def_pos < main_pos, "expected the struct typedef, the monomorphized method's own prototype, and its DEFINITION (lazily triggered by the call inside main's own body) all BEFORE 'main', not nested inside its braces";
   assert !contains(out, "Box__num b;\n    Box__num__get(Box__num* self)"), "expected the definition spliced to file scope, not nested inside main's own braces";
@@ -31251,7 +31252,7 @@ test "pub transpile monomorphizes a generic function from its own call site, inf
   assert !contains(out, "int64_t identity(int64_t value)"), "expected the unsubstituted 'identity' template itself to never be emitted";
   assert contains(
     out,
-    "int __fun_shadow__main(int argc, char** argv) {\n    return identity__num(5);\n}"
+    "int __fun_shadow__main(int __fun_argc, char** __fun_argv) {\n    return identity__num(5);\n}"
   ), "expected 'main' forced to its real C entry-point signature, under its shadowed name";
 }
 
@@ -31410,7 +31411,7 @@ test "pub transpile does not crash when a generic function's OWN return type is 
   assert g.transpile(nodes).is_none(), "expected the whole program to transpile without crashing";
   assert contains(
     st.out.build(),
-    "int __fun_shadow__main(int argc, char** argv) {\n    return 0;\n}"
+    "int __fun_shadow__main(int __fun_argc, char** __fun_argv) {\n    return 0;\n}"
   ), "expected main's discarded 'Opt<num>' return to just report success, its own signature still forced to the real C entry-point shape";
   assert !contains(st.out.build(), "wrap__num"), "expected 'wrap', reachable ONLY through main's own discarded return, to never be monomorphized at all -- nothing else in this program calls it";
 }

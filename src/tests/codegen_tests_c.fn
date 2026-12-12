@@ -4208,3 +4208,15 @@ test "a let takes its type from a ternary whose other branch is a bare variant" 
   );
   assert contains(out, "1 0 3 1"), "expected the shorthand branch typed by the other one";
 }
+
+test "main may have locals named argc and argv" {
+  str src = `use std.c.io;
+  `fun main() num {
+  `  num argc = 2;
+  `  str argv = "args";
+  `  printf("%lld %s\n", argc, argv);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "main_argc_argv_locals", "main may have locals named argc and argv");
+  assert contains(out, "2 args"), "expected main's own locals, not the C arguments";
+}
