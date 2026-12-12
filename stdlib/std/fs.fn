@@ -11,6 +11,7 @@ use std.vec;
 use std.result;
 use std.error;
 use std.string;
+use std.path;
 
 // File system helper container.
 pub compound Fs {
@@ -550,6 +551,55 @@ pub fun walk_dir(str path) Vec<str> {
   ret f.walk_dir(path);
 }
 
+// Every file under the directory `path`, at any depth, as paths relative to
+// it with `/` between parts, sorted so the order is the same everywhere.
+// Empty when `path` isn't a readable directory.
+pub fun walk_files(str path) Vec<str> {
+  Vec<str> out;
+  out.init(16);
+  _walk_files_collect(path, "", &out);
+  out.sort();
+  ret out;
+}
+
+fun _walk_files_collect(str root, str rel, Vec<str>* out) {
+  str dir = equals(rel, "") ? root : format("{str}/{str}", root, rel);
+  let listed = list_dir(dir);
+  if listed.is_err() {
+    ret;
+  }
+  Vec<str> names = listed.unwrap();
+  defer names.free();
+  for name : names {
+    str child = equals(rel, "") ? name : format("{str}/{str}", rel, name);
+    if is_dir(format("{str}/{str}", root, child)) {
+      _walk_files_collect(root, child, out);
+    } else {
+      out.push(child);
+    }
+  }
+}
+
+// Copies the directory `src` and everything in it to `dst`, making `dst`
+// and any missing parents. Files already in `dst` are replaced; others
+// there are left alone.
+pub fun copy_dir(str src, str dst) Result<flag, Error> {
+  if !is_dir(src) {
+    ret err_kind(.NotFound, format("copy_dir: no directory at {str}", src), false);
+  }
+  make_dir_all(dst)!;
+  Vec<str> files = walk_files(src);
+  defer files.free();
+  for rel : files {
+    str to = format("{str}/{str}", dst, rel);
+    make_dir_all(dirname(to))!;
+    if !copy_file(format("{str}/{str}", src, rel), to) {
+      ret err_kind(.Io, format("copy_dir: could not copy {str}", rel), false);
+    }
+  }
+  ret .Ok(true);
+}
+
 // Copies a file in chunks, sending cumulative copied-byte counts to the
 // optional `progress_updates` channel and checking `cancel_token` between
 // chunks. `chunk_size <= 0` defaults to 4096. Returns the total bytes copied
@@ -904,4 +954,20 @@ test "a rename moves a file over another, replacing it" {
   free(moved);
   assert rename_file(from, to).is_err(), "expected a missing file's move to fail";
   _ = remove_file(to);
+}
+
+test "every file under a directory is walked, and a directory copies whole" {
+  str root = _scratch("copy");
+  make_dir_all(format("{str}/sub/deeper", root)).unwrap();
+  write_string(format("{str}/top.txt", root), "top");
+  write_string(format("{str}/sub/deeper/tool", root), "#!/bin/sh");
+  write_string(format("{str}/sub/data.bin", root), "data");
+  Vec<str> files = walk_files(root);
+  assert files.len == 3, "expected every file, at any depth";
+  assert equals(files.get(0), "sub/data.bin") && equals(files.get(1), "sub/deeper/tool") &&
+    equals(files.get(2), "top.txt"), "expected relative paths in sorted order";
+  files.free();
+  copy_dir(root, "fun-out/fs_test_copy_to/inside").unwrap();
+  assert equals(read_to_string("fun-out/fs_test_copy_to/inside/sub/deeper/tool"), "#!/bin/sh"), "expected the nested file copied";
+  assert copy_dir("fun-out/fs_no_such_dir", "fun-out/fs_test_copy_to/x").is_err(), "expected a missing directory refused";
 }
