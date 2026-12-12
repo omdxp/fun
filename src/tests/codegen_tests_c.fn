@@ -4181,3 +4181,30 @@ test "an array literal of fields takes the fields' type, looped over or bound" {
   );
   assert contains(out, "10 4"), "expected each field's values, not numbers";
 }
+
+test "a let takes its type from a ternary whose other branch is a bare variant" {
+  str src = `use std.c.io;
+  `use std.option;
+  `enum Mood {
+  `  Calm,
+  `  Loud,
+  `}
+  `fun pick(flag yes) Option<num> {
+  `  ret yes ? .Some(3) : .None;
+  `}
+  `fun main() num {
+  `  flag yes = true;
+  `  let a = yes ? pick(true) : .None;
+  `  let b = !yes ? pick(true) : .None;
+  `  Mood m = Mood.Loud;
+  `  let c = yes ? .Calm : m;
+  `  printf("%d %d %lld %d\n", a.is_some(), b.is_some(), a.unwrap(), c == Mood.Calm);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "let_ternary_shorthand",
+    "a let takes its type from a ternary whose other branch is a bare variant"
+  );
+  assert contains(out, "1 0 3 1"), "expected the shorthand branch typed by the other one";
+}
