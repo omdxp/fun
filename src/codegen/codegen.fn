@@ -8802,6 +8802,13 @@ impl Codegen {
       va_resolved_ctypes.init(0);
       defer va_resolved_ctypes.free();
       num va_call_id = 0;
+      // Hoisted, each vararg's temp is only declared ahead of the
+      // statement; its value is assigned where the call is, in a comma
+      // expression around it, so an argument in a branch not taken (as of a
+      // ternary) is never evaluated.
+      Vec<str> va_assigns;
+      va_assigns.init(0);
+      defer va_assigns.free();
       if va_use_hoist {
         self.va_call_counter = self.va_call_counter + 1;
         va_call_id = self.va_call_counter;
@@ -8890,15 +8897,21 @@ impl Codegen {
           va_decl_sb.append(format_num(va_call_id));
           va_decl_sb.append("_");
           va_decl_sb.append(format_num(va_i));
-          va_decl_sb.append(" = ");
+          va_decl_sb.append(" = {0};\n");
+          StringBuilder va_assign_sb = string_builder_init(len(va_expr_text) + 32);
+          va_assign_sb.append("__fun_va_");
+          va_assign_sb.append(format_num(va_call_id));
+          va_assign_sb.append("_");
+          va_assign_sb.append(format_num(va_i));
+          va_assign_sb.append(" = ");
           if va_is_chr_literal {
-            va_decl_sb.append("(char)");
+            va_assign_sb.append("(char)");
           }
           if va_is_force_raw.get(va_i) {
-            va_decl_sb.append("(void*)");
+            va_assign_sb.append("(void*)");
           }
-          va_decl_sb.append(va_expr_text);
-          va_decl_sb.append(";\n");
+          va_assign_sb.append(va_expr_text);
+          va_assigns.push(va_assign_sb.build());
           if va_is_display.get(va_i) {
             num va_disp_indent_ii = 0;
             for va_disp_indent_ii < self.state.indent_level {
@@ -8915,21 +8928,29 @@ impl Codegen {
             va_decl_sb.append(format_num(va_call_id));
             va_decl_sb.append("_");
             va_decl_sb.append(format_num(va_i));
-            va_decl_sb.append(" = ");
+            va_decl_sb.append(" = NULL;\n");
+            StringBuilder va_disp_sb = string_builder_init(64);
+            va_disp_sb.append("__fun_disp_");
+            va_disp_sb.append(format_num(va_call_id));
+            va_disp_sb.append("_");
+            va_disp_sb.append(format_num(va_i));
+            va_disp_sb.append(" = ");
             if va_disp_by_ref.get(va_i) {
-              va_decl_sb.append(va_disp_fn.get(va_i));
-              va_decl_sb.append("(&");
-              va_decl_sb.append(va_hoist_var_name);
-              va_decl_sb.append(");\n");
+              va_disp_sb.append(va_disp_fn.get(va_i));
+              va_disp_sb.append("(&");
+              va_disp_sb.append(va_hoist_var_name);
+              va_disp_sb.append(")");
             } else {
               // A pointer-typed Display value can be nil; print "nil" rather than calling to_string on a null self.
-              va_decl_sb.append(va_hoist_var_name);
-              va_decl_sb.append(" != NULL ? ");
-              va_decl_sb.append(va_disp_fn.get(va_i));
-              va_decl_sb.append("(");
-              va_decl_sb.append(va_hoist_var_name);
-              va_decl_sb.append(") : fmt_str(\"nil\");\n");
+              va_disp_sb.append("(");
+              va_disp_sb.append(va_hoist_var_name);
+              va_disp_sb.append(" != NULL ? ");
+              va_disp_sb.append(va_disp_fn.get(va_i));
+              va_disp_sb.append("(");
+              va_disp_sb.append(va_hoist_var_name);
+              va_disp_sb.append(") : fmt_str(\"nil\"))");
             }
+            va_assigns.push(va_disp_sb.build());
           }
           str va_decl_text = va_decl_sb.build();
           let va_hoist_save = self.hoist_insert_pos;
@@ -9127,6 +9148,13 @@ impl Codegen {
           }
         }
       }
+      if va_use_hoist && va_assigns.len > 0 {
+        self.state.write("(");
+        for va_assign : va_assigns {
+          self.state.write(va_assign);
+          self.state.write(", ");
+        }
+      }
       self.state.write(self.emit_callee_name(callee_name, callee_is_alias_qualified));
       self.state.write("(");
       num vf_i = 0;
@@ -9251,6 +9279,9 @@ impl Codegen {
         self.state.write(")");
       } else {
         self.state.write("); })");
+      }
+      if va_use_hoist && va_assigns.len > 0 {
+        self.state.write(")");
       }
       ret .None;
     }

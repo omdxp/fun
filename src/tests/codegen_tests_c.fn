@@ -4220,3 +4220,31 @@ test "main may have locals named argc and argv" {
   str out = run_source(src, "main_argc_argv_locals", "main may have locals named argc and argv");
   assert contains(out, "2 args"), "expected main's own locals, not the C arguments";
 }
+
+test "a format call's arguments are evaluated only when its branch runs" {
+  str src = `use std.io;
+  `compound Box {
+  `  num x;
+  `}
+  `impl Box as Display {
+  `  to_string() str {
+  `    ret format("box {num}", self.x);
+  `  }
+  `}
+  `fun main() num {
+  `  Box* nothing = nil;
+  `  Box here = Box{x = 7};
+  `  flag have = false;
+  `  str line = have ? format("value {num}", nothing.x) : format("none");
+  `  str shown = !have ? format("{}", here) : format("{}", *nothing);
+  `  println(line);
+  `  println(shown);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "vararg_untaken_branch",
+    "a format call's arguments are evaluated only when its branch runs"
+  );
+  assert contains(out, "none") && contains(out, "box 7"), out;
+}
