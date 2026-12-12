@@ -641,7 +641,13 @@ quick orientation.
   destination and moved into place is never read half written;
   `make_dir`/`remove_dir` make and remove one directory, `remove_dir`
   only an empty one; `walk_files` lists every file under a directory,
-  sorted, and `copy_dir` copies one whole.
+  sorted, and `copy_dir` copies one whole; `copy_file` and `copy_dir`
+  keep each file's permission bits, which `file_mode`/`set_file_mode`
+  read and set (on Windows only the owner's write bit, as read-only).
+- `std.process`: running programs and reading their output; `exe_path`
+  is the running program's own file, so it can find what ships beside
+  it wherever it was started from, and `current_dir` the directory it
+  runs in.
 - `std.base64`: `encode` bytes as base64 text and `decode` it back.
 - `std.zlib`: `deflate`/`inflate` for raw DEFLATE data and
   `zlib_compress`/`zlib_decompress` for zlib streams (header and checksum
@@ -650,8 +656,8 @@ quick orientation.
   `crc32` checksums.
 - `std.zip`: ZIP archives. `zip_create` starts one and `add_bytes`,
   `add_file`, `add_dir` and `add_tree` add to it, each file deflated
-  unless that saves nothing, with its permission bits and when it last
-  changed; `finish` writes its directory. `zip_open` reads one back:
+  unless that saves nothing, keeping its permission bits and when it
+  last changed; `finish` writes its directory. `zip_open` reads one back:
   `entries` lists it, `read` gives a file's bytes checked against its
   CRC, and `extract` writes everything into a directory, refusing any
   name that would land outside it. Names are UTF-8, and archives past
