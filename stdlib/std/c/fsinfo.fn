@@ -1,0 +1,27 @@
+// The running program's own file, the working directory, and file
+// permissions, backing `std.process.exe_path`, `std.process.current_dir`,
+// `std.fs.file_mode` and `std.fs.set_file_mode`.
+//
+// The compiler emits this into the prelude of any program that imports this
+// module, asking the OS directly: `GetModuleFileNameW` and friends on
+// Windows, `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS. Use
+// the `std` functions rather than calling these directly.
+
+// The running executable's absolute path, links resolved, in UTF-8; nil
+// when the OS can't say. The caller owns the string.
+pub fun __fun_exe_path() str;
+
+// The working directory's absolute path in UTF-8, or nil. The caller owns
+// the string.
+pub fun __fun_current_dir() str;
+
+// The permission bits of the file at `path` (as `0o755`), or -1 when it
+// can't be read. Windows has no such bits: a file reads as `0o644`, or
+// `0o444` when read-only, with the execute bits added for a directory or a
+// program (`.exe`, `.bat`, `.cmd`, `.com`).
+pub fun __fun_file_mode(str path) num;
+
+// Sets the permission bits of the file at `path`; 0 on success. On Windows
+// only the owner's write bit means anything, clearing it making the file
+// read-only.
+pub fun __fun_set_file_mode(str path, num mode) num;
