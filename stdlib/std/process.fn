@@ -1,6 +1,7 @@
 // Spawn child processes and capture (or inherit) their output.
 
 use std.c.process;
+use std.c.fsinfo;
 use std.c.mem;
 use std.string;
 use std.result;
@@ -8,6 +9,8 @@ use std.error;
 use std.channel;
 use std.vec;
 use std.runtime_backend;
+use std.fs;
+use std.path;
 
 // The outcome of a captured child process run: its exit status and the full
 // text it wrote to stdout/stderr.
@@ -336,35 +339,30 @@ pub fun find_on_path(str program) str {
   ret trim(lines.get(0));
 }
 
-// The process's current working directory, or "" on failure. Shells
-// out rather than binding a real OS primitive (`getcwd`/
-// `GetCurrentDirectoryA`), the same reasoning `find_on_path` above
-// gives for not binding one either: a program invoked the ordinary
-// way already has a shell able to answer this for it directly, with
-// no new C surface - `pwd` (POSIX) or `cd` with no arguments, which
-// prints it (Windows' `cmd.exe`).
+// The process's current working directory as an absolute path, or "" when
+// the OS can't say.
 pub fun current_dir() str {
-  Vec<str> args;
-  args.init(0);
-  if runtime_backend_is_windows() {
-    args.push("cmd");
-    args.push("/c");
-    args.push("cd");
-  } else {
-    args.push("sh");
-    args.push("-c");
-    args.push("pwd");
+  str dir = __fun_current_dir();
+  if dir == nil {
+    ret substr("", 0, 0);
   }
-  str[] argv = argv_from(&args);
-  let r = run(argv);
-  free_argv(argv);
-  args.free();
-  if r.is_err() {
-    ret "";
+  ret dir;
+}
+
+// The running program's own executable file as an absolute path, links
+// resolved, or "" when the OS can't say. A program finds files shipped
+// beside it from here, wherever it was started from.
+pub fun exe_path() str {
+  str path = __fun_exe_path();
+  if path == nil {
+    ret substr("", 0, 0);
   }
-  let res = r.unwrap();
-  if res.exit_code != 0 {
-    ret "";
-  }
-  ret trim(res.stdout_text);
+  ret path;
+}
+
+test "the program finds its own file and the directory it runs in" {
+  str exe = exe_path();
+  assert is_abs(exe) && exists(exe), "expected the running program's absolute path";
+  str dir = current_dir();
+  assert is_abs(dir) && is_dir(dir), "expected the working directory's absolute path";
 }
