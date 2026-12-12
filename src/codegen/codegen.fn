@@ -13309,23 +13309,26 @@ impl Codegen {
           // the variable's declared type, via `resolve_type_name` rather
           // than the bare `v.var_type.type_str`, since a generic declared
           // type's bare string is the unresolved template name that
-          // `enum_has_variant` never recognizes. For `let` it is
-          // `__let_infer__`, so a bare shorthand fails to resolve.
+          // `enum_has_variant` never recognizes. A `let` declares only
+          // `__let_infer__`, so it resolves against the type inferred from
+          // its value instead (`let a = c ? f() : .None;`).
           let prev_expected = self.expected_enum_type;
-          let resolved_decl_type = self.resolve_type_name(*v.var_type);
+          flag let_inferred = is_let && resolved_dtype.is_some();
+          DataType decl_type = let_inferred ? resolved_dtype.unwrap() : *v.var_type;
+          let resolved_decl_type = self.resolve_type_name(decl_type);
           if resolved_decl_type.is_some() {
             self.expected_enum_type = resolved_decl_type.unwrap();
           } else {
-            self.expected_enum_type = v.var_type.type_str;
+            self.expected_enum_type = decl_type.type_str;
           }
           // A bare `.{...}` compound-literal initializer resolves against
           // `expected_compound_type`, as an enum shorthand does above.
           let prev_expected_compound = self.expected_compound_type;
           self.expected_compound_type = self.expected_enum_type;
-          // A `let` has no declared type to resolve a bare enum-variant
-          // initializer against (`let color = .Red;`), so this falls back
-          // to global uniqueness.
-          if is_let {
+          // A `let` whose value gave no type to resolve a bare enum-variant
+          // initializer against (`let color = .Red;`) falls back to global
+          // uniqueness.
+          if is_let && !let_inferred {
             fit v.val.kind {
               .Expression(ve) -> {
                 if equals(ve.op, ".") && ve.has_left && ve.has_right {
@@ -13406,8 +13409,8 @@ impl Codegen {
           // `maybe_instantiate_generic_function` falls back to,
           // alongside the enclosing function's own return type.
           let prev_expected_let_dt = self.expected_let_dt;
-          if !is_let && v.var_type.generic_args.len > 0 {
-            self.expected_let_dt = .Some(*v.var_type);
+          if decl_type.generic_args.len > 0 && (!is_let || let_inferred) {
+            self.expected_let_dt = .Some(decl_type);
           } else {
             self.expected_let_dt = .None;
           }
