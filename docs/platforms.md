@@ -86,6 +86,19 @@ runtime instead. The program then needs the Visual C++ runtime on the
 machine it runs on. MinGW builds always use the DLL runtime, so the
 setting changes nothing there.
 
+### Windows text and paths
+
+Fun strings are UTF-8. A Windows program built with clang or `cl` is
+linked with an application manifest that makes UTF-8 its code page, so
+file paths, command-line arguments and environment variables reach it
+and leave it as UTF-8 too: a file named `héllo.txt` is opened, listed and
+made by that name. The manifest also lets paths run past 260 characters
+where Windows allows long paths, and has the program run with its
+caller's rights, so Windows never asks to elevate a program whose name
+looks like an installer's. A project linking a `.res` resource file of
+its own in `sources` gets no manifest from Fun, since its resources may
+carry one.
+
 ### WebAssembly target
 
 Set `FUN_CC=emcc` (or `em++`) to target WebAssembly instead of a native

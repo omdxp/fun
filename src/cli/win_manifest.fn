@@ -1,0 +1,93 @@
+// The application manifest every Windows executable is linked with, as the
+// compiled resource file both MSVC linkers take as an input.
+//
+// It sets the process code page to UTF-8, so the C library's file and
+// environment functions, `argv`, and the Windows API's narrow-string
+// functions all take and give UTF-8, as Fun strings are; without it they
+// read the same bytes in the system's legacy code page, and a path with
+// non-ASCII characters names a different file. It also lets paths run
+// past 260 characters where the system allows it, says the program runs
+// with its caller's rights, so Windows never guesses from a name like
+// `setup` that it wants elevating, and names Windows 10 and later as what
+// it was made for.
+
+use std.vec;
+use std.string;
+
+const str WINDOWS_MANIFEST = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+`<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+`  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+`    <security>
+`      <requestedPrivileges>
+`        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+`      </requestedPrivileges>
+`    </security>
+`  </trustInfo>
+`  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+`    <application>
+`      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+`    </application>
+`  </compatibility>
+`  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+`    <windowsSettings>
+`      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+`      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+`    </windowsSettings>
+`  </application>
+`</assembly>
+``;
+
+fun _put16(Vec<u8>* b, num v) {
+  b.push((v & 255) as u8);
+  b.push(((v >> 8) & 255) as u8);
+}
+
+fun _put32(Vec<u8>* b, num v) {
+  _put16(b, v & 0xFFFF);
+  _put16(b, (v >> 16) & 0xFFFF);
+}
+
+// One entry of a resource file: its size and header size, its type and
+// name as ordinals, then its flags, language and data padded to four bytes.
+fun _resource(Vec<u8>* b, num type_id, num name_id, num language, u8* data, num size) {
+  _put32(b, size);
+  _put32(b, 32);
+  _put16(b, 0xFFFF);
+  _put16(b, type_id);
+  _put16(b, 0xFFFF);
+  _put16(b, name_id);
+  _put32(b, 0);
+  // Moveable, pure and discardable, as the resource compiler marks them.
+  _put16(b, 0x1030);
+  _put16(b, language);
+  _put32(b, 0);
+  _put32(b, 0);
+  if size > 0 {
+    b.push_many(data, size);
+  }
+  for b.len() % 4 != 0 {
+    b.push(0);
+  }
+}
+
+// The resource file holding the manifest: an empty first entry, as every
+// resource file starts, then the manifest as resource 1 of type 24, which
+// the loader reads for an executable, in US English.
+pub fun windows_manifest_res() Vec<u8> {
+  Vec<u8> b;
+  b.init(2048);
+  _resource(&b, 0, 0, 0, nil, 0);
+  _resource(&b, 24, 1, 0x0409, WINDOWS_MANIFEST as u8*, len(WINDOWS_MANIFEST));
+  ret b;
+}
+
+test "the manifest resource file starts empty and carries the manifest as resource 1 of type 24" {
+  Vec<u8> b = windows_manifest_res();
+  defer b.free();
+  assert b.len() % 4 == 0 && b.len() > 64 + len(WINDOWS_MANIFEST), "expected both entries, padded";
+  assert b.get(0) == 0 && b.get(4) == 32 && b.get(8) == 0xFF, "expected the empty first entry";
+  num size = (b.get(32) as num) | ((b.get(33) as num) << 8);
+  assert size == len(WINDOWS_MANIFEST), "expected the manifest's size";
+  assert b.get(42) == 24 && b.get(46) == 1, "expected type 24, name 1";
+  assert contains(WINDOWS_MANIFEST, "<activeCodePage"), "expected UTF-8 asked for";
+}
