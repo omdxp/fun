@@ -6,6 +6,7 @@ use std.c.io;
 use std.c.mem;
 use std.c.dirent;
 use std.c.filetime;
+use std.c.fsinfo;
 use std.time;
 use std.vec;
 use std.result;
@@ -207,15 +208,23 @@ impl Fs {
     ret .Ok(true);
   }
 
-  // Copies a file byte for byte, whatever it holds.
+  // Copies a file byte for byte, whatever it holds, keeping its permission
+  // bits, so a copied program still runs.
   pub copy_file(str src, str dst) flag {
-    ret copy_bytes(src, dst) == .Copied;
+    if copy_bytes(src, dst) != .Copied {
+      ret false;
+    }
+    _keep_mode(src, dst);
+    ret true;
   }
 
-  // Copies a file byte for byte, with Result.
+  // Copies a file byte for byte, keeping its permission bits, with Result.
   pub try_copy_file(str src, str dst) Result<flag, Error> {
     fit copy_bytes(src, dst) {
-      .Copied -> { ret .Ok(true); }
+      .Copied -> {
+        _keep_mode(src, dst);
+        ret .Ok(true);
+      }
       .ReadFailed -> { ret err_kind(.Io, "copy_file read failed", false); }
       .WriteFailed -> { ret err_kind(.Io, "copy_file write failed", false); }
     }
@@ -439,7 +448,16 @@ fun copy_bytes(str src, str dst) CopyOutcome {
   ret .Copied;
 }
 
-// Copies a file byte for byte, whatever it holds.
+// Gives `dst` the permission bits `src` has.
+fun _keep_mode(str src, str dst) {
+  num mode = __fun_file_mode(src);
+  if mode >= 0 {
+    _ = __fun_set_file_mode(dst, mode);
+  }
+}
+
+// Copies a file byte for byte, whatever it holds, keeping its permission
+// bits.
 pub fun copy_file(str src, str dst) flag {
   let f = fs();
   ret f.copy_file(src, dst);
@@ -581,8 +599,8 @@ fun _walk_files_collect(str root, str rel, Vec<str>* out) {
 }
 
 // Copies the directory `src` and everything in it to `dst`, making `dst`
-// and any missing parents. Files already in `dst` are replaced; others
-// there are left alone.
+// and any missing parents, each file keeping its permission bits. Files
+// already in `dst` are replaced; others there are left alone.
 pub fun copy_dir(str src, str dst) Result<flag, Error> {
   if !is_dir(src) {
     ret err_kind(.NotFound, format("copy_dir: no directory at {str}", src), false);
@@ -596,6 +614,28 @@ pub fun copy_dir(str src, str dst) Result<flag, Error> {
     if !copy_file(format("{str}/{str}", src, rel), to) {
       ret err_kind(.Io, format("copy_dir: could not copy {str}", rel), false);
     }
+  }
+  ret .Ok(true);
+}
+
+// The permission bits of the file or directory at `path`, as `0o755`. On
+// Windows, which keeps none, a file reads as `0o644`, or `0o444` when
+// read-only, with the execute bits added for a directory or a program
+// (`.exe`, `.bat`, `.cmd`, `.com`).
+pub fun file_mode(str path) Result<num, Error> {
+  num mode = __fun_file_mode(path);
+  if mode < 0 {
+    ret err_kind(.Io, format("can't read the mode of {str}", path), -1);
+  }
+  ret .Ok(mode);
+}
+
+// Sets the permission bits of the file or directory at `path`. On Windows
+// only the owner's write bit (`0o200`) means anything: clearing it makes
+// the file read-only.
+pub fun set_file_mode(str path, num mode) Result<flag, Error> {
+  if __fun_set_file_mode(path, mode) != 0 {
+    ret err_kind(.Io, format("can't set the mode of {str}", path), false);
   }
   ret .Ok(true);
 }
@@ -956,12 +996,14 @@ test "a rename moves a file over another, replacing it" {
   _ = remove_file(to);
 }
 
-test "every file under a directory is walked, and a directory copies whole" {
+test "every file under a directory is walked, and a directory copies whole, modes kept" {
   str root = _scratch("copy");
   make_dir_all(format("{str}/sub/deeper", root)).unwrap();
   write_string(format("{str}/top.txt", root), "top");
   write_string(format("{str}/sub/deeper/tool", root), "#!/bin/sh");
   write_string(format("{str}/sub/data.bin", root), "data");
+  // `rwxr-xr-x` on the tool, where the system keeps modes.
+  set_file_mode(format("{str}/sub/deeper/tool", root), 0x1ED).unwrap();
   Vec<str> files = walk_files(root);
   assert files.len == 3, "expected every file, at any depth";
   assert equals(files.get(0), "sub/data.bin") && equals(files.get(1), "sub/deeper/tool") &&
@@ -969,5 +1011,19 @@ test "every file under a directory is walked, and a directory copies whole" {
   files.free();
   copy_dir(root, "fun-out/fs_test_copy_to/inside").unwrap();
   assert equals(read_to_string("fun-out/fs_test_copy_to/inside/sub/deeper/tool"), "#!/bin/sh"), "expected the nested file copied";
+  num copied = file_mode("fun-out/fs_test_copy_to/inside/sub/deeper/tool").unwrap();
+  num source = file_mode(format("{str}/sub/deeper/tool", root)).unwrap();
+  assert copied == source, "expected the copy to keep the source's mode";
   assert copy_dir("fun-out/fs_no_such_dir", "fun-out/fs_test_copy_to/x").is_err(), "expected a missing directory refused";
+  assert file_mode("fun-out/fs_no_such_file").is_err(), "expected a missing file's mode refused";
+}
+
+test "a file made read-only and writable again" {
+  str path = "fun-out/fs-mode-test.txt";
+  assert write_string(path, "x"), "expected the file written";
+  set_file_mode(path, 0x124).unwrap();
+  assert (file_mode(path).unwrap() & 0x80) == 0, "expected no owner write bit";
+  set_file_mode(path, 0x1A4).unwrap();
+  assert (file_mode(path).unwrap() & 0x80) != 0, "expected the owner write bit back";
+  _ = remove_file(path);
 }
