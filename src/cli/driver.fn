@@ -23,6 +23,7 @@ use lower;
 use coverage;
 use ..ast.coverage_lines;
 use deps;
+use win_manifest;
 use ..codegen.host_arch;
 use std.string;
 use std.vec;
@@ -938,7 +939,8 @@ fun _append_compile_args(
   str exe_path,
   flag debug_info,
   flag optimize,
-  flag shared = false
+  flag shared = false,
+  str manifest = ""
 ) {
   if compiler_is_msvc(cc) {
     _push_msvc_base_flags(argv_args);
@@ -951,6 +953,9 @@ fun _append_compile_args(
     _push_build_compile_flags(argv_args, true);
     argv_args.push(c_path);
     _push_build_sources(argv_args);
+    if !equals(manifest, "") {
+      argv_args.push(manifest);
+    }
     if debug_info {
       argv_args.push("/Z7");
     }
@@ -971,6 +976,10 @@ fun _append_compile_args(
     argv_args.push("/link");
     if !shared {
       argv_args.push("/STACK:134217728");
+    }
+    if !equals(manifest, "") {
+      // The manifest comes from `manifest` alone.
+      argv_args.push("/MANIFEST:NO");
     }
     _push_build_link_flags(argv_args, true, shared);
   } elif compiler_is_emscripten(cc) {
@@ -1084,6 +1093,11 @@ fun _append_compile_args(
     }
     argv_args.push(c_path);
     _push_build_sources(argv_args);
+    if !equals(manifest, "") && _clang_targets_msvc(cc) {
+      argv_args.push(manifest);
+      argv_args.push("-Xlinker");
+      argv_args.push("/MANIFEST:NO");
+    }
     argv_args.push("-o");
     argv_args.push(exe_path);
     if dll_runtime {
@@ -1407,7 +1421,8 @@ fun _compile_with_msvc_bat(
   str exe_path,
   flag debug_info,
   flag optimize,
-  flag shared = false
+  flag shared = false,
+  str manifest = ""
 ) num {
   str bat_path = _temp_bat_path("fun_cl");
   defer free(bat_path);
@@ -1426,6 +1441,9 @@ fun _compile_with_msvc_bat(
   bat_sources.init(0);
   defer bat_sources.free();
   _push_build_sources(&bat_sources);
+  if !equals(manifest, "") {
+    bat_sources.push(manifest);
+  }
   Vec<str> bat_link;
   bat_link.init(0);
   defer bat_link.free();
@@ -1433,6 +1451,9 @@ fun _compile_with_msvc_bat(
   // A shared library is a DLL, and its stack is whichever thread calls in.
   str kind_flag = shared ? " /LD" : "";
   str stack_flag = shared ? "" : " /STACK:134217728";
+  if !equals(manifest, "") {
+    stack_flag = format("{str} /MANIFEST:NO", stack_flag);
+  }
   if !write_string(
     bat_path,
     format(
@@ -1581,13 +1602,14 @@ fun _compile_with_cc(
   str exe_path,
   flag debug_info,
   flag optimize,
-  flag shared = false
+  flag shared = false,
+  str manifest = ""
 ) num {
   Vec<str> argv_args;
   argv_args.init(0);
   defer argv_args.free();
   argv_args.push(cc);
-  _append_compile_args(&argv_args, cc, c_path, exe_path, debug_info, optimize, shared);
+  _append_compile_args(&argv_args, cc, c_path, exe_path, debug_info, optimize, shared, manifest);
 
   str[] argv = argv_from(&argv_args);
   if !compiler_is_msvc(cc) {
@@ -1684,6 +1706,44 @@ pub fun compile_c_to_exe_mode(
   flag optimize,
   flag shared = false
 ) num {
+  str manifest = _write_manifest_input(c_path, shared);
+  num code = _compile_c_to_exe_with(c_path, exe_path, debug_info, optimize, shared, manifest);
+  if !equals(manifest, "") {
+    _ = remove_file(manifest);
+  }
+  ret code;
+}
+
+// On Windows, the application manifest for the executable built from
+// `c_path` (see `win_manifest.fn`), written beside it, or "" for a shared
+// library, a bare-metal build, another OS, or a project linking resources
+// of its own, which may carry their own manifest.
+fun _write_manifest_input(str c_path, flag shared) str {
+  if shared || !runtime_backend_is_windows() || is_freestanding_build() {
+    ret "";
+  }
+  for src : project_build_settings().sources {
+    if ends_with(src, ".res") {
+      ret "";
+    }
+  }
+  str path = format("{str}.res", c_path);
+  Vec<u8> res = windows_manifest_res();
+  defer res.free();
+  if write_binary(path, res.data, res.len()).is_err() {
+    ret "";
+  }
+  ret path;
+}
+
+fun _compile_c_to_exe_with(
+  str c_path,
+  str exe_path,
+  flag debug_info,
+  flag optimize,
+  flag shared,
+  str manifest
+) num {
   _ensure_msvc_env();
   _move_aside_previous_output(exe_path);
   str override_cc = env_or("FUN_CC", "");
@@ -1695,7 +1755,7 @@ pub fun compile_c_to_exe_mode(
       );
       ret 1;
     }
-    ret _compile_with_cc(override_cc, c_path, exe_path, debug_info, optimize, shared);
+    ret _compile_with_cc(override_cc, c_path, exe_path, debug_info, optimize, shared, manifest);
   }
 
   Vec<str> candidates = _default_cc_candidates();
@@ -1722,7 +1782,8 @@ pub fun compile_c_to_exe_mode(
           exe_path,
           debug_info,
           optimize,
-          shared
+          shared,
+          manifest
         );
       }
     }
@@ -1731,7 +1792,16 @@ pub fun compile_c_to_exe_mode(
     argv_args.init(0);
     defer argv_args.free();
     argv_args.push(cc);
-    _append_compile_args(&argv_args, cc, c_path, exe_path, debug_info, optimize, shared);
+    _append_compile_args(
+      &argv_args,
+      cc,
+      c_path,
+      exe_path,
+      debug_info,
+      optimize,
+      shared,
+      manifest
+    );
 
     str[] argv = argv_from(&argv_args);
     let result = run(argv);
@@ -6333,6 +6403,22 @@ test "an MSVC compile builds its strings as UTF-8" {
   }
   assert utf8, "expected /utf-8 passed to cl";
   assert contains(MSVC_BASE_FLAGS, "/utf-8"), "expected /utf-8 in the batch-file flags too";
+}
+
+test "an MSVC link takes the application manifest and makes no other" {
+  Vec<str> argv;
+  argv.init(8);
+  defer argv.free();
+  _append_compile_args(&argv, "cl", "prog.c", "prog.exe", false, false, false, "prog.c.res");
+  num res_at = argv.index_of("prog.c.res");
+  num link_at = argv.index_of("/link");
+  assert res_at >= 0 && res_at < link_at, "expected the resource file as an input";
+  assert argv.index_of("/MANIFEST:NO") > link_at, "expected the linker's own manifest turned off";
+  Vec<str> plain;
+  plain.init(8);
+  defer plain.free();
+  _append_compile_args(&plain, "cl", "prog.c", "prog.exe", false, false);
+  assert plain.index_of("/MANIFEST:NO") < 0, "expected nothing about manifests without one";
 }
 
 test "a previous output is moved aside before a build, and what earlier builds left is swept" {
