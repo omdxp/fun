@@ -8,6 +8,8 @@ use ..semantics.typecheck;
 use ..semantics.alias_expand;
 use std.string;
 use std.fs;
+use std.c.fsinfo;
+use std.path;
 
 test "std.vec: push and get monomorphize on the element type" {
   str src = `use std.vec;
@@ -635,4 +637,21 @@ test "a child process never holds another thread's child's output open" {
     "a child process never holds another thread's child's output open"
   );
   assert contains(out, "quick runs ended on their own"), "expected each quick run to end with its own child";
+}
+
+test "the runtime finds the program's own file and directory, and reads and sets file modes" {
+  str exe = __fun_exe_path();
+  assert exe != nil && is_abs(exe) && exists(exe), "expected the running program's absolute path";
+  str dir = __fun_current_dir();
+  assert dir != nil && is_abs(dir) && is_dir(dir), "expected the working directory's absolute path";
+  str path = "fun-out/stdlib-tests-mode.txt";
+  assert write_string(path, "x"), "expected the file written";
+  // `r--r--r--`, then `rw-r--r--`: the owner's write bit is the one bit
+  // every system keeps.
+  assert __fun_set_file_mode(path, 0x124) == 0, "expected the mode set";
+  assert (__fun_file_mode(path) & 0x80) == 0, "expected no owner write bit";
+  assert __fun_set_file_mode(path, 0x1A4) == 0, "expected the mode set back";
+  assert (__fun_file_mode(path) & 0x80) != 0, "expected the owner write bit back";
+  _ = remove_file(path);
+  assert __fun_file_mode("fun-out/no-such-file") < 0, "expected a missing file's mode refused";
 }
