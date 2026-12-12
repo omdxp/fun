@@ -1,0 +1,741 @@
+// ZIP archives: writing one a file at a time, each deflated or stored,
+// whichever is smaller, and reading them back. Names are UTF-8, each entry
+// carries its permission bits and when it last changed, and an archive
+// past 4 GB or 65,535 files uses ZIP64.
+
+use std.zlib;
+use std.io;
+use std.fs;
+use std.path;
+use std.vec;
+use std.result;
+use std.error;
+use std.string;
+use std.c.mem;
+use std.math;
+
+const num ZIP_LOCAL = 0x04034b50;
+const num ZIP_CENTRAL = 0x02014b50;
+const num ZIP_END = 0x06054b50;
+const num ZIP64_END = 0x06064b50;
+const num ZIP64_LOCATOR = 0x07064b50;
+// Names are UTF-8.
+const num ZIP_FLAG_UTF8 = 0x0800;
+// Made by Unix, under version 6.3 of the format, so the permission bits
+// sit in the external attributes.
+const num ZIP_MADE_BY = 0x033F;
+const num ZIP_MAX16 = 0xFFFF;
+const num ZIP_MAX32 = 0xFFFFFFFF;
+// The kind of file a Unix mode says: a regular file or a directory.
+const num ZIP_MODE_FILE = 0x8000;
+const num ZIP_MODE_DIR = 0x4000;
+// `rw-r--r--` and `rwxr-xr-x`, the usual modes for a file and a directory.
+pub const num ZIP_FILE_MODE = 0x1A4;
+pub const num ZIP_DIR_MODE = 0x1ED;
+
+// One file or directory in an archive.
+pub compound ZipEntry {
+  str name;
+  // Its length once read, its length as stored, and how it is stored: 0
+  // as it is, 8 deflated.
+  num size;
+  num compressed;
+  num method;
+  u32 crc;
+  // Its permission bits, or 0 when the archive came from a system that
+  // keeps none, and when it last changed, in seconds since 1970.
+  num mode;
+  num modified;
+  flag is_dir;
+  num header_offset;
+}
+
+// An archive being written. `finish` writes its directory and closes it.
+pub compound ZipWriter {
+  File file;
+  num offset;
+  Vec<ZipEntry> entries;
+  // Sizes and offsets from here up are written as ZIP64; lowered by the
+  // tests so they can reach it.
+  num _zip64_from;
+}
+
+// An archive being read.
+pub compound ZipReader {
+  File file;
+  num file_size;
+  Vec<ZipEntry> entries;
+}
+
+// Little-endian numbers onto a header being built.
+fun _put16(Vec<u8>* b, num v) {
+  b.push((v & 255) as u8);
+  b.push(((v >> 8) & 255) as u8);
+}
+
+fun _put32(Vec<u8>* b, num v) {
+  _put16(b, v & 0xFFFF);
+  _put16(b, (v >> 16) & 0xFFFF);
+}
+
+fun _put64(Vec<u8>* b, num v) {
+  _put32(b, v & ZIP_MAX32);
+  _put32(b, (v >> 32) & ZIP_MAX32);
+}
+
+fun _get16(u8* p) num {
+  ret (p[0] as num) | ((p[1] as num) << 8);
+}
+
+fun _get32(u8* p) num {
+  ret _get16(p) | (_get16(&p[2]) << 16);
+}
+
+fun _get64(u8* p) num {
+  ret _get32(p) | (_get32(&p[4]) << 32);
+}
+
+// The date and time in the format's DOS form, `date << 16 | time`, for
+// `seconds` since 1970 in UTC: anything before 1980 as its first moment,
+// anything after 2107 as its last.
+fun _dos_time(num seconds) num {
+  if seconds < 315532800 {
+    ret (0x21 << 16);
+  }
+  num days = seconds / 86400;
+  num rest = seconds % 86400;
+  // Days to a civil date, after Howard Hinnant's algorithm.
+  num z = days + 719468;
+  num era = z / 146097;
+  num doe = z - era * 146097;
+  num yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  num doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  num mp = (5 * doy + 2) / 153;
+  num day = doy - (153 * mp + 2) / 5 + 1;
+  num month = mp < 10 ? mp + 3 : mp - 9;
+  num year = yoe + era * 400 + (month <= 2 ? 1 : 0);
+  if year > 2107 {
+    ret (((127 << 9) | (12 << 5) | 31) << 16) | ((23 << 11) | (59 << 5) | 29);
+  }
+  num date = ((year - 1980) << 9) | (month << 5) | day;
+  num time = ((rest / 3600) << 11) | (((rest / 60) % 60) << 5) | ((rest % 60) / 2);
+  ret (date << 16) | time;
+}
+
+// Seconds since 1970 for a DOS date and time, taken as UTC.
+fun _unix_time(num date, num time) num {
+  num year = ((date >> 9) & 127) + 1980;
+  num month = max((date >> 5) & 15, 1);
+  num day = max(date & 31, 1);
+  // A civil date to days, after Howard Hinnant's algorithm.
+  num y = month <= 2 ? year - 1 : year;
+  num era = y / 400;
+  num yoe = y - era * 400;
+  num mp = month > 2 ? month - 3 : month + 9;
+  num doy = (153 * mp + 2) / 5 + day - 1;
+  num doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  num days = era * 146097 + doe - 719468;
+  ret days * 86400 + ((time >> 11) & 31) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2;
+}
+
+// Why `name` can't be a name in an archive, or "": it must be relative,
+// with `/` between parts and no part `..`, so extracting it stays inside
+// the directory it goes to.
+fun _bad_name(str name) str {
+  num n = len(name);
+  if n == 0 {
+    ret "an empty name";
+  }
+  if n > ZIP_MAX16 {
+    ret "a name longer than 65535 bytes";
+  }
+  if name[0] == '/' || is_abs(name) {
+    ret "an absolute path";
+  }
+  num i = 0;
+  num part = 0;
+  for i <= n {
+    if i == n || name[i] == '/' {
+      if i - part == 2 && name[part] == '.' && name[part + 1] == '.' {
+        ret "a `..` part";
+      }
+      part = i + 1;
+    } elif name[i] == '\\' || name[i] == '\0' {
+      ret "a backslash or zero byte";
+    }
+    i += 1;
+  }
+  if n >= 2 && name[1] == ':' {
+    ret "a drive letter";
+  }
+  ret "";
+}
+
+// Starts an archive at `path`, replacing any file there.
+pub fun zip_create(str path) Result<ZipWriter, Error> {
+  ZipWriter w;
+  w.file = try_open_write(path)!;
+  w.offset = 0;
+  w.entries.init(16);
+  w._zip64_from = ZIP_MAX32;
+  ret .Ok(w);
+}
+
+impl ZipWriter {
+  // Writes `b` out, counting it.
+  _write(Vec<u8>* b) Result<flag, Error> {
+    if b.len() > 0 && !self.file.write_bytes(b.data, b.len()) {
+      ret err_kind(.Io, "zip: could not write the archive", false);
+    }
+    self.offset += b.len();
+    ret .Ok(true);
+  }
+
+  // Adds an entry: its local header, then its `stored` bytes at `data`.
+  _add(ZipEntry e, u8* data, num stored) Result<flag, Error> {
+    str bad = _bad_name(e.name);
+    if len(bad) > 0 {
+      ret err_kind(.Invalid, format("zip: `{str}` is {str}", e.name, bad), false);
+    }
+    flag big = e.size >= self._zip64_from || e.compressed >= self._zip64_from;
+    num dos = _dos_time(e.modified);
+    Vec<u8> extra;
+    extra.init(32);
+    defer extra.free();
+    if big {
+      _put16(&extra, 0x0001);
+      _put16(&extra, 16);
+      _put64(&extra, e.size);
+      _put64(&extra, e.compressed);
+    }
+    if e.modified > 0 {
+      _put16(&extra, 0x5455);
+      _put16(&extra, 5);
+      extra.push(1);
+      _put32(&extra, e.modified & ZIP_MAX32);
+    }
+    Vec<u8> h;
+    h.init(64 + len(e.name));
+    defer h.free();
+    _put32(&h, ZIP_LOCAL);
+    _put16(&h, big ? 45 : 20);
+    _put16(&h, ZIP_FLAG_UTF8);
+    _put16(&h, e.method);
+    _put16(&h, dos & 0xFFFF);
+    _put16(&h, dos >> 16);
+    _put32(&h, e.crc as num);
+    _put32(&h, big ? ZIP_MAX32 : e.compressed);
+    _put32(&h, big ? ZIP_MAX32 : e.size);
+    _put16(&h, len(e.name));
+    _put16(&h, extra.len());
+    h.push_many(e.name as u8*, len(e.name));
+    h.push_many(extra.data, extra.len());
+    e.header_offset = self.offset;
+    self._write(&h)!;
+    if stored > 0 && !self.file.write_bytes(data, stored) {
+      ret err_kind(.Io, "zip: could not write the archive", false);
+    }
+    self.offset += stored;
+    self.entries.push(e);
+    ret .Ok(true);
+  }
+
+  // Adds the `len` bytes at `data` as the file `name`, deflated at
+  // `level` (0 to store it as it is) unless that saves nothing, with
+  // permission bits `mode` and, when not 0, `modified` seconds since 1970
+  // as when it last changed.
+  pub add_bytes(
+    str name,
+    u8* data,
+    num len,
+    num mode = ZIP_FILE_MODE,
+    num modified = 0,
+    num level = 6
+  ) Result<flag, Error> {
+    ZipEntry e;
+    e.name = name;
+    e.size = len;
+    e.crc = crc32(0, data, len);
+    e.mode = mode;
+    e.modified = modified;
+    e.is_dir = false;
+    e.method = 0;
+    e.compressed = len;
+    if level > 0 && len > 0 {
+      Vec<u8> packed = deflate(data, len, level);
+      defer packed.free();
+      if packed.len() < len {
+        e.method = 8;
+        e.compressed = packed.len();
+        ret self._add(e, packed.data, packed.len());
+      }
+    }
+    ret self._add(e, data, len);
+  }
+
+  // Adds the directory `name` with permission bits `mode`, for an empty
+  // directory to be extracted; one holding files is made for them anyway.
+  pub add_dir(str name, num mode = ZIP_DIR_MODE, num modified = 0) Result<flag, Error> {
+    ZipEntry e;
+    e.name = ends_with(name, "/") ? name : format("{str}/", name);
+    e.size = 0;
+    e.compressed = 0;
+    e.method = 0;
+    e.crc = 0;
+    e.mode = mode;
+    e.modified = modified;
+    e.is_dir = true;
+    ret self._add(e, nil, 0);
+  }
+
+  // Adds the file at `path` as `name`, with permission bits `mode` and
+  // when it last changed.
+  pub add_file(str name, str path, num mode = ZIP_FILE_MODE, num level = 6) Result<flag, Error> {
+    Vec<u8> data = read_binary(path)!;
+    defer data.free();
+    num changed = modified_time(path).unwrap_or(0) / 1000000000;
+    ret self.add_bytes(name, data.data, data.len(), mode, changed, level);
+  }
+
+  // Adds every file under the directory `dir`, each named by its path
+  // within it after `prefix` and a `/` (none when `prefix` is "").
+  pub add_tree(str dir, str prefix = "", num level = 6) Result<flag, Error> {
+    if !is_dir(dir) {
+      ret err_kind(.NotFound, format("zip: no directory at {str}", dir), false);
+    }
+    Vec<str> files = walk_files(dir);
+    defer files.free();
+    for rel : files {
+      str name = equals(prefix, "") ? rel : format("{str}/{str}", prefix, rel);
+      self.add_file(name, format("{str}/{str}", dir, rel), ZIP_FILE_MODE, level)!;
+    }
+    ret .Ok(true);
+  }
+
+  // Writes the archive's directory and closes it.
+  pub finish() Result<flag, Error> {
+    num cd_offset = self.offset;
+    Vec<u8> h;
+    h.init(128);
+    defer h.free();
+    for e : self.entries {
+      h.clear();
+      Vec<u8> extra;
+      extra.init(32);
+      defer extra.free();
+      Vec<num> wide;
+      wide.init(3);
+      defer wide.free();
+      if e.size >= self._zip64_from {
+        wide.push(e.size);
+      }
+      if e.compressed >= self._zip64_from {
+        wide.push(e.compressed);
+      }
+      if e.header_offset >= self._zip64_from {
+        wide.push(e.header_offset);
+      }
+      if wide.len() > 0 {
+        _put16(&extra, 0x0001);
+        _put16(&extra, 8 * wide.len());
+        for v : wide {
+          _put64(&extra, v);
+        }
+      }
+      if e.modified > 0 {
+        _put16(&extra, 0x5455);
+        _put16(&extra, 5);
+        extra.push(1);
+        _put32(&extra, e.modified & ZIP_MAX32);
+      }
+      num dos = _dos_time(e.modified);
+      num kind = e.is_dir ? ZIP_MODE_DIR : ZIP_MODE_FILE;
+      _put32(&h, ZIP_CENTRAL);
+      _put16(&h, ZIP_MADE_BY);
+      _put16(&h, wide.len() > 0 ? 45 : 20);
+      _put16(&h, ZIP_FLAG_UTF8);
+      _put16(&h, e.method);
+      _put16(&h, dos & 0xFFFF);
+      _put16(&h, dos >> 16);
+      _put32(&h, e.crc as num);
+      _put32(&h, e.compressed >= self._zip64_from ? ZIP_MAX32 : e.compressed);
+      _put32(&h, e.size >= self._zip64_from ? ZIP_MAX32 : e.size);
+      _put16(&h, len(e.name));
+      _put16(&h, extra.len());
+      _put16(&h, 0);
+      _put16(&h, 0);
+      _put16(&h, 0);
+      _put32(&h, (((kind | (e.mode & 0xFFF)) << 16) | (e.is_dir ? 0x10 : 0)) & ZIP_MAX32);
+      _put32(&h, e.header_offset >= self._zip64_from ? ZIP_MAX32 : e.header_offset);
+      h.push_many(e.name as u8*, len(e.name));
+      h.push_many(extra.data, extra.len());
+      self._write(&h)!;
+    }
+    num cd_size = self.offset - cd_offset;
+    num count = self.entries.len();
+    h.clear();
+    if count >= ZIP_MAX16 || cd_size >= self._zip64_from || cd_offset >= self._zip64_from {
+      num end64 = self.offset;
+      _put32(&h, ZIP64_END);
+      _put64(&h, 44);
+      _put16(&h, ZIP_MADE_BY);
+      _put16(&h, 45);
+      _put32(&h, 0);
+      _put32(&h, 0);
+      _put64(&h, count);
+      _put64(&h, count);
+      _put64(&h, cd_size);
+      _put64(&h, cd_offset);
+      _put32(&h, ZIP64_LOCATOR);
+      _put32(&h, 0);
+      _put64(&h, end64);
+      _put32(&h, 1);
+    }
+    _put32(&h, ZIP_END);
+    _put16(&h, 0);
+    _put16(&h, 0);
+    _put16(&h, min(count, ZIP_MAX16));
+    _put16(&h, min(count, ZIP_MAX16));
+    _put32(&h, cd_size >= self._zip64_from ? ZIP_MAX32 : cd_size);
+    _put32(&h, cd_offset >= self._zip64_from ? ZIP_MAX32 : cd_offset);
+    _put16(&h, 0);
+    self._write(&h)!;
+    flag flushed = self.file.flush();
+    self.file.close();
+    self.entries.free();
+    if !flushed {
+      ret err_kind(.Io, "zip: could not finish writing the archive", false);
+    }
+    ret .Ok(true);
+  }
+}
+
+// `n` bytes of `f` from `offset`, or an error naming what was being read.
+fun _read_exact(File* f, num offset, num n, str what) Result<Vec<u8>, Error> {
+  Vec<u8> b;
+  b.init(max(n, 1));
+  if n > 0 && f.read_at(offset, b.data, n) != n {
+    b.free();
+    Vec<u8> none;
+    none.init(0);
+    ret err_kind(.Parse, format("zip: the archive ends inside {str}", what), none);
+  }
+  b.len = n;
+  ret .Ok(b);
+}
+
+// Opens the archive at `path` and reads its directory.
+pub fun zip_open(str path) Result<ZipReader, Error> {
+  ZipReader r;
+  r.file = try_open_read(path)!;
+  r.file_size = r.file.size();
+  r.entries.init(16);
+  let read = r._read_directory();
+  if read.is_err() {
+    r.close();
+    ret err_kind(.Parse, read.unwrap_err().message, r);
+  }
+  ret .Ok(r);
+}
+
+impl ZipReader {
+  // Finds the end record, ZIP64's too, and reads every entry it lists.
+  _read_directory() Result<flag, Error> {
+    num tail_len = min(self.file_size, 22 + ZIP_MAX16);
+    if tail_len < 22 {
+      ret err_kind(.Parse, "zip: too short to be an archive", false);
+    }
+    num tail_at = self.file_size - tail_len;
+    Vec<u8> tail = _read_exact(&self.file, tail_at, tail_len, "its end record")!;
+    defer tail.free();
+    num end = -1;
+    num i = tail_len - 22;
+    for i >= 0 {
+      if _get32(&tail.data[i]) == ZIP_END && i + 22 + _get16(&tail.data[i + 20]) == tail_len {
+        end = i;
+        break;
+      }
+      i -= 1;
+    }
+    if end < 0 {
+      ret err_kind(.Parse, "zip: no end record, so not an archive", false);
+    }
+    u8* e = &tail.data[end];
+    num count = _get16(&e[10]);
+    num cd_size = _get32(&e[12]);
+    num cd_offset = _get32(&e[16]);
+    num locator = tail_at + end - 20;
+    if locator >= 0 {
+      Vec<u8> loc = _read_exact(&self.file, locator, 20, "its ZIP64 locator")!;
+      defer loc.free();
+      if _get32(loc.data) == ZIP64_LOCATOR {
+        Vec<u8> z = _read_exact(&self.file, _get64(&loc.data[8]), 56, "its ZIP64 end record")!;
+        defer z.free();
+        if _get32(z.data) != ZIP64_END {
+          ret err_kind(.Parse, "zip: a ZIP64 locator pointing at no ZIP64 end record", false);
+        }
+        count = _get64(&z.data[32]);
+        cd_size = _get64(&z.data[40]);
+        cd_offset = _get64(&z.data[48]);
+      }
+    }
+    if cd_offset + cd_size > self.file_size {
+      ret err_kind(.Parse, "zip: a directory past the end of the archive", false);
+    }
+    Vec<u8> cd = _read_exact(&self.file, cd_offset, cd_size, "its directory")!;
+    defer cd.free();
+    num at = 0;
+    num k = 0;
+    for k < count {
+      if at + 46 > cd_size || _get32(&cd.data[at]) != ZIP_CENTRAL {
+        ret err_kind(.Parse, "zip: a damaged directory entry", false);
+      }
+      u8* c = &cd.data[at];
+      num made_by = _get16(&c[4]);
+      num method = _get16(&c[10]);
+      num time = _get16(&c[12]);
+      num date = _get16(&c[14]);
+      num name_len = _get16(&c[28]);
+      num extra_len = _get16(&c[30]);
+      num comment_len = _get16(&c[32]);
+      num external = _get32(&c[38]);
+      if at + 46 + name_len + extra_len + comment_len > cd_size {
+        ret err_kind(.Parse, "zip: a directory entry past the directory's end", false);
+      }
+      ZipEntry z;
+      z.method = method;
+      z.crc = _get32(&c[16]) as u32;
+      z.compressed = _get32(&c[20]);
+      z.size = _get32(&c[24]);
+      z.header_offset = _get32(&c[42]);
+      z.name = substr(&c[46] as str, 0, name_len);
+      z.modified = _unix_time(date, time);
+      // ZIP64 widens, in this order, whichever fields are at their most.
+      u8* x = &c[46 + name_len];
+      num xi = 0;
+      for xi + 4 <= extra_len {
+        num id = _get16(&x[xi]);
+        num size = _get16(&x[xi + 2]);
+        u8* body = &x[xi + 4];
+        if xi + 4 + size > extra_len {
+          break;
+        }
+        if id == 0x0001 {
+          num f = 0;
+          if z.size == ZIP_MAX32 && f + 8 <= size {
+            z.size = _get64(&body[f]);
+            f += 8;
+          }
+          if z.compressed == ZIP_MAX32 && f + 8 <= size {
+            z.compressed = _get64(&body[f]);
+            f += 8;
+          }
+          if z.header_offset == ZIP_MAX32 && f + 8 <= size {
+            z.header_offset = _get64(&body[f]);
+          }
+        } elif id == 0x5455 && size >= 5 && (body[0] & 1) != 0 {
+          z.modified = _get32(&body[1]);
+        }
+        xi += 4 + size;
+      }
+      num unix_mode = (external >> 16) & 0xFFFF;
+      flag from_unix = (made_by >> 8) == 3;
+      z.mode = from_unix ? unix_mode & 0xFFF : 0;
+      z.is_dir = ends_with(z.name, "/") || (external & 0x10) != 0 ||
+        (from_unix && (unix_mode & 0xF000) == ZIP_MODE_DIR);
+      self.entries.push(z);
+      at += 46 + name_len + extra_len + comment_len;
+      k += 1;
+    }
+    ret .Ok(true);
+  }
+
+  // The index of the entry named `name`, or -1.
+  pub find(str name) num {
+    num i = 0;
+    for i < self.entries.len() {
+      if equals(self.entries.get(i).name, name) {
+        ret i;
+      }
+      i += 1;
+    }
+    ret -1;
+  }
+
+  // The bytes of entry `i`, decompressed and checked against its CRC.
+  pub read(num i) Result<Vec<u8>, Error> {
+    Vec<u8> none;
+    none.init(0);
+    if i < 0 || i >= self.entries.len() {
+      ret err_kind(.Invalid, "zip: no entry at that index", none);
+    }
+    ZipEntry e = self.entries.get(i);
+    Vec<u8> h = _read_exact(&self.file, e.header_offset, 30, "a file's header")!;
+    defer h.free();
+    if _get32(h.data) != ZIP_LOCAL {
+      ret err_kind(
+        .Parse,
+        format("zip: `{str}` has no header where the directory says", e.name),
+        none
+      );
+    }
+    if (_get16(&h.data[6]) & 1) != 0 {
+      ret err_kind(.Invalid, format("zip: `{str}` is encrypted", e.name), none);
+    }
+    num data_at = e.header_offset + 30 + _get16(&h.data[26]) + _get16(&h.data[28]);
+    if data_at + e.compressed > self.file_size {
+      ret err_kind(.Parse, format("zip: `{str}` runs past the end of the archive", e.name), none);
+    }
+    Vec<u8> stored = _read_exact(&self.file, data_at, e.compressed, "a file")!;
+    Vec<u8> out;
+    if e.method == 0 {
+      out = stored;
+    } elif e.method == 8 {
+      defer stored.free();
+      out = inflate(stored.data, stored.len())!;
+    } else {
+      stored.free();
+      ret err_kind(
+        .Invalid,
+        format(
+          "zip: `{str}` is stored with method {num}, not stored or deflated",
+          e.name,
+          e.method
+        ),
+        none
+      );
+    }
+    if out.len() != e.size || crc32(0, out.data, out.len()) != e.crc {
+      out.free();
+      ret err_kind(.Parse, format("zip: `{str}` doesn't match its CRC or size", e.name), none);
+    }
+    ret .Ok(out);
+  }
+
+  // Writes every entry into the directory `dir`, making what's missing. An
+  // entry whose name would land outside `dir` is refused before anything
+  // is written.
+  pub extract(str dir) Result<flag, Error> {
+    for e : self.entries {
+      str bad = _bad_name(e.name);
+      if len(bad) > 0 {
+        ret err_kind(.Invalid, format("zip: `{str}` is {str}", e.name, bad), false);
+      }
+    }
+    make_dir_all(dir)!;
+    num i = 0;
+    for i < self.entries.len() {
+      ZipEntry e = self.entries.get(i);
+      str target = format("{str}/{str}", dir, e.name);
+      if e.is_dir {
+        make_dir_all(target)!;
+      } else {
+        make_dir_all(dirname(target))!;
+        Vec<u8> data = self.read(i)!;
+        defer data.free();
+        write_binary(target, data.data, data.len())!;
+      }
+      i += 1;
+    }
+    ret .Ok(true);
+  }
+
+  pub close() {
+    self.file.close();
+    self.entries.free();
+  }
+}
+
+// Bytes of `text`, for writing.
+fun _bytes(str text) u8* {
+  ret text as u8*;
+}
+
+test "an archive gives back every file, directory, mode and time written" {
+  str path = "fun-out/zip_test_roundtrip.zip";
+  ZipWriter w = zip_create(path).unwrap();
+  str text = "hello, hello, hello, archive";
+  w.add_bytes("docs/readme.txt", _bytes(text), len(text), ZIP_FILE_MODE, 1700000000).unwrap();
+  u8[256] every;
+  num i = 0;
+  for i < 256 {
+    every[i] = i as u8;
+    i += 1;
+  }
+  w.add_bytes("bin/tool", &every[0], 256, ZIP_DIR_MODE, 1700000001, 9).unwrap();
+  w.add_bytes("empty", nil, 0).unwrap();
+  w.add_dir("assets/later").unwrap();
+  assert w.add_bytes("../escape", _bytes(text), 1).is_err(), "expected a name leaving the archive refused";
+  assert w.add_bytes("C:/abs", _bytes(text), 1).is_err(), "expected a drive path refused";
+  w.finish().unwrap();
+
+  ZipReader r = zip_open(path).unwrap();
+  assert r.entries.len() == 4, "expected four entries";
+  num doc = r.find("docs/readme.txt");
+  assert doc >= 0 && r.entries.get(doc).method == 8, "expected the repeated text deflated";
+  assert r.entries.get(doc).modified == 1700000000, "expected the exact time kept";
+  Vec<u8> back = r.read(doc).unwrap();
+  assert back.len() == len(text) && memcmp(back.data, text as raw*, len(text)) == 0, "expected the text back";
+  back.free();
+  num tool = r.find("bin/tool");
+  assert r.entries.get(tool).mode == ZIP_DIR_MODE, "expected the program's mode kept";
+  Vec<u8> bytes = r.read(tool).unwrap();
+  assert bytes.len() == 256 && bytes.get(255) == 255, "expected every byte value back";
+  bytes.free();
+  assert r.read(r.find("empty")).unwrap().len() == 0, "expected the empty file empty";
+  assert r.entries.get(r.find("assets/later/")).is_dir, "expected the directory entry";
+  r.close();
+}
+
+test "an archive extracts into a directory, and one escaping it is refused" {
+  str path = "fun-out/zip_test_extract.zip";
+  ZipWriter w = zip_create(path).unwrap();
+  w.add_bytes("a/b/c.txt", _bytes("deep"), 4).unwrap();
+  w.add_dir("a/empty").unwrap();
+  w.finish().unwrap();
+  ZipReader r = zip_open(path).unwrap();
+  r.extract("fun-out/zip_test_out").unwrap();
+  r.close();
+  assert equals(read_to_string("fun-out/zip_test_out/a/b/c.txt"), "deep"), "expected the file extracted";
+  assert is_dir("fun-out/zip_test_out/a/empty"), "expected the empty directory made";
+
+  // The same archive with its names turned into ones that climb out.
+  Vec<u8> raw_zip = read_binary(path).unwrap();
+  num k = 0;
+  for k + 9 <= raw_zip.len() {
+    if memcmp(&raw_zip.data[k], "a/b/c.txt" as raw*, 9) == 0 {
+      memcpy(&raw_zip.data[k], "../../x.t" as raw*, 9);
+    }
+    k += 1;
+  }
+  write_binary("fun-out/zip_test_evil.zip", raw_zip.data, raw_zip.len()).unwrap();
+  raw_zip.free();
+  ZipReader evil = zip_open("fun-out/zip_test_evil.zip").unwrap();
+  let refused = evil.extract("fun-out/zip_test_evil_out");
+  evil.close();
+  assert refused.is_err() && contains(refused.unwrap_err().message, "`..`"), "expected the climbing name refused";
+  assert !exists("fun-out/x.t"), "expected nothing written outside";
+}
+
+test "ZIP64 sizes, offsets and end records are written and read" {
+  str path = "fun-out/zip_test_zip64.zip";
+  ZipWriter w = zip_create(path).unwrap();
+  w._zip64_from = 10;
+  w.add_bytes("first.txt", _bytes("0123456789abcdef"), 16, ZIP_FILE_MODE, 0, 0).unwrap();
+  w.add_bytes("second.txt", _bytes("second file, past the small limit"), 33).unwrap();
+  w.finish().unwrap();
+  ZipReader r = zip_open(path).unwrap();
+  assert r.entries.len() == 2, "expected both entries through the ZIP64 end record";
+  Vec<u8> second = r.read(r.find("second.txt")).unwrap();
+  assert second.len() == 33 && second.get(0) == 's' as u8, "expected the second file through its ZIP64 offset";
+  second.free();
+  r.close();
+}
+
+test "DOS times convert both ways, clamped to the years they hold" {
+  num packed = _dos_time(1700000000);
+  assert _unix_time(packed >> 16, packed & 0xFFFF) == 1700000000, "expected an even second to round-trip";
+  assert _dos_time(0) == (0x21 << 16), "expected times before 1980 as its first day";
+  assert equals(_bad_name("ok/name.txt"), ""), "expected a plain name allowed";
+  assert len(_bad_name("a\\b")) > 0 && len(_bad_name("/etc")) > 0, "expected backslashes and absolute paths refused";
+}
