@@ -192,6 +192,29 @@ and go-to-definition too, so both names resolve and jump straight to
 the manifest's own `name`/`version` line like any other declared
 constant would.
 
+### `TARGET_OS` and `TARGET_ARCH`
+
+Every build, with a `fun.toml` or without, also names what the program
+is built for, as two more string constants: `TARGET_OS` is `"windows"`,
+`"macos"` or `"linux"` (`"wasm"` for the browser, `"none"` for a
+freestanding build), and `TARGET_ARCH` is `"x86_64"`, `"aarch64"`, and so
+on (`"wasm32"` for the browser), following `-arch`, `[build] arch` or the
+C compiler's target when one is set. A program can name a file the way
+the system it runs on does, or label what it ships with:
+
+```fun
+use std.io;
+use std.string;
+
+fun main() {
+  str library = equals(TARGET_OS, "windows") ? "engine.dll" : "libengine.so";
+  println(format("{str} on {str}/{str}", library, TARGET_OS, TARGET_ARCH));
+}
+```
+
+A `-D TARGET_OS=...` given on the command line takes the place of the
+built-in one.
+
 ## Native code and libraries (`[build]`)
 
 A `[build]` table tells the C compiler and linker what the program needs
