@@ -3,6 +3,7 @@
 
 use server;
 use ..cli.stdlib_env;
+use ..codegen.host_arch;
 use std.io;
 use std.string;
 
@@ -38,6 +39,7 @@ fun main(str[] args) num {
   }
 
   Server s = server_new();
+  s.reads.target_arch = host_arch_name();
   // A client writes its messages to this program's standard input.
   ret s.serve(&.Stdin);
 }

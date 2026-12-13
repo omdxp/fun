@@ -56,6 +56,9 @@ fun main() num {
   // inside a real browser sandbox with no `SharedArrayBuffer`, so the
   // fork-based worker pool's own threads can never actually start.
   s.reads.imports.parallel_preload = false;
+  // What the playground compiles for.
+  s.reads.target_os = "wasm";
+  s.reads.target_arch = "wasm32";
 
   if messages_val.is_some() {
     for m : messages_val.unwrap() {

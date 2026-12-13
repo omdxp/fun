@@ -17,7 +17,6 @@ use ..parser.import_resolver;
 use ..parser.parse_state;
 use ..parser.parser;
 use ..cli.manifest;
-use ..codegen.host_arch;
 use std.map;
 use std.vec;
 use std.string;
@@ -233,12 +232,19 @@ pub compound AnalysisCache {
   // What every file the open documents import last parsed as. An edit
   // changes one file, so the rest are reused rather than read again.
   ImportCache imports;
+  // What `TARGET_OS`/`TARGET_ARCH` say in every document: this machine's
+  // OS, and its CPU once the server that owns this cache asks the system,
+  // which only a native one can.
+  str target_os;
+  str target_arch;
 }
 
 pub fun analysis_cache_new() AnalysisCache {
   AnalysisCache c;
   c.entries.init(8);
   c.imports = import_cache_new();
+  c.target_os = host_os_name();
+  c.target_arch = "";
   ret c;
 }
 
@@ -649,10 +655,10 @@ impl AnalysisCache {
   // being edited), not the language server process's own cwd, which
   // may not be the project root in every launch configuration.
   _inject_workspace_defines(Vec<Node>* nodes, str current_file) {
-    // `TARGET_OS`/`TARGET_ARCH` are in every build, manifest or not; this
-    // machine's own are what an editor shows. Declared nowhere, they're
-    // placed at the start of the file being edited.
-    Vec<Define> targets = target_defines(host_os_name(), host_arch_name());
+    // `TARGET_OS`/`TARGET_ARCH` are in every build, manifest or not, with
+    // the values this cache was given. Declared nowhere, they're placed at
+    // the start of the file being edited.
+    Vec<Define> targets = target_defines(self.target_os, self.target_arch);
     defer targets.free();
     for t : targets {
       Node tn = manifest_const_node(t.name, t.value);
