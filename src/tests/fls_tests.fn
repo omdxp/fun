@@ -21,6 +21,7 @@ use ..fls.imports;
 use ..fls.semantic_tokens;
 use ..fls.analysis;
 use ..cli.manifest;
+use ..codegen.host_arch;
 use ..fls.documents;
 use ..fls.uri;
 use ..lexer.lexer;
@@ -1026,6 +1027,7 @@ test "PACKAGE_NAME and PACKAGE_VERSION resolve as ordinary declared constants, f
 test "TARGET_OS and TARGET_ARCH resolve as constants naming this machine" {
   AnalysisCache reads = analysis_cache_new();
   defer reads.free();
+  reads.target_arch = host_arch_name();
   Document doc;
   doc.uri = "file:///targetconst.fn";
   doc.path = "targetconst.fn";
@@ -1037,7 +1039,8 @@ test "TARGET_OS and TARGET_ARCH resolve as constants naming this machine" {
   str os_hover = hover(&reads, doc, 1, 12);
   assert contains(os_hover, `const str TARGET_OS = \"`) && contains(os_hover, host_os_name()), os_hover;
   str arch_hover = hover(&reads, doc, 2, 12);
-  assert contains(arch_hover, `const str TARGET_ARCH = \"`), arch_hover;
+  assert contains(arch_hover, `const str TARGET_ARCH = \"`) &&
+    contains(arch_hover, host_arch_name()), arch_hover;
 }
 
 test "go-to-definition on PACKAGE_NAME/PACKAGE_VERSION jumps to a real, openable fun.toml URI" {
