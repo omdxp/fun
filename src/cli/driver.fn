@@ -719,6 +719,26 @@ pub fun target_arch_name() str {
   ret host_arch_name();
 }
 
+// The OS the program is built for: none on bare metal, the browser's for
+// an emscripten build, else this machine's own.
+pub fun target_os_name() str {
+  if is_freestanding_build() {
+    ret "none";
+  }
+  if compiler_is_emscripten(_resolve_c_compiler_cached()) {
+    ret "wasm";
+  }
+  ret host_os_name();
+}
+
+// `target_arch_name`, or `wasm32` for an emscripten build.
+fun _target_arch_for_defines() str {
+  if !is_freestanding_build() && compiler_is_emscripten(_resolve_c_compiler_cached()) {
+    ret "wasm32";
+  }
+  ret target_arch_name();
+}
+
 // The architecture a target triple's first component names
 // (`x86_64-unknown-none-elf` is `x86_64`).
 fun _arch_of_triple(str triple) str {
@@ -3522,16 +3542,28 @@ pub fun init_project(str kind) num {
   ret 0;
 }
 
-// The full set of build-time constants a program compiles with: this
-// workspace's own `PACKAGE_NAME`/`PACKAGE_VERSION` when a `fun.toml`
-// exists here, plus whatever `-D name=value` the caller supplied
-// directly. Shared so every entry point (a plain compile, `-test`,
+// The full set of build-time constants a program compiles with: the
+// `TARGET_OS` and `TARGET_ARCH` it's built for, this workspace's own
+// `PACKAGE_NAME`/`PACKAGE_VERSION` when a `fun.toml` exists here, plus
+// whatever `-D name=value` the caller supplied directly, which wins over
+// a constant of the same name. Shared so every entry point (a plain compile, `-test`,
 // `-fuzz`, and both directory-suite forms) offers the same constants,
 // rather than each seeing only its own half: the plain compile path
 // only ever saw `-D`, `-test`/`-fuzz` only ever saw the manifest's own.
 pub fun resolved_defines(Vec<Define>* extra) Vec<Define> {
   Vec<Define> out;
-  out.init(extra.len + 2);
+  out.init(extra.len + 4);
+  let targets = target_defines(target_os_name(), _target_arch_for_defines());
+  for t : targets {
+    flag overridden = false;
+    for e : *extra {
+      overridden = overridden || equals(e.name, t.name);
+    }
+    if !overridden {
+      out.push(t);
+    }
+  }
+  targets.free();
   if exists("fun.toml") {
     let loaded = load_manifest();
     if loaded.is_ok() {
@@ -6403,6 +6435,59 @@ test "an MSVC compile builds its strings as UTF-8" {
   }
   assert utf8, "expected /utf-8 passed to cl";
   assert contains(MSVC_BASE_FLAGS, "/utf-8"), "expected /utf-8 in the batch-file flags too";
+}
+
+test "a build's constants name what it's built for, unless a -D says otherwise" {
+  Vec<Define> none;
+  none.init(0);
+  defer none.free();
+  Vec<Define> plain = resolved_defines(&none);
+  defer plain.free();
+  flag os = false;
+  flag cpu = false;
+  for d : plain {
+    os = os || (equals(d.name, "TARGET_OS") && equals(d.value, target_os_name()));
+    cpu = cpu || (equals(d.name, "TARGET_ARCH") && len(d.value) > 0);
+  }
+  assert os && cpu, "expected TARGET_OS and TARGET_ARCH";
+  Vec<Define> given;
+  given.init(1);
+  defer given.free();
+  given.push(Define{name = "TARGET_OS", value = "plan9"});
+  Vec<Define> chosen = resolved_defines(&given);
+  defer chosen.free();
+  num count = 0;
+  for d : chosen {
+    if equals(d.name, "TARGET_OS") {
+      count += 1;
+      assert equals(d.value, "plan9"), "expected the -D value to win";
+    }
+  }
+  assert count == 1, "expected TARGET_OS once";
+}
+
+test "a program reads the OS and CPU it's built for as constants" {
+  make_dir_all("fun-out/driver_test_target");
+  str path = "fun-out/driver_test_target/target.fn";
+  write_string(
+    path,
+    `use std.io;
+    `fun main() {
+    `  println(format("{str} {str}", TARGET_OS, TARGET_ARCH));
+    `}
+    ``
+  );
+  Vec<Define> none;
+  none.init(0);
+  defer none.free();
+  Vec<Define> defines = resolved_defines(&none);
+  defer defines.free();
+  str c_path = "fun-out/driver_test_target/target.c";
+  let lowered = compile_to_c(path, c_path, &defines, false);
+  assert lowered.is_ok(), lowered.is_err() ? lowered.unwrap_err() : "";
+  str c = read_to_string(c_path);
+  defer free(c);
+  assert contains(c, format("\"{str}\"", target_os_name())), "expected the OS's name in the program";
 }
 
 test "an MSVC link takes the application manifest and makes no other" {

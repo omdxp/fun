@@ -11,8 +11,22 @@ use std.sys;
 use std.string;
 use std.vec;
 use std.runtime_backend;
+use std.atomic;
+
+// Read once: asking `uname` spawns a process, and the language server asks
+// on every analysis.
+Once _host_arch_loaded;
+str _host_arch = "";
 
 pub fun host_arch_name() str {
+  if _host_arch_loaded.begin() {
+    _host_arch = _probe_host_arch();
+    _host_arch_loaded.finish();
+  }
+  ret _host_arch;
+}
+
+fun _probe_host_arch() str {
   if runtime_backend_is_windows() {
     str env_arch = env_or("PROCESSOR_ARCHITECTURE", "");
     ret _normalize_arch(env_arch);
