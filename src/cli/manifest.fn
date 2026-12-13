@@ -1100,6 +1100,24 @@ pub fun manifest_defines(Manifest* m) Vec<Define> {
   ret out;
 }
 
+// The constants every program is built with that say what it's built for:
+// `TARGET_OS` ("windows", "macos", "linux", "wasm" in a browser, "none"
+// on bare metal, or "" for another) and `TARGET_ARCH` ("x86_64",
+// "aarch64", "wasm32", ...).
+pub fun target_defines(str os, str cpu) Vec<Define> {
+  Vec<Define> out;
+  out.init(2);
+  Define target_os;
+  target_os.name = "TARGET_OS";
+  target_os.value = os;
+  out.push(target_os);
+  Define target_arch;
+  target_arch.name = "TARGET_ARCH";
+  target_arch.value = cpu;
+  out.push(target_arch);
+  ret out;
+}
+
 // The 1-based line of the first `<key> = ...` found inside `[section]`
 // in raw manifest `text`, or 0 (never a real line) when the section or
 // key isn't present. Used by fls to point PACKAGE_NAME/PACKAGE_VERSION's

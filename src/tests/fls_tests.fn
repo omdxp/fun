@@ -20,6 +20,7 @@ use ..fls.call_hierarchy;
 use ..fls.imports;
 use ..fls.semantic_tokens;
 use ..fls.analysis;
+use ..cli.manifest;
 use ..fls.documents;
 use ..fls.uri;
 use ..lexer.lexer;
@@ -1020,6 +1021,23 @@ test "PACKAGE_NAME and PACKAGE_VERSION resolve as ordinary declared constants, f
   assert contains(name_hover, `const str PACKAGE_NAME = \"`), "expected PACKAGE_NAME to resolve as a declared string constant";
   str version_hover = hover(&reads, doc, 2, 12);
   assert contains(version_hover, `const str PACKAGE_VERSION = \"`), "expected PACKAGE_VERSION to resolve as a declared string constant";
+}
+
+test "TARGET_OS and TARGET_ARCH resolve as constants naming this machine" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///targetconst.fn";
+  doc.path = "targetconst.fn";
+  doc.text = `fun main() {
+  `  println(TARGET_OS);
+  `  println(TARGET_ARCH);
+  `}`;
+  doc.version = 1;
+  str os_hover = hover(&reads, doc, 1, 12);
+  assert contains(os_hover, `const str TARGET_OS = \"`) && contains(os_hover, host_os_name()), os_hover;
+  str arch_hover = hover(&reads, doc, 2, 12);
+  assert contains(arch_hover, `const str TARGET_ARCH = \"`), arch_hover;
 }
 
 test "go-to-definition on PACKAGE_NAME/PACKAGE_VERSION jumps to a real, openable fun.toml URI" {
