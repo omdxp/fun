@@ -4342,3 +4342,32 @@ test "a shape's method takes an enum declared after it, passed as a bare variant
   );
   assert contains(out, "10"), out;
 }
+
+test "a function named like a socket call compiles where the headers declare one anyway" {
+  str src = `use std.io;
+  `
+  `fun listen(num x) num {
+  `  ret x + 1;
+  `}
+  `
+  `pub fun send(str s) num {
+  `  ret len(s);
+  `}
+  `
+  `fun main() num {
+  `  println_fmt("{num}", listen(1) + send("abc"));
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "socket_named_functions",
+    "a function named like a socket call compiles where the headers declare one anyway"
+  );
+  assert contains(out, "5"), out;
+  str msvc_out = run_source_forcing_msvc(
+    src,
+    "socket_named_functions_msvc",
+    "a function named like a socket call, MSVC mode"
+  );
+  assert contains(msvc_out, "5"), msvc_out;
+}
