@@ -189,6 +189,29 @@ impl StringBuilder {
     self.total_len = self.total_len + 1;
   }
 
+  // Appends codepoint `c` encoded as UTF-8, or U+FFFD, the replacement
+  // character, for a value that is no codepoint.
+  pub append_codepoint(num c) {
+    if c < 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF) {
+      c = 0xFFFD;
+    }
+    if c < 0x80 {
+      self.append_char(c as chr);
+      ret;
+    }
+    if c < 0x800 {
+      self.append_char((0xC0 | (c >> 6)) as chr);
+    } elif c < 0x10000 {
+      self.append_char((0xE0 | (c >> 12)) as chr);
+      self.append_char((0x80 | ((c >> 6) & 0x3F)) as chr);
+    } else {
+      self.append_char((0xF0 | (c >> 18)) as chr);
+      self.append_char((0x80 | ((c >> 12) & 0x3F)) as chr);
+      self.append_char((0x80 | ((c >> 6) & 0x3F)) as chr);
+    }
+    self.append_char((0x80 | (c & 0x3F)) as chr);
+  }
+
   // Appends a number as decimal digits.
   pub append_num(num n) {
     let s = format_num(n);
@@ -212,6 +235,14 @@ impl StringBuilder {
   // Empties the builder while keeping its buffer's current capacity.
   pub clear() {
     self.total_len = 0;
+  }
+
+  // Keeps only the first `n` bytes, keeping the buffer; does nothing when
+  // there are no more than `n`.
+  pub truncate(num n) {
+    if n >= 0 && n < self.total_len {
+      self.total_len = n;
+    }
   }
 
   // Frees the builder's own buffer and resets it.
@@ -1177,6 +1208,22 @@ pub fun utf8_decode(str s, num at, num* next) num {
   ret c;
 }
 
+// The byte where the codepoint ending just before byte `at` of `s`
+// starts, stepping back over its continuation bytes; 0 at the start. What
+// deleting the character before a cursor needs.
+pub fun utf8_prev(str s, num at) num {
+  if at <= 0 {
+    ret 0;
+  }
+  num i = at - 1;
+  num back = 0;
+  for i > 0 && back < 3 && (s[i] as num & 0xC0) == 0x80 {
+    i -= 1;
+    back += 1;
+  }
+  ret i;
+}
+
 // How many UTF-16 code units a codepoint encoded in `seq_len` UTF-8
 // bytes takes: one for anything in the Basic Multilingual Plane (every
 // codepoint up to U+FFFF fits in at most 3 UTF-8 bytes), two (a
@@ -1293,4 +1340,36 @@ test "utf8_decode reads codepoints of every length and stands in for bad bytes" 
   assert utf8_decode("\xC3", 0, &after) == 0xFFFD && after == 1, "expected a cut-off sequence replaced";
   assert utf8_decode("\xC0\x80", 0, &after) == 0xFFFD && after == 1, "expected an overlong form replaced";
   assert utf8_decode("\x80", 0, &after) == 0xFFFD && after == 1, "expected a stray continuation replaced";
+}
+
+test "append_codepoint encodes every length, and utf8_prev steps back over each" {
+  StringBuilder b = string_builder_init(16);
+  b.append_codepoint(0x41);
+  b.append_codepoint(0xE9);
+  b.append_codepoint(0x2014);
+  b.append_codepoint(0x1F600);
+  b.append_codepoint(0xD800);
+  str s = b.build();
+  defer free(s);
+  assert equals(s, "A\u00e9\u2014\U0001F600\uFFFD"), "expected each codepoint encoded, and a surrogate replaced";
+  num at = len(s);
+  Vec<num> starts;
+  starts.init(5);
+  defer starts.free();
+  for at > 0 {
+    at = utf8_prev(s, at);
+    starts.push(at);
+  }
+  assert starts.len == 5 && starts.get(0) == 10 && starts.get(1) == 6, "expected the last two characters' starts";
+  assert starts.get(2) == 3 && starts.get(3) == 1 && starts.get(4) == 0, "expected the first three characters' starts";
+}
+
+test "truncate keeps the first bytes and ignores a length past the end" {
+  StringBuilder b = string_builder_init(8);
+  b.append("caf\u00e9");
+  b.truncate(utf8_prev("caf\u00e9", 5));
+  b.truncate(40);
+  str s = b.build();
+  defer free(s);
+  assert equals(s, "caf"), "expected the last character cut";
 }
