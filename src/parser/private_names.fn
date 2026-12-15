@@ -15,24 +15,28 @@ use std.path;
 use std.io;
 
 // One top-level declaration: what it's called, which file declares it,
-// whether that's a type, and whether it's public.
+// whether that's a type, whether it's public, and whether it binds an
+// existing C symbol, which keeps its spelling.
 compound TopDecl {
   str name;
   str file;
   flag is_type;
   flag is_public;
+  flag binding;
 }
 
 // The name a top-level node declares, if it declares one that can collide.
-fun declared_name(Node* n, flag* is_type) Option<str> {
+// A bodyless function binds the C symbol of that name, so `binding` is
+// set: it is never renamed, but a private name elsewhere spelled the same
+// still has to make way for it.
+fun declared_name(Node* n, flag* is_type, flag* binding) Option<str> {
   fit n.kind {
     .Function(f) -> {
-      // A bodyless function names an existing C symbol, which must keep
-      // its spelling; codegen handles that clash itself.
-      if !f.has_name || !f.has_body {
+      if !f.has_name {
         ret .None;
       }
       *is_type = false;
+      *binding = !f.has_body;
       ret .Some(f.name);
     }
     .Compound(c) -> {
@@ -102,7 +106,8 @@ pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
   defer decls.free();
   for n : *nodes {
     flag is_type = false;
-    let name = declared_name(&n, &is_type);
+    flag binding = false;
+    let name = declared_name(&n, &is_type, &binding);
     if name.is_none() || !n.has_pos {
       continue;
     }
@@ -111,7 +116,8 @@ pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
         name = name.unwrap(),
         file = n.pos.filename,
         is_type = is_type,
-        is_public = n.flags.is_public
+        is_public = n.flags.is_public,
+        binding = binding
       }
     );
   }
@@ -125,7 +131,7 @@ pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
   for i < decls.len() {
     TopDecl d = decls.get(i);
     i += 1;
-    if d.is_public {
+    if d.is_public || d.binding {
       continue;
     }
     // Only a name some other file also declares needs separating.
@@ -142,7 +148,7 @@ pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
     if equals(d.file, entry_file) {
       flag public_elsewhere = false;
       for other : decls {
-        if equals(other.name, d.name) && other.is_public {
+        if equals(other.name, d.name) && (other.is_public || other.binding) {
           public_elsewhere = true;
           break;
         }

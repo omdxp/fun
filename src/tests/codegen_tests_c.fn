@@ -4281,3 +4281,25 @@ test "a method changes a field reached through a pointer a call gives back, not 
   );
   assert contains(out, "2 6"), out;
 }
+
+test "a private function spelled like a C binding another file uses keeps both working" {
+  str src = `use std.io;
+  `use std.net;
+  `
+  `fun listen(num x) num {
+  `  ret x + 1;
+  `}
+  `
+  `fun main() num {
+  `  num fd = tcp_listen(0);
+  `  println_fmt("{num} {num}", listen(41), fd >= 0 ? 1 : 0);
+  `  tcp_close(fd);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "private_listen_beside_binding",
+    "a private function spelled like a C binding another file uses keeps both working"
+  );
+  assert contains(out, "42 1"), out;
+}
