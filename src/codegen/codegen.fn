@@ -1177,6 +1177,39 @@ fun collect_c_shadow_names(Vec<Node> nodes, flag test_mode, flag fuzz_mode) Vec<
   ret out;
 }
 
+// The names the program declares at the top level as consts, globals and
+// types, other than C's own in `std/c/*`, in the order declared. Each one
+// is renamed in C past every header (see `transpile`), since a platform
+// header may declare the same plain name, as windows.h does `SIZE`.
+fun collect_header_safe_names(Vec<Node> nodes) Vec<str> {
+  Vec<str> out;
+  out.init(16);
+  Set<str> seen = set_init<str>("", 64);
+  defer seen.free();
+  for n : nodes {
+    if node_is_std_c_binding(n) {
+      continue;
+    }
+    str name = "";
+    fit n.kind {
+      .Variable(v) -> {
+        if !v.is_destructure {
+          name = v.name;
+        }
+      }
+      .Compound(c) -> { name = c.name; }
+      .Enum(e) -> { name = e.name; }
+      .Shape(sh) -> { name = sh.name; }
+      _ -> {}
+    }
+    if len(name) > 0 && !seen.has(name) {
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  ret out;
+}
+
 // Shifts a tracked buffer position right by `splice_len` if it falls at
 // or after `splice_at`, to account for text just spliced in there.
 fun adjust_pos_after_splice(Option<num> pos, num splice_at, num splice_len) Option<num> {
@@ -24892,6 +24925,18 @@ impl Codegen {
       `#endif
       ``
     );
+    // Platform headers declare plain names of their own as types, macros
+    // and globals (windows.h's `SIZE`, `POINT` and `ERROR`, for three), too
+    // many to list. Each top-level const, global and type the program
+    // declares is renamed for the rest of the file instead, so one spelled
+    // like any of them still compiles.
+    Vec<str> safe_names = collect_header_safe_names(nodes);
+    defer safe_names.free();
+    for name : safe_names {
+      str rename = format("#undef {str}\n#define {str} __fun_{str}\n", name, name, name);
+      self.state.write(rename);
+      free(rename);
+    }
     self.register_function_signatures(nodes);
     self.register_top_level_consts(nodes);
     // Registers every shape's declaration, pure bookkeeping with no C
@@ -30141,6 +30186,10 @@ test "pub transpile hoists a generic compound's monomorphized typedef BEFORE ano
     `#undef min
     `#undef max
     `#endif
+    `#undef Box
+    `#define Box __fun_Box
+    `#undef Outer
+    `#define Outer __fun_Outer
     `typedef struct Outer Outer;
     `typedef struct Box__num {
     `  int64_t value;

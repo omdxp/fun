@@ -5086,6 +5086,31 @@ test "words windows.h defines as macros stay plain identifiers" {
   assert contains(out, "21"), format("expected the names added, got: {str}", out);
 }
 
+test "top-level names a platform header declares too still compile" {
+  str src = `use std.io;
+  `
+  `const f32 SIZE = 3;
+  `num ERROR = 4;
+  `
+  `compound POINT {
+  `  num x;
+  `}
+  `
+  `fun main() num {
+  `  POINT p = POINT{x = 5};
+  `  println_fmt("{num}", (SIZE as num) + ERROR + p.x);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "header_named_globals", "top-level names windows.h declares");
+  assert contains(out, "12"), format("expected the names added, got: {str}", out);
+  str msvc_out = run_source_forcing_msvc(
+    src,
+    "header_named_globals_msvc",
+    "top-level names windows.h declares, MSVC mode"
+  );
+  assert contains(msvc_out, "12"), format("expected 12 in MSVC mode, got: {str}", msvc_out);
+}
+
 test "a let holding a plain function is a function pointer, MSVC mode included" {
   str src = `use std.io;
   `
