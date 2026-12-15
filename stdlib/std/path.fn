@@ -1,4 +1,5 @@
-// Path helpers.
+// Path helpers. Every function that gives back a string gives a new one,
+// the caller's to free.
 
 use std.c.mem;
 use std.string;
@@ -110,17 +111,19 @@ pub fun try_path_join(str a, str b) Result<str, Error> {
 // Joins multiple path segments in order.
 pub fun path_join_many(Vec<str>* parts) str {
   if parts.len() == 0 {
-    ret "";
+    ret substr("", 0, 0);
   }
-  let out = parts.get(0);
+  str out = substr(parts.get(0), 0, len(parts.get(0)));
   num i = 1;
   for i < parts.len() {
-    out = path_join(out, parts.get(i));
+    str joined = path_join(out, parts.get(i));
+    free(out);
     // A failed allocation in path_join yields nil; feeding it back in would
     // deref a null pointer on the next len() call. Stop and propagate nil.
-    if out == nil {
+    if joined == nil {
       ret nil;
     }
+    out = joined;
     i = i + 1;
   }
   ret out;
@@ -154,7 +157,7 @@ pub fun is_abs(str path) flag {
 pub fun basename(str path) str {
   let path_len = len(path);
   if path_len == 0 {
-    ret path;
+    ret substr(path, 0, 0);
   }
   num i = path_len;
   num last = -1;
@@ -212,32 +215,27 @@ pub fun extname(str path) str {
     }
     i = i - 1;
   }
-  if last_dot == -1 {
-    ret "";
-  }
-  if last_slash != -1 && last_dot < last_slash {
-    ret "";
+  if last_dot == -1 || (last_slash != -1 && last_dot < last_slash) {
+    ret substr(path, 0, 0);
   }
   ret substr(path, last_dot, path_len - last_dot);
 }
 
 // Strips the extension from a path.
 pub fun strip_ext(str path) str {
-  let ext = extname(path);
-  if len(ext) == 0 {
-    ret substr(path, 0, len(path));
-  }
-  let plen = len(path);
-  let elen = len(ext);
-  ret substr(path, 0, plen - elen);
+  str ext = extname(path);
+  num elen = len(ext);
+  free(ext);
+  ret substr(path, 0, len(path) - elen);
 }
 
 // Changes or adds an extension (`new_ext` with or without a leading dot).
 pub fun change_ext(str path, str new_ext) str {
-  let base = strip_ext(path);
+  str base = strip_ext(path);
   if len(new_ext) == 0 {
     ret base;
   }
+  defer free(base);
   let base_len = len(base);
   let ext_len = len(new_ext);
   let has_dot = new_ext[0] == '.';
@@ -405,4 +403,46 @@ test "glob_match covers the .gitignore dialect" {
   assert glob_match("\\*lit", "*lit") && !glob_match("\\*lit", "xlit"), "expected an escaped star to be literal";
   assert glob_match("node_modules", "node_modules") &&
     !glob_match("node_modules", "node_modules2"), "expected a plain name to match exactly";
+}
+
+test "every path helper gives back a new string, the empty and single cases included" {
+  str base_empty = basename("");
+  str base = basename("a/b.txt");
+  str dir = dirname("");
+  str ext_none = extname("a/b");
+  str ext_dir = extname("a.d/b");
+  str ext = extname("a/b.txt");
+  str bare = strip_ext("a/b");
+  str stripped = strip_ext("a/b.txt");
+  str changed = change_ext("a/b.txt", "md");
+  str kept = change_ext("a/b.txt", "");
+  Vec<str> none;
+  none.init(0);
+  defer none.free();
+  Vec<str> one;
+  one.init(1);
+  defer one.free();
+  str only = "solo";
+  one.push(only);
+  Vec<str> three;
+  three.init(3);
+  defer three.free();
+  three.push("a");
+  three.push("b");
+  three.push("c.txt");
+  str joined_none = path_join_many(&none);
+  str joined_one = path_join_many(&one);
+  str joined = path_join_many(&three);
+  assert equals(base_empty, "") && equals(base, "b.txt") && equals(dir, ""), "expected the names";
+  assert equals(ext_none, "") && equals(ext_dir, "") && equals(ext, ".txt"), "expected the extensions";
+  assert equals(bare, "a/b") && equals(stripped, "a/b") && equals(changed, "a/b.md") &&
+    equals(kept, "a/b"), "expected the stems";
+  assert equals(joined_none, "") && equals(joined_one, "solo") &&
+    (joined_one as raw*) != (only as raw*) &&
+    equals(joined, "a/b/c.txt"), "expected the joins, each a copy";
+  // Each is freed: a literal or a caller's own string handed back would
+  // not survive this.
+  for s : [base_empty, base, dir, ext_none, ext_dir, ext, bare, stripped, changed, kept, joined_none, joined_one, joined] {
+    free(s);
+  }
 }
