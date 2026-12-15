@@ -4397,3 +4397,47 @@ test "a decimal literal beside an f32 is an f32, so it compares equal to one" {
   );
   assert contains(msvc_out, "true"), msvc_out;
 }
+
+test "addresses taken into a let, an array literal or a loop are pointers through which fields are read" {
+  str src = `use std.io;
+  `
+  `compound Buf {
+  `  num size;
+  `}
+  `
+  `compound Holder {
+  `  Buf a;
+  `  Buf b;
+  `}
+  `
+  `impl Holder {
+  `  total() num {
+  `    num sum = 0;
+  `    for p : [&self.a, &self.b] {
+  `      sum += p.size;
+  `    }
+  `    ret sum;
+  `  }
+  `}
+  `
+  `fun main() num {
+  `  Holder h = Holder{a = Buf{size = 2}, b = Buf{size = 3}};
+  `  Buf x = Buf{size = 4};
+  `  Buf y = Buf{size = 5};
+  `  let one = &x;
+  `  let both = [&x, &y];
+  `  Buf*[2] declared = [&y, &x];
+  `  num walked = 0;
+  `  for q : declared {
+  `    walked += q.size;
+  `  }
+  `  println_fmt("{num} {num} {num} {num}", h.total(), one.size, both[0].size + both[1].size, walked);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "addresses_as_pointers",
+    "addresses taken into a let, an array literal or a loop"
+  );
+  assert contains(out, "5 4 9 9"), out;
+}
