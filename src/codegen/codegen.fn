@@ -1110,10 +1110,6 @@ fun node_is_std_c_binding(Node n) flag {
   ret contains(n.pos.filename, "/std/c/") || contains(n.pos.filename, "\\std\\c\\");
 }
 
-// Collects every program-defined function whose name also names a C
-// binding declared in `std/c/*`, such as `std/log.fn`'s `log` against
-// libc's `log(double)`. Such a function is emitted under a
-// `__fun_shadow__` prefix so the C declaration stays usable.
 // True for a name the C compiler treats as a library builtin even when no
 // declaration of it is in scope, so a program function of the same name (a
 // logging `log(level, msg)`, say) is a redeclaration with a different type
@@ -1130,6 +1126,25 @@ fun is_c_library_builtin_name(str name) flag {
   }
 }
 
+// True for a socket function the runtime's headers declare on some
+// system whatever the program imports (winsock2.h on Windows), so a
+// program function of the same name would clash with it there and not
+// elsewhere.
+fun is_c_socket_header_name(str name) flag {
+  fit name {
+    "accept", "bind", "connect", "listen", "recv", "recvfrom", "send", "sendto", "socket",
+    "select", "shutdown", "getsockopt", "setsockopt", "getsockname", "getpeername" -> { ret true; }
+    "getaddrinfo", "freeaddrinfo", "gethostbyname", "gethostname", "inet_addr", "inet_ntoa",
+    "htons", "htonl", "ntohs", "ntohl", "closesocket", "ioctlsocket" -> { ret true; }
+    _ -> { ret false; }
+  }
+}
+
+// Collects every program-defined function whose name also names a C
+// binding declared in `std/c/*`, such as `std/log.fn`'s `log` against
+// libc's `log(double)`, or a math builtin or socket function the
+// headers declare. Such a function is emitted under a
+// `__fun_shadow__` prefix so the C declaration stays usable.
 fun collect_c_shadow_names(Vec<Node> nodes, flag test_mode, flag fuzz_mode) Vec<str> {
   Vec<str> binding_names;
   binding_names.init(0);
@@ -1166,7 +1181,8 @@ fun collect_c_shadow_names(Vec<Node> nodes, flag test_mode, flag fuzz_mode) Vec<
           }
           continue;
         }
-        if (binding_names.contains(f2.name) || is_c_library_builtin_name(f2.name)) &&
+        if (binding_names.contains(f2.name) || is_c_library_builtin_name(f2.name) ||
+          is_c_socket_header_name(f2.name)) &&
           !out.contains(f2.name) {
           out.push(f2.name);
         }
