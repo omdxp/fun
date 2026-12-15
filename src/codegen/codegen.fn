@@ -15366,7 +15366,9 @@ impl Codegen {
     Option<DataType> raw_arr_dt = .None;
     if arr_dtype.is_some() {
       let arr_dt = arr_dtype.unwrap();
-      if arr_dt.is_array && arr_dt.pointer_depth == 0 {
+      // An array's pointer depth is its elements' (`Buf*[2]`): an array of
+      // pointers is walked like any other.
+      if arr_dt.is_array {
         is_raw_array = true;
         // The element's own spelling, so a tuple or generic instantiation
         // element gets its real C type rather than a bare name.
@@ -15652,7 +15654,9 @@ impl Codegen {
       item_dt.is_array = element_depth > 0;
       let item_name_opt = self.resolve_type_name(item_dt);
       if item_name_opt.is_some() {
-        self.record_local_typed(fi.item_name, item_name_opt.unwrap(), false, item_dt);
+        // An element of an array of pointers is itself one.
+        flag item_is_pointer = element_depth == 0 && dtype_is_pointer(item_dt);
+        self.record_local_typed(fi.item_name, item_name_opt.unwrap(), item_is_pointer, item_dt);
       }
       if element_depth > 0 {
         self.record_local_multidim(fi.item_name, len_root, len_offset + 1);
@@ -20325,7 +20329,8 @@ impl Codegen {
       // `for x : arr` would reject it as an unrecognized iterable.
       .Bracket(_) -> {
         // An element with structure of its own (a tuple) keeps it, so a
-        // later loop can still destructure it.
+        // later loop can still destructure it, and so does a pointer
+        // (`[&a, &b]`), so what it points at can be reached through it.
         Node* leaf = val;
         for true {
           fit leaf.kind {
@@ -20343,7 +20348,7 @@ impl Codegen {
           }
         }
         let leaf_dt = self.infer_let_expr_type(leaf);
-        if leaf_dt.is_some() && leaf_dt.unwrap().is_tuple {
+        if leaf_dt.is_some() && (leaf_dt.unwrap().is_tuple || leaf_dt.unwrap().pointer_depth > 0) {
           DataType tdt = leaf_dt.unwrap();
           tdt.is_array = true;
           tdt.flags.is_array = true;
@@ -20874,6 +20879,17 @@ impl Codegen {
             ret .None;
           }
           ret .Some(*prop_dt.generic_args.get(0));
+        }
+        // `let p = &x;`: a pointer to whatever `x` is.
+        if !u.is_left_operanded_unary && equals(u.op, "&") {
+          let pointee = self.infer_let_expr_type(u.operand);
+          if pointee.is_none() {
+            ret .None;
+          }
+          DataType addressed = pointee.unwrap();
+          addressed.pointer_depth = addressed.pointer_depth + 1;
+          addressed.flags.is_pointer = true;
+          ret .Some(addressed);
         }
         if !equals(u.op, "*") || u.is_left_operanded_unary || !u.has_indirection ||
           u.indirection_depth != 1 {
