@@ -4303,3 +4303,42 @@ test "a private function spelled like a C binding another file uses keeps both w
   );
   assert contains(out, "42 1"), out;
 }
+
+test "a shape's method takes an enum declared after it, passed as a bare variant" {
+  str src = `use std.io;
+  `
+  `shape Input {
+  `  down(Key k) flag;
+  `}
+  `
+  `enum Key {
+  `  A = 65,
+  `  B = 66,
+  `}
+  `
+  `compound Pad {
+  `  num held;
+  `}
+  `
+  `impl Pad as Input {
+  `  pub down(Key k) flag {
+  `    ret (k as num) == self.held;
+  `  }
+  `}
+  `
+  `fun ask(Input i) num {
+  `  ret (i.down(.A) ? 1 : 0) + (i.down(.B) ? 10 : 0);
+  `}
+  `
+  `fun main() num {
+  `  Pad p = Pad{held = 66};
+  `  println_fmt("{num}", ask(&p));
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "shape_enum_param",
+    "a shape's method takes an enum declared after it, passed as a bare variant"
+  );
+  assert contains(out, "10"), out;
+}
