@@ -218,6 +218,9 @@ pub compound Codegen {
   // ());` both have nothing else anywhere to infer `T` from. `.None`
   // outside either of those two positions.
   Option<DataType> expected_let_dt;
+  // Set while a decimal literal is emitted beside an `f32`, so it is one
+  // too: `x == 0.6` compares the `f32` 0.6 `x` holds, not the double.
+  flag literal_as_f32;
   // The enum a bare `.Variant`/`.Variant(x)` shorthand resolves against,
   // standing in for "the expected type from context." Empty when nothing
   // in the enclosing statement provides one; scoped to the statement's
@@ -899,6 +902,7 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.current_fn_rtype_dt = .None;
   g.expected_let_dt = .None;
   g.expected_enum_type = "";
+  g.literal_as_f32 = false;
   g.expected_compound_type = "";
   g.has_expected_tuple_type = false;
   g.expected_tuple_type = dtype_new();
@@ -1395,6 +1399,30 @@ pub fun c_int_literal(num n) str {
 }
 
 // True for an integer literal, parenthesized or not.
+// True for a decimal literal, negated or in parentheses or not.
+fun _is_dec_literal_node(Node* n) flag {
+  fit n.kind {
+    .Number(d) -> {
+      fit d {
+        .Dec(_) -> { ret true; }
+        _ -> { ret false; }
+      }
+    }
+    .ExpressionParenthesis(inner) -> { ret _is_dec_literal_node(inner); }
+    .Unary(u) -> { ret equals(u.op, "-") && _is_dec_literal_node(u.operand); }
+    _ -> { ret false; }
+  }
+}
+
+// True for an operator whose two sides C brings to one type first, so a
+// decimal literal beside an `f32` would make it a double.
+fun _is_arith_or_compare_op(str op) flag {
+  fit op {
+    "+", "-", "*", "/", "==", "!=", "<", "<=", ">", ">=", "+=", "-=", "*=", "/=" -> { ret true; }
+    _ -> { ret false; }
+  }
+}
+
 fun _is_int_literal_node(Node* n) flag {
   fit n.kind {
     .Number(d) -> {
@@ -7185,6 +7213,12 @@ impl Codegen {
             ret .None;
           }
           .Dec(d) -> {
+            if self.literal_as_f32 {
+              self.state.write("((float)");
+              self.state.write(format_dec_exact(d));
+              self.state.write(")");
+              ret .None;
+            }
             self.state.write(format_dec_exact(d));
             ret .None;
           }
@@ -8041,7 +8075,19 @@ impl Codegen {
         if widen_left {
           self.state.write("(int64_t)");
         }
+        // A decimal literal beside an `f32` is an `f32` too.
+        flag left_f32_literal = false;
+        flag right_f32_literal = false;
+        if e.has_left && e.has_right && _is_arith_or_compare_op(e.op) {
+          if _is_dec_literal_node(e.right) && self.is_f32_value(e.left) {
+            right_f32_literal = true;
+          } elif _is_dec_literal_node(e.left) && self.is_f32_value(e.right) {
+            left_f32_literal = true;
+          }
+        }
+        self.literal_as_f32 = left_f32_literal;
         let lerr = self.emit_expr(*e.left);
+        self.literal_as_f32 = false;
         if lerr.is_some() {
           ret lerr;
         }
@@ -8117,7 +8163,9 @@ impl Codegen {
         if right_is_conditional {
           self.cond_eval_depth = self.cond_eval_depth + 1;
         }
+        self.literal_as_f32 = right_f32_literal;
         let rerr = self.emit_expr(*e.right);
+        self.literal_as_f32 = false;
         if right_is_conditional {
           self.cond_eval_depth = self.cond_eval_depth - 1;
         }
@@ -20216,6 +20264,13 @@ impl Codegen {
   // afterward. Covers the shapes `infer_arg_type_name` does, plus a
   // method call resolved via `resolve_field_chain` and
   // `lookup_impl_method_rtype`.
+  // Whether `n` is a plain `f32` value, by what its expression infers to.
+  is_f32_value(Node* n) flag {
+    let dt = self.infer_let_expr_type(n);
+    ret dt.is_some() && equals(dt.unwrap().type_str, "f32") && dt.unwrap().pointer_depth == 0 &&
+      !dt.unwrap().is_array;
+  }
+
   infer_let_expr_type(Node* val) Option<DataType> {
     fit val.kind {
       .Identifier(name) -> {

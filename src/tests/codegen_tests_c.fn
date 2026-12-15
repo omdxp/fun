@@ -4371,3 +4371,29 @@ test "a function named like a socket call compiles where the headers declare one
   );
   assert contains(msvc_out, "5"), msvc_out;
 }
+
+test "a decimal literal beside an f32 is an f32, so it compares equal to one" {
+  str src = `use std.io;
+  `
+  `compound Surface {
+  `  f32 rough;
+  `}
+  `
+  `fun main() num {
+  `  f32 x = 0.6;
+  `  f32 n = -0.6;
+  `  Surface s = Surface{rough = 0.6};
+  `  f32 half = x * 0.5;
+  `  flag all = x == 0.6 && 0.6 == x && !(x != 0.6) && n == -0.6 && s.rough == 0.6 && half == 0.3;
+  `  println_fmt("{flag}", all);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "f32_decimal_literal", "a decimal literal beside an f32 is an f32");
+  assert contains(out, "true"), out;
+  str msvc_out = run_source_forcing_msvc(
+    src,
+    "f32_decimal_literal_msvc",
+    "a decimal literal beside an f32, MSVC mode"
+  );
+  assert contains(msvc_out, "true"), msvc_out;
+}
