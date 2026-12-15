@@ -3026,7 +3026,6 @@ impl Codegen {
     }
 
     let q_methods = self.shape_decl_methods.get(qdi);
-
     let prev_params = self.type_subst_param_names;
     let prev_arg_names = self.type_subst_arg_type_strs;
     let prev_arg_ptrs = self.type_subst_arg_is_pointer;
@@ -3037,6 +3036,40 @@ impl Codegen {
     CodegenState qvt_scratch = self.new_scratch_state();
     CodegenState* saved_qvt_state = self.state;
     self.state = &qvt_scratch;
+    // A plain enum a method takes or gives back by value has to be
+    // complete before the vtable names it, and C has no forward
+    // declaration for an enum: it goes into the same text, ahead.
+    let qvt_hoist = self.hoist_insert_pos;
+    for qm0 : q_methods {
+      if qm0.rtype != nil && !dtype_is_pointer(*qm0.rtype) &&
+        self.is_plain_enum_name(qm0.rtype.type_str) {
+        let qe0 = self.ensure_plain_type_emitted(qm0.rtype.type_str);
+        if qe0.is_some() {
+          self.state = saved_qvt_state;
+          self.hoist_insert_pos = qvt_hoist;
+          self.type_subst_param_names = prev_params;
+          self.type_subst_arg_type_strs = prev_arg_names;
+          self.type_subst_arg_is_pointer = prev_arg_ptrs;
+          ret .None;
+        }
+      }
+      for qa0 : qm0.args {
+        if !dtype_is_pointer(*qa0.dtype) && self.is_plain_enum_name(qa0.dtype.type_str) {
+          let qe1 = self.ensure_plain_type_emitted(qa0.dtype.type_str);
+          if qe1.is_some() {
+            self.state = saved_qvt_state;
+            self.hoist_insert_pos = qvt_hoist;
+            self.hoist_insert_pos = qvt_hoist;
+            self.type_subst_param_names = prev_params;
+            self.type_subst_arg_type_strs = prev_arg_names;
+            self.type_subst_arg_is_pointer = prev_arg_ptrs;
+            ret .None;
+          }
+        }
+      }
+    }
+    self.hoist_insert_pos = qvt_hoist;
+
     // Forward-declared ahead of the vtable struct, same as `emit_shape_
     // vtable_machinery`'s own identical line: a method can return the
     // very shape it belongs to (`self_ref() Chain` on `shape Chain`),
@@ -10005,12 +10038,46 @@ impl Codegen {
     args.init(0);
     defer args.free();
     self.flatten_call_args(args_node, &args);
+    // Each argument is emitted as the method's parameter type, as a plain
+    // call's is, so a bare `.Variant` or `.{...}` resolves and a concrete
+    // value passed as a shape is wrapped. An instantiation of a generic
+    // shape isn't found by its name here, so its arguments are emitted as
+    // written.
+    num qi = 0;
+    num found = -1;
+    for qi < self.shape_decl_names.len {
+      if equals(self.shape_decl_names.get(qi), recv_r.type_name) {
+        found = qi;
+        break;
+      }
+      qi = qi + 1;
+    }
+    Vec<DataType*> params;
+    params.init(0);
+    defer params.free();
+    if found >= 0 {
+      for qm : self.shape_decl_methods.get(found) {
+        if equals(qm.name, method_name) {
+          for qa : qm.args {
+            params.push(qa.dtype);
+          }
+          break;
+        }
+      }
+    }
+    num ai = 0;
     for arg : args {
       self.state.write(", ");
-      let aerr = self.emit_expr(*arg);
+      Option<CodegenErrorKind> aerr = .None;
+      if ai < params.len {
+        aerr = self.emit_expr_as(arg, *params.get(ai));
+      } else {
+        aerr = self.emit_expr(*arg);
+      }
       if aerr.is_some() {
         ret aerr;
       }
+      ai = ai + 1;
     }
     self.state.write(")");
     ret .None;
@@ -18356,6 +18423,27 @@ impl Codegen {
   // self-referential JSON-tree-style enum, say) is not an unbounded-size
   // cycle and must not be reported as one; only the direct case is
   // checked against `plain_type_in_progress`.
+  // Whether `name` is an enum of the program with no type parameters and
+  // no payloads: a C enum.
+  is_plain_enum_name(str name) flag {
+    for n : self.all_nodes {
+      fit n.kind {
+        .Enum(e) -> {
+          if equals(e.name, name) && !e.has_type_params {
+            for v : e.variants {
+              if v.has_payload && v.payload.len > 0 {
+                ret false;
+              }
+            }
+            ret true;
+          }
+        }
+        _ -> {}
+      }
+    }
+    ret false;
+  }
+
   ensure_plain_type_emitted(str type_name, flag via_direct_embed = true) Option<CodegenErrorKind> {
     num ei = 0;
     for ei < self.emitted_plain_types.len {
