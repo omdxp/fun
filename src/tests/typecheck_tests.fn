@@ -1012,9 +1012,9 @@ test "an enum with no payloads reads as a number" {
     `fun main() {
     `  Color c = Color.Red;
     `  num n = Color.Green;
-    `  c = n;
+    `  c = n as Color;
     `}`,
-    "expected a payload-free enum to stand for a number"
+    "expected a payload-free enum to stand for a number, and as to turn one back"
   );
 }
 
@@ -5375,4 +5375,32 @@ test "a function returning a fixed-size array is rejected, an unsized one isn't"
     `fun main() { }`),
     ""
   ), "expected an unsized array return, a pointer, accepted";
+}
+
+test "a number or another enum becomes an enum only through as" {
+  str start = `enum Key {
+  `  A = 65,
+  `}
+  `enum Pad {
+  `  X = 0,
+  `}
+  `fun press(Key k) num {
+  `  ret k as num;
+  `}
+  `fun main() {
+  `  i32 code = 65;
+  `  Pad p = .X;
+  ``;
+  str ok = format("{str}  _ = press(code as Key);\n  _ = press(p as Key);\n}", start);
+  defer free(ok);
+  accepts(ok, "expected as to turn a number or another enum into this one");
+  str number = format("{str}  _ = press(code);\n}", start);
+  defer free(number);
+  rejects(number, "expected a number passed as an enum without as rejected");
+  str other = format("{str}  _ = press(p);\n}", start);
+  defer free(other);
+  rejects(other, "expected another enum's variant passed as this one rejected");
+  str assigned = format("{str}  Key j = 65;\n  _ = j;\n}", start);
+  defer free(assigned);
+  rejects(assigned, "expected a number assigned to an enum without as rejected");
 }

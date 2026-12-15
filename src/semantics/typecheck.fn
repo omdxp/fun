@@ -1754,9 +1754,11 @@ impl Checker {
     if !self.names_a_declared_type(to) || !self.names_a_declared_type(from) {
       ret true;
     }
-    // An enum with no payloads is written as, and reads as, a number.
+    // An enum with no payloads reads as a number, so it goes wherever a
+    // number does; a number, or another enum, becomes one only through
+    // `as`.
     if self.reads_as_number(to) && self.reads_as_number(from) {
-      ret true;
+      ret to.base != .Unknown;
     }
     if self.shapes.has(to.name) {
       ret from.pointer_depth > 0 || self.shapes.has(from.name);
