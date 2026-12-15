@@ -6117,7 +6117,9 @@ impl Codegen {
           r.type_name = field_info.type_name;
           r.is_pointer = field_info.is_pointer;
           r.dtype = field_info.dtype;
-          r.is_call_result = recv_r.is_call_result;
+          // Addressable once reached through a pointer, as in
+          // `resolve_field_chain`.
+          r.is_call_result = recv_r.is_call_result && !recv_r.is_pointer;
           ret .Some(r);
         }
         let inner_method = operator_method_name(inner_e.op);
@@ -12462,10 +12464,12 @@ impl Codegen {
         r.type_name = field_info.type_name;
         r.is_pointer = field_info.is_pointer;
         r.dtype = field_info.dtype;
-        // Propagated, not reset: a `.field` read off a call-result
-        // receiver is still not addressable in C, so the chain inherits
-        // the innermost receiver's rvalue-ness.
-        r.is_call_result = recv_r.is_call_result;
+        // A `.field` read off a call's result is still not addressable in
+        // C, so the chain inherits the receiver's rvalue-ness; but one
+        // reached through a pointer the call gave back (`v.get_ptr(0).items`)
+        // is an lvalue like any other, and must not be copied, or a
+        // method changing it would change the copy.
+        r.is_call_result = recv_r.is_call_result && !recv_r.is_pointer;
         ret .Some(r);
       }
       // A parenthesized receiver resolves like its unwrapped inner

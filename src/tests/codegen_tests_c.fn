@@ -4248,3 +4248,36 @@ test "a format call's arguments are evaluated only when its branch runs" {
   );
   assert contains(out, "none") && contains(out, "box 7"), out;
 }
+
+test "a method changes a field reached through a pointer a call gives back, not a copy" {
+  str src = `use std.c.io;
+  `use std.vec;
+  `compound Bag {
+  `  Vec<num> items;
+  `}
+  `compound Shelf {
+  `  Vec<Bag> bags;
+  `}
+  `impl Shelf {
+  `  add(num v) {
+  `    self.bags.get_ptr(0).items.push(v);
+  `  }
+  `}
+  `fun main() num {
+  `  Shelf s;
+  `  s.bags.init(1);
+  `  Bag b;
+  `  b.items.init(2);
+  `  s.bags.push(b);
+  `  s.add(5);
+  `  s.bags.get_ptr(0).items.push(6);
+  `  printf("%lld %lld\n", s.bags.get(0).items.len(), s.bags.get(0).items.get(1));
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "field_through_returned_pointer",
+    "a method changes a field reached through a pointer a call gives back, not a copy"
+  );
+  assert contains(out, "2 6"), out;
+}
