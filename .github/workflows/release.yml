@@ -505,15 +505,13 @@ jobs:
     # `upload-release-assets` so `latest`'s assets actually exist by the
     # time this job asks for them.
     needs: [upload-release-assets]
-    # `upload-release-assets` itself only runs `if: github.event_name ==
-    # 'release'` (workflow_dispatch has no Release to attach assets to),
-    # so it's always `skipped`, never `success`, on that trigger - `not
-    # failure()` accepts both `success` (the release trigger) and
-    # `skipped` (workflow_dispatch) while still refusing to run if the
-    # upload genuinely failed.
+    # On a release the upload must have succeeded: a cancelled build leg
+    # skips the upload without counting as a failure. workflow_dispatch
+    # has no Release to attach assets to, so the upload is always skipped.
     if: |
       !failure() && !cancelled() &&
-      (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
+      ((github.event_name == 'release' && needs.upload-release-assets.result == 'success') ||
+       github.event_name == 'workflow_dispatch')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
