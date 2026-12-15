@@ -232,7 +232,9 @@ binary operator and looser than a prefix one, so `p.x as i32 * 2` is
 
 - Any number converts to any other numeric type. A float truncates toward
   zero and a wider integer wraps (`300 as u8` is `44`).
-- A plain enum converts to an integer and back (`Color.Blue as u8`).
+- A plain enum converts to an integer and back (`Color.Blue as u8`). It
+  goes wherever a number does without `as`, but a number, or a variant of
+  another enum, becomes one only through `as` (`65 as Key`).
 - A pointer converts to any other pointer type (`raw* r = p as raw*;`).
 - A pointer and an integer convert into each other, for an address read
   from hardware or written to a register (`0xB8000 as u16*`).
