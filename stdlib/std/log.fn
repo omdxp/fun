@@ -179,11 +179,47 @@ fun json_escape_into(StringBuilder* b, str s) {
 // Append a FieldVal to `b` in Text form (`value`), no key.
 fun field_val_text_into(StringBuilder* b, FieldVal* v) {
   fit *v {
-    .Str(s) -> { b.append(s); }
+    .Str(s) -> { text_value_into(b, s); }
     .Num(n) -> { b.append_num(n); }
     .Dec(d) -> { b.append_dec(d, 6); }
     .Flag(x) -> { b.append(format_flag(x)); }
   }
+}
+
+// Append `s` to `b` as a text field's value: as it is, unless it's empty or
+// holds a space, `=`, a quote or a control character, when it's quoted with
+// its quotes and backslashes escaped and newlines written `\n`, so each
+// `key=value` reads back whole.
+fun text_value_into(StringBuilder* b, str s) {
+  num n = len(s);
+  flag plain = n > 0;
+  num i = 0;
+  for i < n && plain {
+    chr c = s[i];
+    if (c as u8) <= 32 || c == '=' || c == '"' {
+      plain = false;
+    }
+    i += 1;
+  }
+  if plain {
+    b.append(s);
+    ret;
+  }
+  b.append_char('"');
+  i = 0;
+  for i < n {
+    chr c = s[i];
+    if c == '"' || c == '\\' {
+      b.append_char('\\');
+      b.append_char(c);
+    } elif c == '\n' {
+      b.append("\\n");
+    } else {
+      b.append_char(c);
+    }
+    i += 1;
+  }
+  b.append_char('"');
 }
 
 // Append a FieldVal to `b` in JSON form (quoted when a string).
@@ -592,6 +628,22 @@ test "a text logger writes level, name, message and fields on one line" {
   str out = _test_output(l, path);
   assert contains(out, "[INFO] [app] started\n"), "expected the plain message line";
   assert contains(out, "[INFO] [app] request path=/x n=3 ok=true\n"), "expected the fields after the message";
+}
+
+test "a text logger quotes a value with spaces, an equals sign or quotes, so it reads back whole" {
+  str path = "fun-out/log_text_quote_test.txt";
+  Logger l = _test_logger(path, .Info, .Text);
+  l.info_r("gpu")
+    .str_field("name", "GeForce RTX")
+    .str_field("expr", "a=b")
+    .str_field("said", "say \"hi\"")
+    .str_field("none", "")
+    .emit();
+  str out = _test_output(l, path);
+  assert contains(out, "name=\"GeForce RTX\""), "expected a value with spaces quoted";
+  assert contains(out, "expr=\"a=b\""), "expected a value with an equals sign quoted";
+  assert contains(out, "said=\"say \\\"hi\\\"\""), "expected quotes inside escaped";
+  assert contains(out, "none=\"\""), "expected an empty value quoted";
 }
 
 test "records below the level are dropped and enabled says so" {
