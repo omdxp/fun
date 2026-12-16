@@ -859,6 +859,32 @@ fun main() {
 A plain `impl Point { ... }` attaches methods to a compound directly;
 `impl Rectangle as HasArea { ... }` implements a shape for it.
 
+In every method `self` is a pointer to the receiver, whatever its type:
+`self.x` reads a field through it, and `*self` is the receiver itself.
+On an enum that's how a method reads or changes its variant:
+
+```fun
+use std.io;
+
+enum Light { Red, Green }
+
+impl Light {
+  is_red() flag { ret *self == .Red; }
+  flip() {
+    fit *self {
+      .Red -> { *self = .Green; }
+      _ -> { *self = .Red; }
+    }
+  }
+}
+
+fun main() {
+  Light l = .Red;
+  l.flip();
+  println_fmt("{str}", l.is_red() ? "red" : "green");
+}
+```
+
 ### Operator Overloading
 
 An `impl` method with one of the following names is called for the
@@ -931,10 +957,13 @@ fun main() {
 - A binary operator's one declared parameter is the right-hand operand
   (taken by value, like any other method parameter); a unary `-`/`!`
   takes none. The result type is whatever the method declares.
-- Inside a method, `self` on either side of an operator is the receiver's
-  own value, so `self * 2`, `other + self` and `-self` call the type's own
-  operator. Against another pointer or `nil`, `self` stays a pointer:
-  `self == nil` still compares addresses.
+- Inside a method, `self` is always a pointer to the receiver, whatever
+  its type: a compound, an enum or anything else. Its fields read through
+  it (`self.x`), but as an operand it's the pointer, so `self == nil` and
+  `self == p` compare addresses. Write `*self` for the value: `*self * 2`,
+  `other + *self`, `-*self`, `*self == .Sea`, `fit *self`, and
+  `*self = .Plain` to change it. Comparing the pointer with a value is an
+  error.
 - There is no overloading *by parameter type* - a type gets exactly
   one `op_mul`, for instance, not one for `Vec3 * Vec3` and a separate
   one for `Vec3 * num`. This matches `impl`'s own existing rule (one

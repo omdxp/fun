@@ -4837,7 +4837,7 @@ test "windows.h never declares names a C library like raylib also uses" {
   }
 }
 
-test "self on either side of an overloaded operator is the receiver's own value" {
+test "*self on either side of an overloaded operator is the receiver, and self the pointer to it" {
   str src = `use std.io;
   `
   `compound V {
@@ -4849,11 +4849,11 @@ test "self on either side of an overloaded operator is the receiver's own value"
   `  op_mul(num k) V { V r; r.x = self.x * k; ret r; }
   `  op_neg() V { V r; r.x = 0 - self.x; ret r; }
   `  op_eq(V o) flag { ret self.x == o.x; }
-  `  twice() V { ret self + self; }
-  `  scaled() V { ret self * 3; }
-  `  flipped() V { ret -self; }
-  `  same(V o) flag { ret self == o; }
-  `  added_to(V o) V { ret o + self; }
+  `  twice() V { ret *self + *self; }
+  `  scaled() V { ret *self * 3; }
+  `  flipped() V { ret -*self; }
+  `  same(V o) flag { ret *self == o; }
+  `  added_to(V o) V { ret o + *self; }
   `  is_null() flag { ret self == nil; }
   `}
   `
@@ -4873,7 +4873,7 @@ test "self on either side of an overloaded operator is the receiver's own value"
   `  );
   `  ret 0;
   `}`;
-  str out = run_source(src, "self_operator_dispatch", "self as an operator operand");
+  str out = run_source(src, "self_operator_dispatch", "*self as an operator operand");
   assert contains(out, "8 12 -4 true 5 false"), format(
     "expected each operator on the receiver's value, got: {str}",
     out
