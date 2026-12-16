@@ -5985,18 +5985,9 @@ impl Codegen {
     }
     if right.is_some() {
       self.state.write(", ");
-      // `x + self` passes the receiver's value, not the pointer to it.
-      flag deref_self = is_self_identifier(right.unwrap()) &&
-        self.lookup_local_is_pointer("self").unwrap_or(false);
-      if deref_self {
-        self.state.write("(*");
-      }
       let rerr = self.emit_expr(*right.unwrap());
       if rerr.is_some() {
         ret rerr;
-      }
-      if deref_self {
-        self.state.write(")");
       }
     }
     self.state.write(")");
@@ -6366,28 +6357,11 @@ impl Codegen {
     ret .Some(r);
   }
 
-  // Mirrors the checker's rule for a pointer operand: only `self` reaches
-  // its pointee's operator, and only against a value or `self` itself, so
-  // `p + 1` stays pointer arithmetic and `self == nil` compares addresses.
-  // Indexing a pointer always indexes the pointer.
-  operator_receiver_dispatches(
-    str op,
-    ChainResolution recv,
-    Node* operand,
-    Option<Node*> other
-  ) flag {
-    if !recv.is_pointer {
-      ret true;
-    }
-    if equals(op, "[]") || equals(op, "[]=") || !is_self_identifier(operand) {
-      ret false;
-    }
-    if other.is_none() || is_self_identifier(other.unwrap()) {
-      ret true;
-    }
-    let other_dt = self.infer_let_expr_type(other.unwrap());
-    ret other_dt.is_some() && !dtype_is_pointer(other_dt.unwrap()) &&
-      !other_dt.unwrap().is_array && !equals(other_dt.unwrap().type_str, "raw");
+  // Only a value reaches its type's operator, as the checker has it: a
+  // pointer, `self` included, is compared, offset and indexed as a
+  // pointer.
+  operator_receiver_dispatches(ChainResolution recv) flag {
+    ret !recv.is_pointer;
   }
 
   resolve_operator_dispatch(str op, Node* operand, Option<Node*> other) Option<OperatorDispatchTarget> {
@@ -6396,7 +6370,7 @@ impl Codegen {
       ret .None;
     }
     let recv_r0 = self.resolve_operator_operand(operand)?;
-    if !self.operator_receiver_dispatches(op, recv_r0, operand, other) {
+    if !self.operator_receiver_dispatches(recv_r0) {
       ret .None;
     }
     let recv_r = self.materialize_operator_operand(recv_r0, operand)?;
@@ -20591,12 +20565,7 @@ impl Codegen {
           let op_recv = self.resolve_operator_operand(e.left);
           flag op_dispatches = op_recv.is_some() &&
             (!e.has_right ||
-            self.operator_receiver_dispatches(
-              e.op,
-              op_recv.unwrap(),
-              e.left,
-              .Some(e.right)
-          ));
+            self.operator_receiver_dispatches(op_recv.unwrap()));
           if op_dispatches {
             let op_rt = self.lookup_impl_method_rtype(
               op_recv.unwrap().type_name,

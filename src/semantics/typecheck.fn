@@ -2001,9 +2001,9 @@ impl Checker {
     if _is_comparison(e.op) {
       let dispatched = self.try_operator_dispatch(
         node,
-        operator_operand_type(e.left, left, e.right, right),
+        left,
         e.op,
-        .Some(operator_operand_type(e.right, right, e.left, left))
+        .Some(right)
       );
       if dispatched.is_some() || self.failed {
         ret;
@@ -2013,6 +2013,32 @@ impl Checker {
     self.check_shorthand_variant(e.left, right, env);
     if self.failed {
       ret;
+    }
+    // A pointer compares with another pointer, `nil` or an address held
+    // as raw, never with a value: `self == .Sea` means `*self == .Sea`.
+    flag left_ptr = left.pointer_depth > 0 && !left.is_array;
+    flag right_ptr = right.pointer_depth > 0 && !right.is_array;
+    if left_ptr != right_ptr {
+      CheckedType value = left_ptr ? right : left;
+      CheckedType pointer = left_ptr ? left : right;
+      // A bare `.Variant` beside the pointer stands for a value of the
+      // type it points at.
+      flag variant = _bare_enum_shorthand_variant(left_ptr ? e.right : e.left).is_some();
+      if variant ||
+        !value.is_null_literal && !value.is_array && value.base != .Raw &&
+        pointer.base != .Raw && !is_unknown(value) && !is_unknown(pointer) {
+        str what = variant ? "variant" : type_name(value);
+        self.fail(
+          format(
+            "'{str}' compares a pointer, {str}, with a {str}; dereference it with '*' to compare what it points at",
+            e.op,
+            type_name(pointer),
+            what
+          ),
+          node
+        );
+        ret;
+      }
     }
     // A tagged-union enum is a struct in the generated C, which has no `==`.
     // Say so and point at `fit`, rather than let the C compiler reject it.
@@ -3035,14 +3061,8 @@ impl Checker {
     if equals(u.op, "-") {
       // Not `operator_method_name` - that maps the same `"-"` text to
       // `op_sub`, the *binary* operator's own method name, which would
-      // collide here. Negating a pointer means nothing, so `-self` is the
-      // receiver's own `op_neg`.
-      CheckedType neg_operand = operator_operand_type(
-        u.operand,
-        operand,
-        nil,
-        checked_of(.Num)
-      );
+      // collide here.
+      CheckedType neg_operand = operand;
       if neg_operand.pointer_depth == 0 && !neg_operand.is_array &&
         !equals(neg_operand.name, "") {
         let sig = self.receiver_method(neg_operand, "op_neg");
@@ -3297,9 +3317,9 @@ impl Checker {
     CheckedType right = self.infer(e.right, env);
     let dispatched = self.try_operator_dispatch(
       node,
-      operator_operand_type(e.left, left, e.right, right),
+      left,
       e.op,
-      .Some(operator_operand_type(e.right, right, e.left, left))
+      .Some(right)
     );
     if dispatched.is_some() {
       ret dispatched.unwrap();
@@ -3326,6 +3346,21 @@ impl Checker {
     }
     if right.base == .Str && right.pointer_depth == 0 && !right.is_array {
       right_ok = left.base == .Num || is_unknown(left);
+    }
+    // A pointer, `self` in a method included, moves by a whole number
+    // (`p + 1`, `p - 1`) and two of them subtract to a distance; nothing
+    // else is pointer arithmetic, so `self * 2` or `self + self` asks for
+    // what it points at, `*self`.
+    flag left_ptr = left.pointer_depth > 0 && !left.is_array;
+    flag right_ptr = right.pointer_depth > 0 && !right.is_array;
+    if left_ok && right_ok && (left_ptr || right_ptr) {
+      flag left_whole = is_unknown(left) || left.base == .Num || left.base == .Chr;
+      flag right_whole = is_unknown(right) || right.base == .Num || right.base == .Chr;
+      flag moves = left_ptr && !right_ptr && right_whole &&
+        (equals(e.op, "+") || equals(e.op, "-")) ||
+        right_ptr && !left_ptr && left_whole && equals(e.op, "+") ||
+        left_ptr && right_ptr && equals(e.op, "-");
+      left_ok = moves;
     }
     if !left_ok || !right_ok {
       self.fail(
@@ -5126,29 +5161,6 @@ fun _checked_type_references_param(CheckedType t, str param) flag {
     }
   }
   ret false;
-}
-
-// The type an operator sees for `operand`. Inside a method `self` is a
-// pointer to the receiver, but `self * other` means the receiver's own
-// operator, so `self` reads as its pointee unless the other side is a
-// different pointer (`self == p` still compares addresses).
-fun operator_operand_type(
-  Node* operand,
-  CheckedType t,
-  Node* other_node,
-  CheckedType other
-) CheckedType {
-  if t.pointer_depth != 1 || !is_self_identifier(operand) {
-    ret t;
-  }
-  if !is_self_identifier(other_node) &&
-    (other.pointer_depth != 0 || other.is_array || other.is_null_literal ||
-    other.base == .Raw || is_unknown(other)) {
-    ret t;
-  }
-  CheckedType v = t;
-  v.pointer_depth = 0;
-  ret v;
 }
 
 // True when `n` is the bare identifier `self`.

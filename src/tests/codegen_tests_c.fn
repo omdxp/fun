@@ -4441,3 +4441,63 @@ test "addresses taken into a let, an array literal or a loop are pointers throug
   );
   assert contains(out, "5 4 9 9"), out;
 }
+
+test "a plain enum's method reads and changes its variant through *self" {
+  str src = `use std.io;
+  `
+  `enum Look {
+  `  Plain,
+  `  Sea,
+  `  Water = 7,
+  `}
+  `
+  `fun twice(Look l) num {
+  `  ret (l as num) * 2;
+  `}
+  `
+  `impl Look {
+  `  pub number() num {
+  `    ret *self as num;
+  `  }
+  `
+  `  pub wet() flag {
+  `    ret *self == .Sea || *self == .Water;
+  `  }
+  `
+  `  pub name() str {
+  `    fit *self {
+  `      .Sea -> { ret "sea"; }
+  `      _ -> { ret "other"; }
+  `    }
+  `    ret "";
+  `  }
+  `
+  `  pub doubled() num {
+  `    ret twice(*self) + self.number();
+  `  }
+  `
+  `  pub dry() {
+  `    *self = .Plain;
+  `  }
+  `}
+  `
+  `fun main() num {
+  `  Look s = .Sea;
+  `  Look w = .Water;
+  `  println_fmt("{num} {num}", s.number(), w.number());
+  `  println_fmt("{str} {str}", s.wet() ? "wet" : "dry", s.name());
+  `  println_fmt("{num}", w.doubled());
+  `  w.dry();
+  `  println_fmt("dried {num}", w.number());
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "enum_self_variant",
+    "a plain enum's method reads and changes its variant through *self"
+  );
+  assert contains(out, "1 7"), out;
+  assert contains(out, "wet sea"), out;
+  assert contains(out, "21"), out;
+  assert contains(out, "dried 0"), out;
+}

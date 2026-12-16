@@ -5404,3 +5404,68 @@ test "a number or another enum becomes an enum only through as" {
   defer free(assigned);
   rejects(assigned, "expected a number assigned to an enum without as rejected");
 }
+
+test "self is a pointer to the receiver: compared or computed with as one, and read through *self" {
+  accepts(
+    `enum Look { Plain, Sea }
+    `compound V { num x; }
+    `impl Look {
+    `  is_sea() flag { ret *self == .Sea; }
+    `  number() num { ret *self as num; }
+    `  address() num { ret self as num; }
+    `  dry() { *self = .Plain; }
+    `}
+    `impl V {
+    `  same(V* p) flag { ret self == p; }
+    `  unset() flag { ret self == nil; }
+    `  next() V* { ret self + 1; }
+    `}
+    `fun main() {
+    `  Look l = .Sea;
+    `  _ = l.is_sea();
+    `}`,
+    "expected *self, address comparisons and pointer arithmetic accepted"
+  );
+  assert contains(
+    check(
+      `enum Look { Plain, Sea }
+      `impl Look {
+      `  is_sea() flag { ret self == .Sea; }
+      `}
+      `fun main() {}`
+    ),
+    "'==' compares a pointer, Look*, with a variant"
+  ), "expected self compared with a variant rejected";
+  assert contains(
+    check(
+      `compound V { num x; }
+      `impl V {
+      `  same(V o) flag { ret self == o; }
+      `}
+      `fun main() {}`
+    ),
+    "'==' compares a pointer, V*, with a V"
+  ), "expected self compared with a value rejected";
+  assert contains(
+    check(
+      `compound V { num x; }
+      `impl V {
+      `  op_add(V o) V { ret o; }
+      `  twice() V { ret self + self; }
+      `}
+      `fun main() {}`
+    ),
+    "'+' is not defined between V* and V*"
+  ), "expected two pointers added rejected";
+  assert contains(
+    check(
+      `compound V { num x; }
+      `impl V {
+      `  op_mul(num k) V { ret *self; }
+      `  scaled() V { ret self * 3; }
+      `}
+      `fun main() {}`
+    ),
+    "'*' is not defined between V* and num"
+  ), "expected a pointer scaled rejected";
+}

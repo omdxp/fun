@@ -164,12 +164,12 @@ impl F32x4 {
 
   // Every lane multiplied by `s`.
   pub scale(f32 s) F32x4 {
-    ret self * f32x4_splat(s);
+    ret *self * f32x4_splat(s);
   }
 
   // `self * b + c`, lane by lane.
   pub mul_add(F32x4 b, F32x4 c) F32x4 {
-    ret self * b + c;
+    ret *self * b + c;
   }
 
   // The smaller of each pair of lanes. Where either lane is NaN, the lane
@@ -214,7 +214,7 @@ impl F32x4 {
 
   // The dot product with `other`.
   pub dot(F32x4 other) f32 {
-    ret (self * other).sum();
+    ret (*self * other).sum();
   }
 
   // A mask of the lanes where `self < other`.
@@ -331,12 +331,12 @@ impl F64x2 {
 
   // Both lanes multiplied by `s`.
   pub scale(f64 s) F64x2 {
-    ret self * f64x2_splat(s);
+    ret *self * f64x2_splat(s);
   }
 
   // `self * b + c`, lane by lane.
   pub mul_add(F64x2 b, F64x2 c) F64x2 {
-    ret self * b + c;
+    ret *self * b + c;
   }
 
   // The smaller of each pair of lanes. Where either lane is NaN, the lane
@@ -381,7 +381,7 @@ impl F64x2 {
 
   // The dot product with `other`.
   pub dot(F64x2 other) f64 {
-    ret (self * other).sum();
+    ret (*self * other).sum();
   }
 }
 
