@@ -1,6 +1,6 @@
 [package]
 name = "fun"
-version = "0.112.4"
+version = "0.113.0"
 description = "A statically typed programming language that transpiles to C, built for predictable performance, straightforward tooling, and portable deployment."
 license = "MIT"
 authors = ["omdxp <omar@omdxp.com>"]
