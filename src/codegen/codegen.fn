@@ -7723,7 +7723,11 @@ impl Codegen {
       .Ternary(t) -> {
         // `cond ? then : else` has an identical C spelling; each operand
         // is wrapped in its own parens so the emitted precedence is
-        // always correct regardless of what it is.
+        // always correct regardless of what it is. An array literal in
+        // either branch takes the element type the whole value is copied
+        // as, never one in the condition.
+        str branch_elem = self.copied_literal_elem_c_type;
+        self.copied_literal_elem_c_type = "";
         self.state.write("(");
         let cerr = self.emit_expr(*t.cond);
         if cerr.is_some() {
@@ -7733,13 +7737,16 @@ impl Codegen {
         // rather than ahead of the whole statement.
         self.state.write(") ? (");
         self.cond_eval_depth = self.cond_eval_depth + 1;
+        self.copied_literal_elem_c_type = _yields_bracket_literal(t.then_val) ? branch_elem : "";
         let therr = self.emit_expr(*t.then_val);
         if therr.is_some() {
           self.cond_eval_depth = self.cond_eval_depth - 1;
           ret therr;
         }
         self.state.write(") : (");
+        self.copied_literal_elem_c_type = _yields_bracket_literal(t.else_val) ? branch_elem : "";
         let eerr = self.emit_expr(*t.else_val);
+        self.copied_literal_elem_c_type = "";
         self.cond_eval_depth = self.cond_eval_depth - 1;
         if eerr.is_some() {
           ret eerr;
@@ -8016,7 +8023,7 @@ impl Codegen {
           self.state.write(", ");
           // An array literal takes the target's element type, so its
           // bytes match what they're copied into.
-          if _is_bracket_literal(e.right) {
+          if _yields_bracket_literal(e.right) {
             let target_dt = self.infer_arg_dtype(e.left);
             if target_dt.is_some() {
               self.copied_literal_elem_c_type = self.array_elem_c_type(target_dt.unwrap());
@@ -10927,7 +10934,7 @@ impl Codegen {
   emit_expr_as(Node* arg, DataType target) Option<CodegenErrorKind> {
     // An array literal takes the element type of the array it is passed
     // as, so its bytes are what the parameter reads.
-    if target.is_array && _is_bracket_literal(arg) {
+    if target.is_array && _yields_bracket_literal(arg) {
       self.copied_literal_elem_c_type = self.array_elem_c_type(target);
     }
     str prev_expected = self.expected_enum_type;
@@ -13469,7 +13476,13 @@ impl Codegen {
           self.state.write("; memcpy(");
           self.state.write(v.name);
           self.state.write(", ");
+          // An array literal the value may be takes the declared element
+          // type, so its bytes match what they're copied into.
+          if _yields_bracket_literal(v.val) {
+            self.copied_literal_elem_c_type = self.array_elem_c_type(*v.var_type);
+          }
           let cerr = self.emit_expr(*v.val);
+          self.copied_literal_elem_c_type = "";
           if cerr.is_some() {
             ret cerr;
           }
@@ -32136,6 +32149,23 @@ fun _is_fixed_array_dtype(DataType dt) flag {
 }
 
 // True for a `[...]` array literal.
+// Whether `n` is, or may be, an array literal: written directly, in
+// parentheses, or as either branch of a ternary.
+fun _yields_bracket_literal(Node* n) flag {
+  if n == nil {
+    ret false;
+  }
+  fit n.kind {
+    .Bracket(_) -> { ret true; }
+    .ExpressionParenthesis(inner) -> { ret _yields_bracket_literal(inner); }
+    .Ternary(t) -> {
+      ret _yields_bracket_literal(t.then_val) || _yields_bracket_literal(t.else_val);
+    }
+    _ -> { ret false; }
+  }
+  ret false;
+}
+
 fun _is_bracket_literal(Node* n) flag {
   fit n.kind {
     .Bracket(_) -> { ret true; }
