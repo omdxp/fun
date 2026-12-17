@@ -4501,3 +4501,34 @@ test "a plain enum's method reads and changes its variant through *self" {
   assert contains(out, "21"), out;
   assert contains(out, "dried 0"), out;
 }
+
+test "an array literal in a ternary's branch takes the element type of the array it's copied into" {
+  str src = `use std.io;
+  `
+  `fun second(f32[4] a) f32 {
+  `  ret a[1];
+  `}
+  `
+  `fun main() num {
+  `  f32[4] some = [9, 8, 7, 6];
+  `  flag on = false;
+  `  f32[4] declared = on ? some : [0.5, 1.25, 2, 3];
+  `  f32[4] assigned = some;
+  `  assigned = on ? some : ([4.5, 5.25, 6, 7]);
+  `  u8[3] bytes = !on ? [200, 100, 50] : [1, 2, 3];
+  `  println_fmt(
+  `    "{f32} {f32} {f32} {num}",
+  `    declared[1],
+  `    assigned[1],
+  `    second(on ? some : [1.5, 2.75, 3, 4]),
+  `    bytes[1] as num
+  `  );
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "array_literal_branch_type",
+    "an array literal in a ternary's branch takes the element type of the array it's copied into"
+  );
+  assert contains(out, "1.25 5.25 2.75 100"), out;
+}
