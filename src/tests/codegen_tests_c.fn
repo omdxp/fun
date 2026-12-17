@@ -4532,3 +4532,41 @@ test "an array literal in a ternary's branch takes the element type of the array
   );
   assert contains(out, "1.25 5.25 2.75 100"), out;
 }
+
+test "a condition starting in parentheses carries on through a method call or an index" {
+  str src = `use std.io;
+  `
+  `compound V {
+  `  num x;
+  `}
+  `
+  `impl V {
+  `  pub twice() num {
+  `    ret self.x * 2;
+  `  }
+  `}
+  `
+  `fun main() num {
+  `  V a = V{x = 3};
+  `  num[3] xs = [1, 5, 9];
+  `  if (a).twice() > 4 {
+  `    println_fmt("method");
+  `  }
+  `  if (a).twice() > 100 {
+  `    println_fmt("wrong");
+  `  } elif (xs)[1] == 5 {
+  `    println_fmt("index");
+  `  }
+  `  if (a.x > 1) println_fmt("single");
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "if_paren_member",
+    "a condition starting in parentheses carries on through a method call or an index"
+  );
+  assert contains(out, "method"), out;
+  assert contains(out, "index"), out;
+  assert contains(out, "single"), out;
+  assert !contains(out, "wrong"), out;
+}

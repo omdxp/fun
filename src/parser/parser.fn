@@ -4715,7 +4715,12 @@ impl Parser {
 
     fit self.state.token_peek_next() {
       .Some(nt) -> {
-        if is_binary_only_operator(nt) {
+        // After a parenthesized start, a binary operator, a field or method
+        // (`.`) or an index (`[`) carries the condition on; neither of the
+        // last two can begin a body. A `(` can, so it doesn't.
+        flag carries_on = is_binary_only_operator(nt) ||
+          had_leading_paren && (token_is_operator(nt, ".") || token_is_operator(nt, "["));
+        if carries_on {
           if had_leading_paren {
             Node* inner = malloc(sizeof(Node));
             *inner = cond;
