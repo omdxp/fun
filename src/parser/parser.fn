@@ -1511,6 +1511,39 @@ impl ParseState {
     ret token_is_symbol(next_opt.unwrap(), ')');
   }
 
+  // The `token_peek_n` offset of the '{' opening a compound literal whose
+  // type name is at offset `off` (`Point{`, `Box<num>{`), or -1 when the
+  // token there doesn't start one. The same test the expression parser
+  // makes: a known compound type, not shadowed by a value in scope, not
+  // reached through a '.'.
+  pub compound_init_brace_at(num off) num {
+    let tok_opt = self.token_peek_n(off);
+    if tok_opt.is_none() || tok_opt.unwrap().type != .Identifier {
+      ret -1;
+    }
+    if off > 0 {
+      let before = self.token_peek_n(off - 1);
+      if before.is_some() && token_is_operator(before.unwrap(), ".") {
+        ret -1;
+      }
+    }
+    str name = "";
+    fit tok_opt.unwrap().data {
+      .Sval(s) -> { name = s; }
+      _ -> {}
+    }
+    if self.get_scope_entity(name) != nil ||
+      !(self.is_known_compound_symbol(name) || self.is_forward_declared_type(name)) {
+      ret -1;
+    }
+    num brace = self.skip_generic_args_tokens(off + 1);
+    let at = self.token_peek_n(brace);
+    if at.is_none() || !token_is_symbol(at.unwrap(), '{') {
+      ret -1;
+    }
+    ret brace;
+  }
+
   // True when the tokens right after a just-consumed '?' contain a
   // genuine ternary ':' before the bounded context around them ends -
   // the one lookahead that decides whether '?' starts a ternary
@@ -1518,14 +1551,14 @@ impl ParseState {
   // are the same token and this parser never backtracks a committed
   // parse (same reasoning as `skip_generic_args_tokens`, used for the
   // analogous `a < b > (c)` generic-call-vs-comparison ambiguity). Pure
-  // lookahead from the current cursor, consumes nothing. A '{' at depth
-  // 0 always ends the scan (false): this language has no block-
-  // expression or bare dict-literal syntax, so a top-level '{' here can
-  // only be a following statement/body starting, never part of the
-  // expression. Finding some ':' is enough to commit to the ternary
-  // path; nested ternaries sort out their own correct ':' pairing
-  // through `stop_at_colon`'s own save/restore discipline during the
-  // real parse, not through this scan picking the "right" one.
+  // lookahead from the current cursor, consumes nothing. A compound
+  // literal (`P{x = 1}`) is part of the expression and is stepped over
+  // whole; any other '{' at depth 0 ends the scan (false), since it can
+  // only be a following statement or body starting. Finding some ':' is
+  // enough to commit to the ternary path; nested ternaries sort out their
+  // own correct ':' pairing through `stop_at_colon`'s own save/restore
+  // discipline during the real parse, not through this scan picking the
+  // "right" one.
   pub looks_like_ternary_branch() flag {
     num depth = 0;
     num i = 0;
@@ -1536,6 +1569,12 @@ impl ParseState {
         ret false;
       }
       let tok = tok_opt.unwrap();
+      num brace = self.compound_init_brace_at(i);
+      if brace > i {
+        depth = depth + 1;
+        i = brace + 1;
+        continue;
+      }
       if depth == 0 && token_is_symbol(tok, '{') {
         ret false;
       }
