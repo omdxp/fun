@@ -4602,3 +4602,21 @@ test "a const array of str passes to an array parameter as it is" {
   );
   assert equals(out, "3 b y\n"), format("expected the array passed and read, got: {str}", out);
 }
+
+test "a ternary chooses between compound literals" {
+  str src = `use std.c.io;
+  `compound P {
+  `  num x;
+  `  num y;
+  `}
+  `fun main() num {
+  `  num a = 0;
+  `  P p = a == 0 ? P{x = 1, y = 2} : P{x = 3, y = 4};
+  `  flag far = p.x > 5;
+  `  P q = far ? P{x = 5, y = 6} : P{x = 7, y = 8};
+  `  printf("%lld %lld\n", p.y, q.x);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "ternary_compound_literals", "a ternary of compound literals");
+  assert equals(out, "2 7\n"), format("expected each ternary's chosen literal, got: {str}", out);
+}

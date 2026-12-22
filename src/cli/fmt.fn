@@ -603,13 +603,59 @@ fun _is_for_colon(Vec<Token>* tokens, num idx) flag {
   ret false;
 }
 
+// The index of the '}' closing the compound literal whose '{' is at
+// `open`, or -1 when that '{' opens a block instead. A literal's '{'
+// follows its type's name (or the '>' closing its generic arguments),
+// never a member reached through '.', and what follows its '}' carries
+// the expression on, where a block is followed by the next statement.
+fun _compound_literal_close(Vec<Token>* tokens, num open) num {
+  num before = _prev_significant(tokens, open);
+  if before < 0 {
+    ret -1;
+  }
+  Token name = tokens.get(before);
+  if name.type != .Identifier && !equals(token_text(name), ">") {
+    ret -1;
+  }
+  num dot = _prev_significant(tokens, before);
+  if dot >= 0 && equals(token_text(tokens.get(dot)), ".") {
+    ret -1;
+  }
+  num depth = 0;
+  num i = open;
+  for i < tokens.len {
+    str text = token_text(tokens.get(i));
+    if equals(text, "{") {
+      depth = depth + 1;
+    } elif equals(text, "}") {
+      depth = depth - 1;
+      if depth == 0 {
+        break;
+      }
+    }
+    i = i + 1;
+  }
+  if i >= tokens.len {
+    ret -1;
+  }
+  num after = _next_significant(tokens, i + 1);
+  if after < 0 {
+    ret -1;
+  }
+  Token next = tokens.get(after);
+  if next.type == .Identifier || next.type == .Keyword || equals(token_text(next), "}") {
+    ret -1;
+  }
+  ret i;
+}
+
 // True when the '?' at `idx` starts a ternary (`cond ? a : b`) rather
 // than the postfix propagation operator - both are the same token,
 // disambiguated the same way the parser itself does: a forward scan for
 // a genuinely matching top-level ':' before the bounded context around
-// it ends. A '{' at depth 0 always ends the scan (not a ternary): this
-// language has no block-expression or bare dict-literal syntax, so a
-// '{' there can only be a following statement/body starting.
+// it ends. A compound literal (`P{x = 1}`) is stepped over whole; any
+// other '{' at depth 0 ends the scan (not a ternary), since it can only
+// be a following statement or body starting.
 fun _is_ternary_question(Vec<Token>* tokens, num idx) flag {
   num depth = 0;
   num i = idx + 1;
@@ -621,7 +667,12 @@ fun _is_ternary_question(Vec<Token>* tokens, num idx) flag {
     }
     str text = token_text(t);
     if depth == 0 && equals(text, "{") {
-      ret false;
+      num close = _compound_literal_close(tokens, i);
+      if close < 0 {
+        ret false;
+      }
+      i = close + 1;
+      continue;
     }
     if equals(text, "(") || equals(text, "[") || equals(text, "{") {
       depth = depth + 1;
@@ -3114,6 +3165,19 @@ test "a chained ternary keeps each condition's own operator spacing" {
     out,
     `x > 10 ? "big" : x > 0 ? "small" : "non-positive"`
   ), "expected every comparison and every '?'/':' pair spaced";
+}
+
+test "a ternary choosing between compound literals is spaced as a ternary" {
+  str src = `fun a(flag c) P {
+  `  P p = c?P{x = 1}:Box<num>{x = 2};
+  `  if r()? {
+  `    ret p;
+  `  }
+  `  ret p;
+  `}`;
+  let out = format_source(src, "t.fn").unwrap();
+  assert contains(out, "c ? P{x = 1} : Box<num>{x = 2}"), "expected the literals' ternary spaced";
+  assert contains(out, "r()? {"), "expected a propagation before a block left tight";
 }
 
 test "a plain propagation '?' still binds tight to its own operand, not spaced like a ternary" {
