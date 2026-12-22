@@ -8,12 +8,6 @@ const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, "../..", "..");
 const siteRoot = path.resolve(__dirname, "..");
 
-function parseFunVersion(zon) {
-  const m = zon.match(/\.version\s*=\s*"([^"]+)"/);
-  if (!m) return "0.0.0";
-  return m[1];
-}
-
 function parseFunVersionFromToml(toml) {
   const m = toml.match(/^version\s*=\s*"([^"]+)"/m);
   if (!m) return "0.0.0";
@@ -21,20 +15,8 @@ function parseFunVersionFromToml(toml) {
 }
 
 async function readRepoVersion() {
-  try {
-    const zonRaw = await fs.readFile(
-      path.join(repoRoot, "build.zig.zon"),
-      "utf8",
-    );
-    return parseFunVersion(zonRaw);
-  } catch (err) {
-    if (err.code !== "ENOENT") throw err;
-    const tomlRaw = await fs.readFile(
-      path.join(repoRoot, "fun.toml"),
-      "utf8",
-    );
-    return parseFunVersionFromToml(tomlRaw);
-  }
+  const tomlRaw = await fs.readFile(path.join(repoRoot, "fun.toml"), "utf8");
+  return parseFunVersionFromToml(tomlRaw);
 }
 
 const rawFunVersion = process.env.FUN_VERSION || (await readRepoVersion());
