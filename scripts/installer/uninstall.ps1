@@ -46,7 +46,7 @@ if ($null -ne $curStdlib -and $curStdlib -eq $destStdlibRoot) {
 $curFunCc = [Environment]::GetEnvironmentVariable('FUN_CC', $pathScope)
 if ($null -ne $curFunCc) {
   $c = $curFunCc.Trim('"')
-  if ($c -eq 'cl /nologo /Fe{out} {src}' -or $c -eq 'zig') {
+  if ($c -eq 'cl /nologo /Fe{out} {src}') {
     [Environment]::SetEnvironmentVariable('FUN_CC', $null, $pathScope)
   }
 }
@@ -72,7 +72,7 @@ if ($null -ne $userStdlib) {
 $userFunCc = [Environment]::GetEnvironmentVariable('FUN_CC', 'User')
 if ($null -ne $userFunCc) {
   $uc = $userFunCc.Trim('"')
-  if ($uc -eq 'cl /nologo /Fe{out} {src}' -or $uc -eq 'zig') {
+  if ($uc -eq 'cl /nologo /Fe{out} {src}') {
     [Environment]::SetEnvironmentVariable('FUN_CC', $null, 'User')
   }
 }
