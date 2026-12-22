@@ -4570,3 +4570,35 @@ test "a condition starting in parentheses carries on through a method call or an
   assert contains(out, "single"), out;
   assert !contains(out, "wrong"), out;
 }
+
+test "a const array of str passes to an array parameter as it is" {
+  // Written `char* const NAMES[3]`, its elements const, it met the
+  // parameter's plain `char**` with a C warning that the const was
+  // dropped; it's written as any other const array now.
+  str src = `use std.c.io;
+  `const str[3] NAMES = ["a", "b", "c"];
+  `fun count(str[3] names) num {
+  `  num n = 0;
+  `  for s : names {
+  `    n += 1;
+  `  }
+  `  ret n;
+  `}
+  `fun main() num {
+  `  const str[2] local = ["x", "y"];
+  `  printf("%lld %s %s\n", count(NAMES), NAMES[1], local[1]);
+  `  ret 0;
+  `}`;
+  assert_not_emits(src, "char* const NAMES", "a const str array's elements aren't const in C");
+  assert_not_emits(
+    src,
+    "char* const local",
+    "a local const str array's elements aren't const in C"
+  );
+  str out = run_source(
+    src,
+    "const_str_array_param",
+    "a const str array passed to an array parameter"
+  );
+  assert equals(out, "3 b y\n"), format("expected the array passed and read, got: {str}", out);
+}

@@ -13245,13 +13245,11 @@ impl Codegen {
         // `char*`, is one): landing `const` before it declares `const
         // char*`, incompatible with the plain `char*` every ordinary
         // `str` value uses, which is what every str-returning function
-        // and str-taking parameter expects.
+        // and str-taking parameter expects. An array of `str` is an array,
+        // written without `const` as any other array is.
         flag const_is_ptr_binding = !is_let &&
           (dtype_is_pointer(*v.var_type) || arr_as_ptr ||
-          equals(
-            v.var_type.type_str,
-            "str"
-        ));
+          equals(v.var_type.type_str, "str") && !v.var_type.is_array);
         // A `const`-bound compound value skips the C qualifier
         // entirely, not just its placement: Fun's own typechecker
         // already rejects reassigning a const binding regardless of
@@ -19172,13 +19170,12 @@ impl Codegen {
         }
         // See the matching fix on the local-variable declaration site:
         // `str` needs the same "pointer for const-placement purposes"
-        // treatment `dtype_is_pointer` alone doesn't give it.
+        // treatment `dtype_is_pointer` alone doesn't give it. An array of
+        // `str` is an array, written without `const` as any other array
+        // is, so it passes to an array parameter as it is.
         flag const_is_ptr_binding = !is_let &&
           (dtype_is_pointer(*v.var_type) || arr_as_ptr ||
-          equals(
-            v.var_type.type_str,
-            "str"
-        ));
+          equals(v.var_type.type_str, "str") && !v.var_type.is_array);
         // Same compound exclusion as the local-variable site: a real C
         // `const` on the value conflicts with every method's plain,
         // non-const `self` pointer, and Fun's own typechecker already
