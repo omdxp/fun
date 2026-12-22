@@ -151,12 +151,6 @@ export default function RunCodeBlock({ initialCode, title }: Props) {
   const [copyStatus, setCopyStatus] = useState<"idle" | "ok" | "err">("idle");
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const configuredApiBase = (import.meta.env.VITE_RUN_API_BASE ?? "")
-    .trim()
-    .replace(/\/+$/, "");
-  const runEndpoint = configuredApiBase
-    ? `${configuredApiBase}/api/run`
-    : "/api/run";
   const isGithubPages =
     typeof window !== "undefined" &&
     window.location.hostname.endsWith("github.io");
@@ -164,7 +158,8 @@ export default function RunCodeBlock({ initialCode, title }: Props) {
   // original text (see `prebake-wasm.mjs`) - an edit means there's
   // nothing to look up, only the backend (if any) can run it.
   const isUnedited = code === initialCode.trimEnd();
-  const backendUnavailable = isGithubPages && configuredApiBase === "";
+  // The backend runner only ever runs locally, beside the dev server.
+  const backendUnavailable = isGithubPages;
 
   // The `// file: name.fn` convention (`parseSnippetFiles`, shared
   // with `Playground.tsx`'s own sample loader) lets one runnable
@@ -178,7 +173,7 @@ export default function RunCodeBlock({ initialCode, title }: Props) {
   snippetRef.current = snippet;
 
   const runViaBackend = async (): Promise<RunOutcome> => {
-    const res = await fetch(runEndpoint, {
+    const res = await fetch("/api/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
@@ -233,7 +228,7 @@ export default function RunCodeBlock({ initialCode, title }: Props) {
       }
       if (backendUnavailable) {
         setStderr(
-          "Could not run this in your browser and there is no backend API available to fall back to. Run the site locally, or set up a remote runner API (see project README).",
+          "Could not run this in your browser and there is no backend API available to fall back to. Run the site locally to use the backend runner (see project README).",
         );
         return;
       }

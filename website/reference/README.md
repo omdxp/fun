@@ -79,16 +79,17 @@ pub fun pick() num { ret 7; }
 - Each marker starts a new file at the given path (relative, must end in `.fn`).
 - The runner executes `main.fn` if present; otherwise it uses the first file.
 
-## Remote runtime API (optional)
+## Who can reach the runner
 
-By default, the frontend calls `/api/run` (works with local `npm run dev` proxy/server).
+The runner compiles and runs whatever code it's sent, with your user's
+access to files, network and shell, so it only ever answers this machine:
 
-For static hosting (like GitHub Pages), you can enable runnable blocks by setting:
+- it listens on `127.0.0.1`, and the dev server on `localhost`;
+- it refuses a request whose `Host` isn't a loopback name, or that comes
+  from a page on another origin;
+- the snippet runs with only the environment variables a C compiler needs,
+  not the server's own.
 
-- `VITE_RUN_API_BASE=https://<your-runner-host>`
-
-Then the frontend sends execution requests to:
-
-- `https://<your-runner-host>/api/run`
-
-If `VITE_RUN_API_BASE` is not set on `github.io`, the Run button remains visible but execution is disabled with an explanatory message.
+There is no remote runner. On GitHub Pages, examples run in the browser
+through WebAssembly, and an edited example that needs the backend says to
+run the site locally.
