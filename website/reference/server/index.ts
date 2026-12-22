@@ -1,4 +1,3 @@
-import cors from "cors";
 import express from "express";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -10,8 +9,56 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const app = express();
 
-app.use(cors());
+// The runner executes whatever code it's sent, so it only answers this
+// machine: it listens on loopback, and turns away a request naming any
+// other host (a DNS-rebinding page) or coming from another site's page.
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+function isLoopbackHost(hostHeader: string | undefined) {
+  if (!hostHeader) return false;
+  const host = hostHeader.startsWith("[")
+    ? hostHeader.slice(0, hostHeader.indexOf("]") + 1)
+    : hostHeader.split(":")[0];
+  return LOOPBACK_HOSTS.has(host.toLowerCase());
+}
+
+function isLoopbackOrigin(origin: string | undefined) {
+  if (origin === undefined) return true;
+  try {
+    return isLoopbackHost(new URL(origin).host);
+  } catch {
+    return false;
+  }
+}
+
+app.use((req, res, next) => {
+  if (!isLoopbackHost(req.headers.host) || !isLoopbackOrigin(req.headers.origin)) {
+    res.status(403).json({ ok: false, error: "The runner only answers requests from this machine." });
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: "1mb" }));
+
+// What a snippet's compile and run inherit: enough to find the C compiler
+// on any platform, none of the server's other variables.
+const PASSED_ENV = new Set(
+  [
+    "PATH", "PATHEXT", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "LANG",
+    "SYSTEMROOT", "WINDIR", "COMSPEC", "LOCALAPPDATA", "APPDATA", "PROGRAMDATA",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE", "INCLUDE", "LIB", "LIBPATH", "FUN_CC", "FUN_CC_ARGS",
+  ],
+);
+
+function snippetEnv() {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (PASSED_ENV.has(key.toUpperCase())) env[key] = value;
+  }
+  env.FUN_STDLIB_DIR = stdlibDir;
+  return env;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -142,10 +189,7 @@ app.post("/api/run", async (req, res) => {
       ["-in", srcPath],
       {
         cwd: repoRoot,
-        env: {
-          ...process.env,
-          FUN_STDLIB_DIR: stdlibDir,
-        },
+        env: snippetEnv(),
         timeout: 10000,
         maxBuffer: 1024 * 1024,
       },
@@ -179,6 +223,6 @@ if (process.env.NODE_ENV === "production") {
 }
 
 const port = Number(process.env.PORT ?? 8787);
-app.listen(port, () => {
+app.listen(port, "127.0.0.1", () => {
   console.log(`Fun reference server running at http://localhost:${port}`);
 });
