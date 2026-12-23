@@ -4162,6 +4162,8 @@ fun _reserved(Vec<Item>* items, flag snippets) {
   // special-cases both), just identifiers the parser treats specially
   // at a call site, so `keywords()` above never lists them.
   items.push(_item("sizeof", .Keyword, "the size of a type in bytes"));
+  items.push(_item("embed", .Keyword, "a file's bytes, read when compiling"));
+  items.push(_item("embed_str", .Keyword, "a file's text, read when compiling"));
   items.push(_item("fork", .Keyword, "spawns an async call, no wait"));
 }
 

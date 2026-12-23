@@ -17,6 +17,7 @@ use ..ast.doc_comments;
 use ..parser.datatype_defs;
 use ..parser.import_resolver;
 use ..semantics.warnings;
+use ..semantics.embed;
 use std.string;
 use std.vec;
 use std.option;
@@ -388,12 +389,24 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
   Token t = found.unwrap();
 
   fit t.type {
+    .String -> {
+      let embedded = _embedded_file_at(&tokens, t, doc);
+      if embedded.is_none() {
+        ret NO_HOVER;
+      }
+      str file = embedded.unwrap();
+      defer free(file);
+      ret _hover_result(
+        format("`{str}`, {num} bytes", token_word(t), size(file)),
+        span_of(t, doc.text)
+      );
+    }
     .Keyword -> {
       if equals(token_word(t), "as") {
         ret _hover_result(_as_keyword_doc(&tokens, t), span_of(t, doc.text));
       }
       // `nil`/`panic` are reserved words, but also two of
-      // `std/builtins.fn`'s own five real declarations - resolved
+      // `std/builtins.fn`'s own real declarations - resolved
       // through that declaration, the same as `sizeof` below, rather
       // than `keyword_doc`'s own generic reserved-word text.
       let nil_or_panic = _builtins_doc_declaration(cache, doc.path, token_word(t));
@@ -542,8 +555,8 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
       // regardless of whether this file imports it - the same as
       // `nil`/`panic` above - rather than `keyword_doc`'s own generic
       // text.
-      if equals(token_word(t), "sizeof") {
-        let sizeof_decl = _builtins_doc_declaration(cache, doc.path, "sizeof");
+      if equals(token_word(t), "sizeof") || is_embed_builtin(token_word(t)) {
+        let sizeof_decl = _builtins_doc_declaration(cache, doc.path, token_word(t));
         if sizeof_decl.is_some() {
           ret _builtins_doc_hover(sizeof_decl.unwrap(), span_of(t, doc.text));
         }
@@ -927,6 +940,21 @@ pub fun definition(AnalysisCache* cache, Document doc, num line, num character) 
       }
     }
     .Boolean -> {}
+    .String -> {
+      let embedded = _embedded_file_at(&tokens, t, doc);
+      if embedded.is_none() {
+        ret NO_LOCATION;
+      }
+      str file = embedded.unwrap();
+      defer free(file);
+      StringBuilder b = string_builder_init(96);
+      b.append("[{\"uri\":");
+      str file_uri = path_to_uri(file);
+      json_quote_into(&b, file_uri);
+      free(file_uri);
+      b.append(`,"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}}]`);
+      ret b.build();
+    }
     _ -> { ret NO_LOCATION; }
   }
   if t.type != .Identifier {
@@ -952,8 +980,8 @@ pub fun definition(AnalysisCache* cache, Document doc, num line, num character) 
   // `nil`/`panic`/`true`/`false` above - nothing else could ever
   // declare it; always its own real declaration, regardless of
   // whether this file imports `std.builtins`.
-  if equals(token_word(t), "sizeof") {
-    let sizeof_decl = _builtins_doc_declaration(cache, doc.path, "sizeof");
+  if equals(token_word(t), "sizeof") || is_embed_builtin(token_word(t)) {
+    let sizeof_decl = _builtins_doc_declaration(cache, doc.path, token_word(t));
     if sizeof_decl.is_some() {
       ret _location_result(doc, sizeof_decl.unwrap());
     }
@@ -1167,6 +1195,26 @@ pub fun definition_workspace_wide(
     }
   }
   ret NO_LOCATION;
+}
+
+// The file an `embed("path")` or `embed_str("path")` argument names, when
+// `t` is that argument and the file is there.
+fun _embedded_file_at(Vec<Token>* tokens, Token t, Document doc) Option<str> {
+  num at = index_of_token(tokens, t);
+  if at < 2 {
+    ret .None;
+  }
+  Token callee = tokens.get(at - 2);
+  if !token_is_operator(tokens.get(at - 1), "(") || callee.type != .Identifier ||
+    !is_embed_builtin(token_word(callee)) {
+    ret .None;
+  }
+  str file = embed_resolve(doc.path, token_word(t));
+  if !exists(file) || is_dir(file) {
+    free(file);
+    ret .None;
+  }
+  ret .Some(file);
 }
 
 // A single-element `Location[]`, the shape every definition-like
@@ -2301,7 +2349,7 @@ fun _import_hover_result(str target, Span s) str {
 // available without an import, the same way a keyword is.
 fun _is_builtins_doc_name(str w) flag {
   ret equals(w, "sizeof") || equals(w, "nil") || equals(w, "true") || equals(w, "false") ||
-    equals(w, "panic");
+    equals(w, "panic") || is_embed_builtin(w);
 }
 
 // `word`'s own real declaration in whichever file `import_path` names,
@@ -2827,6 +2875,20 @@ pub fun keyword_doc(str word) str {
       `Spawns a call as a virtual thread and carries on without its
       `result. The target must be an async fun, and main waits for every
       `fork before it exits.`
+    );
+  }
+  if equals(word, "embed") {
+    ret _doc(
+      `embed("path")`,
+      `A file's bytes, read when the program is compiled: a u8 array of the
+      `file's size. The path is relative to the source file naming it.`
+    );
+  }
+  if equals(word, "embed_str") {
+    ret _doc(
+      `embed_str("path")`,
+      `A file's text, read when the program is compiled. The path is
+      `relative to the source file naming it.`
     );
   }
   if equals(word, "sizeof") {
