@@ -9,7 +9,9 @@ use std.string;
 use ..lexer.lexer;
 use ..parser.parse_state;
 use ..parser.parser;
+use ..parser.import_resolver;
 use ..semantics.alias_expand;
+use ..semantics.typecheck;
 use ..codegen.codegen;
 use ..codegen.codegen_state;
 
@@ -4619,4 +4621,140 @@ test "a ternary chooses between compound literals" {
   `}`;
   str out = run_source(src, "ternary_compound_literals", "a ternary of compound literals");
   assert equals(out, "2 7\n"), format("expected each ternary's chosen literal, got: {str}", out);
+}
+
+// Stages `bytes` as a file beside the test fixtures, under `name`.
+fun _stage_embedded(str name, u8* bytes, num n) str {
+  str path = format("src/tests/fixtures/{str}", name);
+  assert write_binary(path, bytes, n).is_ok(), format("expected to stage {str}", path);
+  ret path;
+}
+
+// What the compiler says about `src` staged as a fixture, or "" when it
+// compiles.
+fun _embed_error(str src, str name) str {
+  str path = format("src/tests/fixtures/{str}.fn", name);
+  assert write_string(path, src), format("expected to stage {str}", path);
+  defer remove_file(path);
+  let parsed = parse_program_with_imports(path);
+  if parsed.is_err() {
+    ret parsed.unwrap_err();
+  }
+  let merged = parsed.unwrap();
+  let checked = typecheck_program_with_aliases(&merged.nodes, &merged.aliases);
+  if checked.is_err() {
+    ret checked.unwrap_err().message;
+  }
+  ret "";
+}
+
+test "embed and embed_str read a file when the program is compiled" {
+  u8[4] staged = [0, 1, 2, 255];
+  str bin = _stage_embedded("embed_run.bin", &staged[0], 4);
+  defer remove_file(bin);
+  str txt_path = "src/tests/fixtures/embed_run.txt";
+  assert write_string(txt_path, "hi there"), "expected to stage the text";
+  defer remove_file(txt_path);
+  str src = `use std.io;
+  `use std.string;
+  `const u8[] BYTES = embed("embed_run.bin");
+  `const str TEXT = embed_str("embed_run.txt");
+  `u8[4] FIXED = embed("embed_run.bin");
+  `let INFERRED = embed("embed_run.bin");
+  `fun total(u8* data, num n) num {
+  `  num sum = 0;
+  `  num i = 0;
+  `  for i < n {
+  `    sum = sum + data[i];
+  `    i = i + 1;
+  `  }
+  `  ret sum;
+  `}
+  `fun main() {
+  `  println_fmt("bytes {num} {num}", len(BYTES), BYTES[3]);
+  `  println_fmt("text {str} {num}", TEXT, len(TEXT));
+  `  println_fmt("fixed {num} inferred {num}", len(FIXED), len(INFERRED));
+  `  u8[] local = embed("embed_run.bin");
+  `  let also = embed("embed_run.bin");
+  `  println_fmt("local {num} {num}", len(local), len(also));
+  `  println_fmt("passed {num}", total(embed("embed_run.bin"), 4));
+  `  num walked = 0;
+  `  for b : embed("embed_run.bin") {
+  `    walked = walked + b;
+  `  }
+  `  println_fmt("walked {num}", walked);
+  `}`;
+  str out = run_source(src, "embed_run", "embed reads files when compiling");
+  assert contains(out, "bytes 4 255"), "expected the bytes and their count";
+  assert contains(out, "text hi there 8"), "expected the text";
+  assert contains(out, "fixed 4 inferred 4"), "expected a sized array and a let to hold the file";
+  assert contains(out, "local 4 4"), "expected local arrays to hold the file";
+  assert contains(out, "passed 258"), "expected the bytes passed as a pointer";
+  assert contains(out, "walked 258"), "expected a loop over the file's bytes";
+}
+
+test "a file embedded twice is written once" {
+  u8[2] staged = [7, 9];
+  str bin = _stage_embedded("embed_once.bin", &staged[0], 2);
+  defer remove_file(bin);
+  str src = `fun first() u8* { ret embed("embed_once.bin"); }
+  `fun second() u8* { ret embed("embed_once.bin"); }
+  `fun main() { }`;
+  let out = emit_c_with_imports(src, "embed_once", "a file embedded twice is written once");
+  assert contains(out, "__fun_embed_0[]"), "expected the file's array";
+  assert !contains(out, "__fun_embed_1"), "expected no second copy";
+}
+
+test "embed reports a path it cannot read" {
+  u8[1] staged = [1];
+  str bin = _stage_embedded("embed_err.bin", &staged[0], 1);
+  defer remove_file(bin);
+  str empty = _stage_embedded("embed_empty.bin", &staged[0], 0);
+  defer remove_file(empty);
+  assert contains(
+    _embed_error(`fun main() { u8[] x = embed("embed_missing.bin"); }`, "embed_e1"),
+    "no such file"
+  ), "expected a missing file reported";
+  assert contains(
+    _embed_error(`fun main() { str p = "embed_err.bin"; u8[] x = embed(p); }`, "embed_e2"),
+    "string literal"
+  ), "expected a path that isn't a literal reported";
+  assert contains(
+    _embed_error(`fun main() { u8[] x = embed("fixtures\\embed_err.bin"); }`, "embed_e3"),
+    "forward slashes"
+  ), "expected a backslash path reported";
+  assert contains(
+    _embed_error(`fun main() { u8[] x = embed("embed_empty.bin"); }`, "embed_e4"),
+    "the file is empty"
+  ), "expected an empty file reported";
+  assert contains(
+    _embed_error(`fun main() { u8[2] x = embed("embed_err.bin"); }`, "embed_e5"),
+    "holds 2 bytes, but the embedded file has 1"
+  ), "expected a size mismatch reported";
+  assert contains(
+    _embed_error(`fun embed(num x) num { ret x; }`, "embed_e6"),
+    "'embed' is a builtin"
+  ), "expected a function named embed refused";
+  assert equals(
+    _embed_error(`fun main() { str s = embed_str("embed_empty.bin"); }`, "embed_e7"),
+    ""
+  ), "expected an empty file read as empty text";
+}
+
+test "len gives an array's size, and refuses an array with none" {
+  str src = `use std.io;
+  `use std.string;
+  `fun sized(num[3] a) num { ret len(a); }
+  `fun main() {
+  `  num[3] lit = [1, 2, 3];
+  `  u8[] bare = [9, 8];
+  `  let inferred = [4, 5, 6, 7];
+  `  println_fmt("{num} {num} {num} {num}", len(lit), len(bare), len(inferred), sized(lit));
+  `}`;
+  str out = run_source(src, "len_of_arrays", "len gives an array's size");
+  assert contains(out, "3 2 4 3"), "expected each array's size";
+  assert contains(
+    _embed_error(`fun unsized(num[] a) num { ret len(a); }`, "len_unsized"),
+    "len of an array needs its size"
+  ), "expected an unsized array parameter refused";
 }

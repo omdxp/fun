@@ -196,6 +196,7 @@ try {
   $expected = @{
     'examples\test.fn'                            = @('The factorial of')
     'examples\advanced\array_copies.fn'           = @('0.5 0.5 0.25', '0.5 0.25 5')
+    'examples\embed\main.fn'                      = @('Hello from a file', '6 bytes, adding up to 510')
     'examples\advanced\operator_operands.fn'      = @('picked 20', 'lane 3')
     'examples\advanced\conditional_calls.fn'      = @('0 -1', 'hits 1, taken 2', 'apple banana cherry')
     'examples\advanced\callable_collections.fn'   = @('8 7', '105 100')

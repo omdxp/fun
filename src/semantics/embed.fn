@@ -1,0 +1,144 @@
+// Files embedded at compile time.
+//
+// `embed("path")` stands for a file's bytes as a `u8` array whose size is
+// the file's, and `embed_str("path")` for its text as a `str`. The path is
+// a string literal, read relative to the source file that names it.
+
+use ..ast.ast;
+use std.string;
+use std.result;
+use std.vec;
+use std.fs;
+use std.path;
+use std.error;
+
+// Whether `name` is one of the embedding builtins.
+pub fun is_embed_builtin(str name) flag {
+  ret equals(name, "embed") || equals(name, "embed_str");
+}
+
+// The builtin `node` calls, `embed` or `embed_str`, or "" for any other
+// node.
+pub fun embed_call_name(Node* node) str {
+  if node == nil {
+    ret "";
+  }
+  fit node.kind {
+    .Expression(e) -> {
+      if !equals(e.op, "()") || !e.has_left {
+        ret "";
+      }
+      fit e.left.kind {
+        .Identifier(name) -> {
+          if is_embed_builtin(name) {
+            ret name;
+          }
+        }
+        _ -> {}
+      }
+    }
+    .ExpressionParenthesis(inner) -> { ret embed_call_name(inner); }
+    _ -> {}
+  }
+  ret "";
+}
+
+// What an embedding call names: the file to read, or why it can't name
+// one.
+pub fun embed_call_file(Node* node) Result<str, str> {
+  fit node.kind {
+    .ExpressionParenthesis(inner) -> { ret embed_call_file(inner); }
+    .Expression(e) -> { ret embed_expr_file(e); }
+    _ -> {}
+  }
+  ret .Err("not an embedding call");
+}
+
+// The file the call `e` embeds, read relative to the file the call is
+// written in.
+pub fun embed_expr_file(ExprNode e) Result<str, str> {
+  str name = "embed";
+  str from = "";
+  if e.has_left {
+    fit e.left.kind {
+      .Identifier(callee) -> { name = callee; }
+      _ -> {}
+    }
+    if e.left.has_pos {
+      from = e.left.pos.filename;
+    }
+  }
+  if !e.has_right {
+    ret .Err(format("{str} takes the path of a file", name));
+  }
+  // The argument list is parenthesized, and the parentheses are a node of
+  // their own.
+  Node* arg = e.right;
+  fit arg.kind {
+    .ExpressionParenthesis(inner) -> { arg = inner; }
+    _ -> {}
+  }
+  fit arg.kind {
+    .String(written) -> {
+      if !arg.flags.is_raw_string && contains(written, "\\") {
+        ret .Err(format("{str} paths are written with forward slashes", name));
+      }
+      ret .Ok(embed_resolve(from, written));
+    }
+    _ -> {}
+  }
+  ret .Err(format("{str} takes a string literal naming a file", name));
+}
+
+// `written` read relative to the directory of `from_file`, the source
+// file naming it; an absolute path is kept as it is.
+pub fun embed_resolve(str from_file, str written) str {
+  if is_abs(written) || equals(from_file, "") {
+    ret substr(written, 0, len(written));
+  }
+  str dir = dirname(from_file);
+  defer free(dir);
+  if equals(dir, from_file) {
+    ret substr(written, 0, len(written));
+  }
+  ret path_join(dir, written);
+}
+
+// The size of the file at `path` in bytes, or why it can't be embedded.
+pub fun embed_file_size(str path) Result<num, str> {
+  if !exists(path) || is_dir(path) {
+    ret .Err(format("cannot embed '{str}': no such file", path));
+  }
+  ret .Ok(size(path));
+}
+
+// The bytes of the file at `path`.
+pub fun embed_read(str path) Result<Vec<u8>, Error> {
+  ret read_binary(path);
+}
+
+// `bytes` as a C array initializer, ending in a zero byte when `nul` is
+// set so it reads as a string.
+pub fun embed_c_initializer(Vec<u8>* bytes, flag nul) str {
+  StringBuilder out = string_builder_init(bytes.len * 4 + 8);
+  out.append("{");
+  num i = 0;
+  for i < bytes.len {
+    if i > 0 {
+      out.append_char(',');
+    }
+    if i % 32 == 0 {
+      out.append_char('\n');
+    }
+    out.append_num(bytes.get(i) as num);
+    i = i + 1;
+  }
+  if nul {
+    if bytes.len > 0 {
+      out.append_char(',');
+    }
+    out.append_char('0');
+  }
+  out.append("}");
+  ret out.build();
+}

@@ -22,6 +22,7 @@ use std.ctype;
 use std.set;
 use ..semantics.warnings;
 use ..semantics.typecheck;
+use ..semantics.embed;
 
 pub enum CodegenErrorKind {
   UnsupportedNode,
@@ -714,6 +715,12 @@ pub compound Codegen {
   // Each `__fun_fn_as_closure_N` trampoline already emitted, keyed by
   // the C signature it calls through.
   Map<str, str> fn_closure_trampolines;
+  // Each file embedded so far, keyed by builtin and path, and the C array
+  // holding it, so a file embedded twice is written once.
+  Map<str, str> embedded_files;
+  // Set while a declaration of an array type is initialized from
+  // `embed(...)`, which then writes its bytes as the initializer itself.
+  flag embed_array_initializer;
   // Emit exactly one `fuzz` block as a harness in place of the program's
   // own `main`.
   flag fuzz_mode;
@@ -867,6 +874,8 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.try_call_counter = 0;
   g.closure_counter = 0;
   g.fn_closure_trampolines.init(8);
+  g.embedded_files.init(4);
+  g.embed_array_initializer = false;
   g.closure_alias_names = set_init("", 4);
   g.hoist_scratch_depth = 0;
   // Matches `g.state`, so `self.state == self.root_state` is already
@@ -8575,6 +8584,57 @@ impl Codegen {
     ret out;
   }
 
+  // `embed(...)` and `embed_str(...)`: the file's bytes, written once per
+  // file into a static array placed before the item using it, and named
+  // wherever it's used. An array declared from `embed` takes the bytes as
+  // its own initializer instead.
+  emit_embed(ExprNode e, str name) Option<CodegenErrorKind> {
+    let file = embed_expr_file(e);
+    if file.is_err() {
+      ret .Some(.InvalidNode);
+    }
+    str path = file.unwrap();
+    defer free(path);
+    let read = embed_read(path);
+    if read.is_err() {
+      ret .Some(.InvalidNode);
+    }
+    Vec<u8> bytes = read.unwrap();
+    defer bytes.free();
+    flag text = equals(name, "embed_str");
+    if self.embed_array_initializer && !text {
+      self.embed_array_initializer = false;
+      str init = embed_c_initializer(&bytes, false);
+      defer free(init);
+      self.state.write(init);
+      ret .None;
+    }
+    str key = format("{str}:{str}", name, path);
+    str array_name = "";
+    let known = self.embedded_files.at(key);
+    if known.is_some() {
+      array_name = known.unwrap();
+      free(key);
+    } else {
+      array_name = format("__fun_embed_{num}", self.embedded_files.len());
+      str init = embed_c_initializer(&bytes, text);
+      defer free(init);
+      // Aligned for data read as wider words, such as SPIR-V.
+      str def = format(
+        "static _Alignas(16) const unsigned char {str}[] = {str};\n",
+        array_name,
+        init
+      );
+      self.emit_hoisted(def);
+      free(def);
+      self.embedded_files.put(key, array_name);
+    }
+    self.state.write(text ? "((char*)" : "((uint8_t*)");
+    self.state.write(array_name);
+    self.state.write(")");
+    ret .None;
+  }
+
   // Emits a call `callee(arg1, arg2, ...)`: a plain-identifier callee (an
   // ordinary free-function call) directly, or delegates to
   // `emit_method_call` when the callee is a `.`-Expression
@@ -9483,6 +9543,28 @@ impl Codegen {
     // argument (`sizeof(flag)`, `sizeof(chr)`, ...), since
     // `write_type_name` passes an unrecognized name through
     // `map_type_to_c` unchanged.
+    if is_embed_builtin(callee_name) {
+      ret self.emit_embed(e, callee_name);
+    }
+    // An array's length, which typecheck has checked is known: the array
+    // is a real C array here, never a pointer.
+    if equals(callee_name, "len") && args.len == 1 {
+      let measured = self.infer_arg_dtype(args.get(0));
+      if measured.is_some() && measured.unwrap().is_array && measured.unwrap().pointer_depth == 0 {
+        self.state.write("((int64_t)(sizeof(");
+        let lerr = self.emit_expr(*args.get(0));
+        if lerr.is_some() {
+          ret lerr;
+        }
+        self.state.write(") / sizeof((");
+        let lerr2 = self.emit_expr(*args.get(0));
+        if lerr2.is_some() {
+          ret lerr2;
+        }
+        self.state.write(")[0])))");
+        ret .None;
+      }
+    }
     if equals(callee_name, "sizeof") && args.len == 1 {
       // `sizeof(Generic<T>)` parses as a zero-field `.CompoundInit` node
       // carrying a plain type reference, resolved (and, on first use,
@@ -13230,6 +13312,10 @@ impl Codegen {
               .Bracket(_) -> { arr_as_ptr = false; }
               _ -> {}
             }
+            // An embedded file's bytes are an array literal too.
+            if equals(embed_call_name(v.val), "embed") {
+              arr_as_ptr = false;
+            }
           }
         }
 
@@ -13329,6 +13415,11 @@ impl Codegen {
                 }
               }
               _ -> {}
+            }
+            // An embedded file's bytes are an array literal too.
+            if equals(embed_call_name(v.val), "embed") {
+              let_is_bracket_literal = true;
+              let_lit_elem_c_type = "uint8_t";
             }
           }
           if let_is_bracket_literal {
@@ -13470,7 +13561,10 @@ impl Codegen {
         // A fixed-size array initialized from another array value, not a
         // `[...]` literal: C can't initialize an array from an array, so
         // it's declared and then copied.
-        if v.has_val && _is_fixed_array_dtype(*v.var_type) && !_is_bracket_literal(v.val) {
+        flag embed_init = v.has_val && (v.var_type.is_array || is_let) &&
+          equals(embed_call_name(v.val), "embed");
+        if v.has_val && _is_fixed_array_dtype(*v.var_type) && !_is_bracket_literal(v.val) &&
+          !embed_init {
           self.state.write("; memcpy(");
           self.state.write(v.name);
           self.state.write(", ");
@@ -13600,7 +13694,9 @@ impl Codegen {
           }
           flag var_closure_coerce = !is_let && !did_shape_coerce &&
             self._open_closure_coerce(*v.var_type, v.val);
+          self.embed_array_initializer = embed_init;
           let verr = self.emit_expr(*v.val);
+          self.embed_array_initializer = false;
           self.expected_let_dt = prev_expected_let_dt;
           if did_shape_coerce {
             self.state.write(")");
@@ -15216,9 +15312,13 @@ impl Codegen {
   }
 
   emit_for_iter(ForIterNode fi) Option<CodegenErrorKind> {
-    // An array literal (`for x : [1, 2, 3]`) or a dereferenced pointer
-    // (`for x : *v`) is bound to a hidden local first, inside its own
-    // block, and the loop walks that, the copy a loop walks anyway.
+    // An array literal (`for x : [1, 2, 3]`), an embedded file or a
+    // dereferenced pointer (`for x : *v`) is bound to a hidden local first,
+    // inside its own block, and the loop walks that, the copy a loop walks
+    // anyway.
+    if equals(embed_call_name(fi.iterable), "embed") {
+      ret self._emit_for_over_temp(fi);
+    }
     fit fi.iterable.kind {
       .Bracket(_) -> { ret self._emit_for_over_temp(fi); }
       .Unary(iu) -> {
@@ -18962,8 +19062,10 @@ impl Codegen {
   _global_init_needs_runtime(Node n) flag {
     fit n.kind {
       .Expression(e) -> {
+        // An embedded file is data the compiler writes, constant as any
+        // literal.
         if equals(e.op, "()") {
-          ret true;
+          ret equals(embed_call_name(&n), "");
         }
         if e.has_left && self._global_init_needs_runtime(*e.left) {
           ret true;
@@ -19166,6 +19268,10 @@ impl Codegen {
               .Bracket(_) -> { arr_as_ptr = false; }
               _ -> {}
             }
+            // An embedded file's bytes are an array literal too.
+            if equals(embed_call_name(v.val), "embed") {
+              arr_as_ptr = false;
+            }
           }
         }
         // See the matching fix on the local-variable declaration site:
@@ -19235,6 +19341,11 @@ impl Codegen {
               }
             }
             _ -> {}
+          }
+          // An embedded file's bytes are an array literal too.
+          if equals(embed_call_name(v.val), "embed") {
+            glet_is_bracket_literal = true;
+            glet_lit_elem_c_type = "uint8_t";
           }
         }
         if is_let {
@@ -19577,7 +19688,10 @@ impl Codegen {
           if folded.is_some() {
             self.state.write(format_num(folded.unwrap()));
           } else {
+            self.embed_array_initializer = (is_let || v.var_type.is_array) &&
+              equals(embed_call_name(v.val), "embed");
             verr = self.emit_expr(*v.val);
+            self.embed_array_initializer = false;
           }
           self.in_array_initializer = prev_arr_init;
           self.in_bare_initializer_context = prev_bare_init;
@@ -20260,6 +20374,22 @@ impl Codegen {
   }
 
   infer_let_expr_type(Node* val) Option<DataType> {
+    // An embedded file is a `u8` array, or a `str` read as text.
+    str embedded = embed_call_name(val);
+    if !equals(embedded, "") {
+      DataType edt = dtype_new();
+      if equals(embedded, "embed_str") {
+        edt.type_str = "str";
+        edt.kind = .Str;
+      } else {
+        edt.type_str = "u8";
+        edt.kind = .Num;
+        edt.is_array = true;
+        edt.flags.is_array = true;
+        edt.array_depth = 1;
+      }
+      ret .Some(edt);
+    }
     fit val.kind {
       .Identifier(name) -> {
         // Prefer the full structural DataType (generic_args intact) so a
