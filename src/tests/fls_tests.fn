@@ -12233,3 +12233,21 @@ test "a method called on a parenthesized index expression resolves" {
   );
   assert contains(hover(&reads, doc, 9, 15), "cross(V* self, V o) num"), "expected the method of the element type";
 }
+
+test "an embedded file's path hovers with its size and leads to the file" {
+  str data = "src/tests/fixtures/embed_fls.txt";
+  assert write_string(data, "four"), "expected to stage the file";
+  defer remove_file(data);
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "src/tests/fixtures/embed_fls.fn",
+    `const str WORD = embed_str("embed_fls.txt");
+    `const u8[] RAW = embed("embed_fls.txt");`
+  );
+  assert contains(hover(&reads, doc, 0, 30), "4 bytes"), "expected the file's size";
+  assert contains(definition(&reads, doc, 0, 30), "embed_fls.txt"), "expected the file itself";
+  assert contains(hover(&reads, doc, 1, 20), "a u8 array"), "expected embed's own doc";
+  assert contains(hover(&reads, doc, 0, 20), "A file's text"), "expected embed_str's own doc";
+  assert contains(definition(&reads, doc, 1, 20), "builtins.fn"), "expected embed's declaration";
+}

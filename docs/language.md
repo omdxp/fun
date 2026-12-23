@@ -211,6 +211,38 @@ fun main() {
 The size can be any expression, including a named `const`, and
 brackets can repeat for a multi-dimensional array: `num[N][N] m;`.
 
+`len` gives an array's size, which is known when the program is
+compiled: written in brackets, or taken from the initializer of an array
+written without one (`u8[] bytes = [1, 2];` holds two). An array
+parameter written without a size has none to give, so `len` refuses it.
+
+### Embedding files
+
+`embed("path")` reads a file into the program when it's compiled, as a
+`u8` array the size of the file; `embed_str("path")` reads it as a `str`.
+The path is a string literal, written with forward slashes and relative
+to the source file naming it, so the program carries the file with it
+and needs nothing beside it when it runs. A file that's missing, or empty
+for `embed`, is an error at the call.
+
+```fun
+use std.io;
+use std.string;
+
+const u8[] PALETTE = embed("assets/palette.bin");
+const str GREETING = embed_str("assets/greeting.txt");
+
+fun main() {
+  print(GREETING);
+  println_fmt("{num} bytes", len(PALETTE));
+}
+```
+
+An array written with a size must match the file's
+(`u8[6] p = embed("assets/palette.bin");`), and passing `embed(...)`
+where a `u8*` is expected hands over the bytes without a copy. A file
+embedded in several places is written into the program once.
+
 ### Pointers
 
 Pointer depth is written `Type*`: `Node* next;`. Self-referential and
@@ -733,7 +765,7 @@ fun main() {
 `align(N)` makes something start at an address that is a multiple of `N`
 bytes, a power of two: a page table, a DMA buffer, a cache-line-sized
 counter. It goes in front of a compound or union (every value of the
-type), a field, or a variable, global or local.
+type), a field, or a variable or constant, global or local.
 
 ```fun
 use std.io;

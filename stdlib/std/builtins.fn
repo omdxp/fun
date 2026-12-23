@@ -8,7 +8,7 @@
 //
 // This module is signature-only: nothing here is ever compiled, only
 // read - by a person, and by fls, which resolves hover and
-// goto-definition on `sizeof`/`nil`/`true`/`false`/`panic` through
+// goto-definition on `sizeof`/`embed`/`nil`/`true`/`false`/`panic` through
 // these exact declarations, the same ordinary path any other real
 // declaration already uses. Codegen's own early-prototype pass knows
 // this file by name and skips every node declared in it, the same way
@@ -20,6 +20,15 @@
 // The size of a type in bytes, resolved at compile time. Stands for
 // num wherever it is written.
 pub fun sizeof(raw* type_or_value) num;
+
+// A file's bytes, read when the program is compiled: a u8 array the
+// size of the file. The path is a string literal, relative to the source
+// file that names it.
+pub fun embed(str path) u8[];
+
+// A file's text, read when the program is compiled. The path is a string
+// literal, relative to the source file that names it.
+pub fun embed_str(str path) str;
 
 // The null pointer value. Valid wherever a pointer type is expected.
 pub const raw* nil = 0;

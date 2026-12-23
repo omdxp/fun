@@ -10,6 +10,7 @@ use ..ast.ast;
 use ..ast.constant;
 use ..lexer.token;
 use ..parser.datatype_defs;
+use embed;
 use std.string;
 use std.io;
 use std.vec;
@@ -1817,6 +1818,40 @@ impl Checker {
     );
   }
 
+  // `embed("path")` is the file's bytes, a `u8` array of the file's size;
+  // `embed_str("path")` its text.
+  check_embed(Node* node, str name, Vec<Node*>* args) CheckedType {
+    if args.len != 1 {
+      self.fail(format("{str} takes the path of a file", name), node);
+      ret checked_unknown();
+    }
+    let file = embed_call_file(node);
+    if file.is_err() {
+      self.fail(file.unwrap_err(), node);
+      ret checked_unknown();
+    }
+    str path = file.unwrap();
+    defer free(path);
+    let bytes = embed_file_size(path);
+    if bytes.is_err() {
+      self.fail(bytes.unwrap_err(), node);
+      ret checked_unknown();
+    }
+    if equals(name, "embed_str") {
+      ret checked_of(.Str);
+    }
+    if bytes.unwrap() == 0 {
+      self.fail(format("cannot embed '{str}': the file is empty", path), node);
+      ret checked_unknown();
+    }
+    CheckedType t = checked_of(.Num);
+    t.width = "u8";
+    t.is_array = true;
+    t.array_depth = 1;
+    t.array_sizes.push(bytes.unwrap());
+    ret t;
+  }
+
   // True for a name that reads as a type rather than a value, which is
   // what `sizeof` measures.
   _sizeof_names_a_type(Node* node) flag {
@@ -2965,6 +3000,13 @@ impl Checker {
     t.is_array = true;
     t.array_depth = held.array_depth + 1;
     t.is_number_array_literal = all_numbers;
+    // A one-deep literal's size is how many elements it holds.
+    if t.array_depth == 1 {
+      Vec<num> sizes;
+      sizes.init(1);
+      sizes.push(elements.len);
+      t.array_sizes = sizes;
+    }
     ret t;
   }
 
@@ -4922,6 +4964,22 @@ impl Checker {
       }
       ret self.check_method_call(node, e, &args, env, awaited);
     }
+    if is_embed_builtin(name) {
+      ret self.check_embed(node, name, &args);
+    }
+    // An array's length is its size, known when it's compiled.
+    if equals(name, "len") && args.len == 1 {
+      CheckedType measured = self.infer(args.get(0), env);
+      if measured.is_array && measured.pointer_depth == 0 {
+        if measured.array_sizes.len == 0 || measured.array_sizes.get(0) < 0 {
+          self.fail(
+            "len of an array needs its size: give it one in brackets or an initializer",
+            node
+          );
+        }
+        ret checked_of(.Num);
+      }
+    }
     if _is_builtin_call(name) {
       if equals(name, "sizeof") {
         if args.len != 1 || !self._sizeof_names_a_type(args.get(0)) {
@@ -6673,6 +6731,29 @@ impl Checker {
         );
         ret;
       }
+      if !is_unknown(declared) && declared.is_array && declared.pointer_depth == 0 &&
+        value.is_array && value.pointer_depth == 0 && value.array_sizes.len == 1 &&
+        declared.array_depth == 1 {
+        // A file embedded into an array of a written size must fill it.
+        if declared.array_sizes.len == 1 && declared.array_sizes.get(0) >= 0 &&
+          !equals(embed_call_name(v.val), "") &&
+          declared.array_sizes.get(0) != value.array_sizes.get(0) {
+          self.fail(
+            format(
+              "'{str}' holds {num} bytes, but the embedded file has {num}",
+              v.name,
+              declared.array_sizes.get(0),
+              value.array_sizes.get(0)
+            ),
+            stmt
+          );
+          ret;
+        }
+        // An array written without a size takes its initializer's.
+        if declared.array_sizes.len == 0 {
+          declared.array_sizes.push(value.array_sizes.get(0));
+        }
+      }
     }
     if declared_is_type_param {
       CheckedType erased = checked_unknown();
@@ -7363,7 +7444,8 @@ impl Checker {
           // nothing else ever frees it otherwise.
           CheckedType vt = checked_from_dtype(v.var_type);
           let inferred_global = self.global_inferred.at(v.name);
-          if is_unknown(vt) && inferred_global.is_some() {
+          if (is_unknown(vt) || (vt.is_array && vt.array_sizes.len == 0)) &&
+            inferred_global.is_some() {
             env.bind(v.name, inferred_global.unwrap(), v.is_const);
           } else {
             env.bind(v.name, vt, v.is_const);
@@ -7585,6 +7667,10 @@ pub fun typecheck_program_with_aliases(
             ret .Err(checker.error);
           }
           if _check_duplicate_top_level(&checker, f.name, "a function", node) {
+            ret .Err(checker.error);
+          }
+          if f.has_body && is_embed_builtin(f.name) {
+            checker.fail(format("'{str}' is a builtin and cannot be declared", f.name), node);
             ret .Err(checker.error);
           }
           FnSig sig = _signature_of(f);
@@ -7819,7 +7905,9 @@ pub fun typecheck_program_with_aliases(
           ret .Err(checker.error);
         }
         CheckedType written = checked_from_dtype(gv.var_type);
-        if is_unknown(written) {
+        // An array written without a size has its initializer's, which
+        // every function sees too.
+        if is_unknown(written) || (written.is_array && written.array_sizes.len == 0) {
           let resolved = globals_env.lookup(gv.name);
           if resolved.is_some() {
             checker.global_inferred.put(gv.name, resolved.unwrap());

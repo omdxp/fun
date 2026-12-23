@@ -1,0 +1,20 @@
+// Files read into the program when it's compiled, so it carries them
+// with it and needs nothing beside it when it runs.
+
+use std.io;
+use std.string;
+
+// A file's bytes: a u8 array the size of the file.
+const u8[] PALETTE = embed("assets/palette.bin");
+
+// A file's text.
+const str GREETING = embed_str("assets/greeting.txt");
+
+fun main() {
+  print(GREETING);
+  num sum = 0;
+  for b : PALETTE {
+    sum = sum + b;
+  }
+  println_fmt("{num} bytes, adding up to {num}", len(PALETTE), sum);
+}

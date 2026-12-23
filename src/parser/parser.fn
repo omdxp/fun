@@ -4559,6 +4559,8 @@ impl Parser {
   // initializer, since a `const` with no value has nothing to ever be
   // assigned. Valid at both top-level and function-body scope.
   pub parse_const_declaration(flag is_public) Option<ParseErrorKind> {
+    num declared_alignment = self.pending_alignment;
+    self.pending_alignment = 0;
     let kw_err = self.state.expect_keyword("const");
     if kw_err.is_some() {
       ret kw_err;
@@ -4587,6 +4589,7 @@ impl Parser {
       if derr.is_some() {
         ret derr;
       }
+      dt.alignment = declared_alignment;
       let verr = self.parse_variable(dt, is_public, true, true);
       if verr.is_some() {
         ret verr;
@@ -4597,6 +4600,7 @@ impl Parser {
     DataType* idt = malloc(sizeof(DataType));
     *idt = dtype_new();
     idt.type_str = "__let_infer__";
+    idt.alignment = declared_alignment;
 
     let iverr = self.parse_variable(idt, is_public, true, true);
     if iverr.is_some() {
@@ -7816,6 +7820,9 @@ impl Parser {
       if local_mods == 3 {
         ret self._parse_bare_type_variable_declaration(false);
       }
+      if local_mods == 4 {
+        ret self.parse_const_declaration(false);
+      }
     }
 
     if t.type == .Keyword {
@@ -9347,7 +9354,8 @@ impl Parser {
   // and `union` (in place of `compound`). Returns 1 when a compound
   // follows (its `compound` keyword still to read), 2 when a union
   // follows (its `union` already read), 3 when `align(N)` was read
-  // before an ordinary declared type, and 0 when nothing matched.
+  // before an ordinary declared type, 4 when it was read before `const`,
+  // and 0 when nothing matched.
   _parse_declaration_modifiers() num {
     num aligned = 0;
     if equals(self._word_at(0), "align") {
@@ -9391,6 +9399,9 @@ impl Parser {
       (aligned > 0 || self.pending_packed_compound) {
       ret 1;
     }
+    if aligned > 0 && kw.is_some() && token_is_keyword(kw.unwrap(), "const") {
+      ret 4;
+    }
     if aligned > 0 {
       ret 3;
     }
@@ -9403,6 +9414,9 @@ impl Parser {
   _parse_modified_declaration(flag is_public, num found) Option<ParseErrorKind> {
     if found == 1 || found == 2 {
       ret self.parse_compound(is_public);
+    }
+    if found == 4 {
+      ret self.parse_const_declaration(is_public);
     }
     ret self._parse_bare_type_variable_declaration(is_public);
   }
