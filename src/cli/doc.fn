@@ -464,25 +464,34 @@ fun parse_alone(str file, str text) Option<Vec<Node>> {
 
 // The module declared at `file` under `root`, or why it couldn't be read:
 // parsed on its own, or when its syntax leans on what it imports, with
-// those, parsed once into `cache` for every module after.
-fun read_module(str root, str file, ImportCache* cache) Result<DocModule, str> {
+// those, through a cache of its own. Everything parsed is freed once the
+// page's text is taken from it, so a tree of any size is read a file at a
+// time.
+fun read_module(str root, str file) Result<DocModule, str> {
   str text = read_to_string(file);
+  defer free(text);
+  DocModule m = DocModule{name = module_name(root, file), summary = leading_doc_comment(text)};
   let alone = parse_alone(file, text);
-  Vec<Node> nodes;
   if alone.is_some() {
-    nodes = alone.unwrap();
-  } else {
-    let parsed = parse_program_cached(file, nil, cache);
-    if parsed.is_err() {
-      ret .Err(format("{str}: {str}", file, parsed.unwrap_err()));
-    }
-    nodes = parsed.unwrap().entry_nodes;
+    Vec<Node> nodes = alone.unwrap();
+    m.items = public_items(&nodes, file, text);
+    free_node_tree(&nodes);
+    ret .Ok(m);
   }
-  DocModule m = DocModule{
-    name = module_name(root, file),
-    summary = leading_doc_comment(text),
-    items = public_items(&nodes, file, text)
-  };
+  ImportCache cache = import_cache_new();
+  defer import_cache_free(&cache);
+  let parsed = parse_program_cached(file, nil, &cache);
+  if parsed.is_err() {
+    ret .Err(format("{str}: {str}", file, parsed.unwrap_err()));
+  }
+  let merged = parsed.unwrap();
+  // Freed before the cache they borrow strings from.
+  defer free_node_tree(&merged.entry_nodes);
+  defer free_node_tree(&merged.nodes);
+  defer merged.aliases.free();
+  defer merged.alias_rename_keys.free();
+  defer merged.alias_rename_targets.free();
+  m.items = public_items(&merged.entry_nodes, file, text);
   ret .Ok(m);
 }
 
@@ -531,10 +540,8 @@ pub fun run_doc(str root, str out_dir, flag check) num {
   modules.init(files.len);
   defer modules.free();
   num failed = 0;
-  ImportCache cache = import_cache_new();
-  defer import_cache_free(&cache);
   for file : files {
-    let read = read_module(base, file, &cache);
+    let read = read_module(base, file);
     if read.is_err() {
       writeln_to(Sink.Stderr, read.unwrap_err());
       failed = failed + 1;
