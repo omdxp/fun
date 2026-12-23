@@ -1,0 +1,162 @@
+// Doc comments read from source text: the block of `//` lines above a
+// declaration, a trailing comment on its own line, and the block a file
+// opens with.
+
+use std.string;
+use std.vec;
+use std.c.mem;
+
+// Frees every string in `v`, then `v` itself.
+fun free_lines(Vec<str>* v) {
+  num i = 0;
+  for i < v.len {
+    free(v.get(i));
+    i = i + 1;
+  }
+  v.free();
+}
+
+// The contiguous `//`-prefixed comment lines immediately above
+// `decl_line` (1-indexed, as `Pos.line` reads) in `text`, with each
+// line's own `// ` prefix stripped and re-joined top to bottom. Empty
+// when there is no such block directly above: a blank line or a
+// non-comment line breaks the search, so a doc block separated from
+// the declaration by a blank line (or an unrelated trailing comment
+// on the previous declaration) is never mistaken for this one's own.
+pub fun doc_comment_above(str text, num decl_line) str {
+  if decl_line <= 1 {
+    ret "";
+  }
+  Vec<str> src_lines = split_lines(text);
+  str found = doc_comment_above_lines(&src_lines, decl_line);
+  free_lines(&src_lines);
+  ret found;
+}
+
+// `doc_comment_above` over `src_lines`, a text already split into lines,
+// for reading many declarations' comments from one file.
+pub fun doc_comment_above_lines(Vec<str>* src_lines, num decl_line) str {
+  if decl_line <= 1 {
+    ret "";
+  }
+  num idx = decl_line - 2;
+  // `decl_line` reads however the lexer counted lines, which is not
+  // guaranteed to match `split_lines`'s own count exactly at the
+  // edges (a missing final newline, a `\r\n` line ending); `Vec.get`
+  // has no bounds check of its own, so a mismatch here would read out
+  // of bounds rather than just finding no comment.
+  if idx >= src_lines.len {
+    ret "";
+  }
+  Vec<str> collected;
+  collected.init(4);
+  for idx >= 0 {
+    str line_text = src_lines.get(idx);
+    str t = trim(line_text);
+    if equals(t, "") {
+      free(t);
+      break;
+    }
+    if !starts_with(t, "//") {
+      free(t);
+      break;
+    }
+    str content = substr(t, 2, len(t) - 2);
+    free(t);
+    if len(content) > 0 && content[0] == ' ' {
+      str trimmed_leading = substr(content, 1, len(content) - 1);
+      free(content);
+      content = trimmed_leading;
+    }
+    collected.push(content);
+    idx = idx - 1;
+  }
+  if collected.len == 0 {
+    collected.free();
+    ret "";
+  }
+  // Rendered top-to-bottom (`collected` was built bottom-to-top),
+  // tracking ``` fenced code blocks: inside a fence, a line's own
+  // indentation is kept verbatim so example code keeps its real
+  // structure; outside, it's trimmed further so a stray extra space
+  // in prose doesn't render as accidental sub-indentation.
+  StringBuilder b = string_builder_init(64);
+  flag in_fence = false;
+  num i = collected.len;
+  for i > 0 {
+    i = i - 1;
+    str content = collected.get(i);
+    str trimmed_content = trim(content);
+    flag is_fence = starts_with(trimmed_content, "```");
+    if in_fence {
+      b.append(content);
+    } else {
+      b.append(trimmed_content);
+    }
+    free(trimmed_content);
+    if is_fence {
+      in_fence = !in_fence;
+    }
+    if i > 0 {
+      b.append("\n");
+    }
+  }
+  free_lines(&collected);
+  ret b.build();
+}
+
+// A trailing same-line comment on `decl_line` itself (`Circle(num), //
+// meaning`), for a declaration with no leading block of its own to
+// fall back to. Only the first `//` on the line, whatever comes
+// before it on the source line is not re-parsed as code.
+pub fun doc_comment_trailing(str text, num decl_line) str {
+  if decl_line < 1 {
+    ret "";
+  }
+  Vec<str> src_lines = split_lines(text);
+  num idx = decl_line - 1;
+  if idx >= src_lines.len {
+    free_lines(&src_lines);
+    ret "";
+  }
+  str line_text = src_lines.get(idx);
+  num slashes = index_of_str(line_text, "//");
+  if slashes < 0 {
+    free_lines(&src_lines);
+    ret "";
+  }
+  str raw_content = substr(line_text, slashes + 2, len(line_text) - slashes - 2);
+  str content = trim(raw_content);
+  free(raw_content);
+  free_lines(&src_lines);
+  ret content;
+}
+
+// The contiguous `//`-prefixed comment lines starting at the very top
+// of `text` (a whole file's own text, unlike `doc_comment_above`,
+// which reads backward from a declaration elsewhere in it), with each
+// line's own `// ` prefix stripped and re-joined top to bottom. Empty
+// when the file doesn't open with one.
+pub fun leading_doc_comment(str text) str {
+  Vec<str> src_lines = split_lines(text);
+  StringBuilder b = string_builder_init(64);
+  num i = 0;
+  flag any = false;
+  for i < src_lines.len {
+    str t = trim(src_lines.get(i));
+    if !starts_with(t, "//") {
+      break;
+    }
+    str content = substr(t, 2, len(t) - 2);
+    if len(content) > 0 && content[0] == ' ' {
+      content = substr(content, 1, len(content) - 1);
+    }
+    if any {
+      b.append("\n");
+    }
+    b.append(content);
+    any = true;
+    i = i + 1;
+  }
+  ret b.build();
+}

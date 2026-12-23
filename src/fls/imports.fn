@@ -428,32 +428,3 @@ fun _is_dot_run_token(Token t) flag {
   }
   ret true;
 }
-
-// The contiguous `//`-prefixed comment lines starting at the very top
-// of `text` (a whole file's own text, unlike `doc_comment_above`,
-// which reads backward from a declaration elsewhere in it), with each
-// line's own `// ` prefix stripped and re-joined top to bottom. Empty
-// when the file doesn't open with one.
-pub fun leading_doc_comment(str text) str {
-  Vec<str> src_lines = split_lines(text);
-  StringBuilder b = string_builder_init(64);
-  num i = 0;
-  flag any = false;
-  for i < src_lines.len {
-    str t = trim(src_lines.get(i));
-    if !starts_with(t, "//") {
-      break;
-    }
-    str content = substr(t, 2, len(t) - 2);
-    if len(content) > 0 && content[0] == ' ' {
-      content = substr(content, 1, len(content) - 1);
-    }
-    if any {
-      b.append("\n");
-    }
-    b.append(content);
-    any = true;
-    i = i + 1;
-  }
-  ret b.build();
-}
