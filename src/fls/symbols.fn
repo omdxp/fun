@@ -571,13 +571,6 @@ fun _literal_value_text(Node* val) str {
   }
 }
 
-// The contiguous `//`-prefixed comment lines immediately above
-// `decl_line` (1-indexed, as `Pos.line` reads) in `text`, with each
-// line's own `// ` prefix stripped and re-joined top to bottom. Empty
-// when there is no such block directly above: a blank line or a
-// non-comment line breaks the search, so a doc block separated from
-// the declaration by a blank line (or an unrelated trailing comment
-// on the previous declaration) is never mistaken for this one's own.
 // Frees every element of a `Vec<str>` whose own elements are this
 // call's to free (each an independent allocation, none aliased
 // elsewhere), then the vector itself.
@@ -588,106 +581,6 @@ fun _free_str_vec_deep(Vec<str>* v) {
     i = i + 1;
   }
   v.free();
-}
-
-pub fun doc_comment_above(str text, num decl_line) str {
-  if decl_line <= 1 {
-    ret "";
-  }
-  Vec<str> src_lines = split_lines(text);
-  num idx = decl_line - 2;
-  // `decl_line` reads however the lexer counted lines, which is not
-  // guaranteed to match `split_lines`'s own count exactly at the
-  // edges (a missing final newline, a `\r\n` line ending); `Vec.get`
-  // has no bounds check of its own, so a mismatch here would read out
-  // of bounds rather than just finding no comment.
-  if idx >= src_lines.len {
-    _free_str_vec_deep(&src_lines);
-    ret "";
-  }
-  Vec<str> collected;
-  collected.init(4);
-  for idx >= 0 {
-    str line_text = src_lines.get(idx);
-    str t = trim(line_text);
-    if equals(t, "") {
-      free(t);
-      break;
-    }
-    if !starts_with(t, "//") {
-      free(t);
-      break;
-    }
-    str content = substr(t, 2, len(t) - 2);
-    free(t);
-    if len(content) > 0 && content[0] == ' ' {
-      str trimmed_leading = substr(content, 1, len(content) - 1);
-      free(content);
-      content = trimmed_leading;
-    }
-    collected.push(content);
-    idx = idx - 1;
-  }
-  _free_str_vec_deep(&src_lines);
-  if collected.len == 0 {
-    collected.free();
-    ret "";
-  }
-  // Rendered top-to-bottom (`collected` was built bottom-to-top),
-  // tracking ``` fenced code blocks: inside a fence, a line's own
-  // indentation is kept verbatim so example code keeps its real
-  // structure; outside, it's trimmed further so a stray extra space
-  // in prose doesn't render as accidental sub-indentation.
-  StringBuilder b = string_builder_init(64);
-  flag in_fence = false;
-  num i = collected.len;
-  for i > 0 {
-    i = i - 1;
-    str content = collected.get(i);
-    str trimmed_content = trim(content);
-    flag is_fence = starts_with(trimmed_content, "```");
-    if in_fence {
-      b.append(content);
-    } else {
-      b.append(trimmed_content);
-    }
-    free(trimmed_content);
-    if is_fence {
-      in_fence = !in_fence;
-    }
-    if i > 0 {
-      b.append("\n");
-    }
-  }
-  _free_str_vec_deep(&collected);
-  ret b.build();
-}
-
-// A trailing same-line comment on `decl_line` itself (`Circle(num), //
-// meaning`), for a declaration with no leading block of its own to
-// fall back to. Only the first `//` on the line, whatever comes
-// before it on the source line is not re-parsed as code.
-pub fun doc_comment_trailing(str text, num decl_line) str {
-  if decl_line < 1 {
-    ret "";
-  }
-  Vec<str> src_lines = split_lines(text);
-  num idx = decl_line - 1;
-  if idx >= src_lines.len {
-    _free_str_vec_deep(&src_lines);
-    ret "";
-  }
-  str line_text = src_lines.get(idx);
-  num slashes = index_of_str(line_text, "//");
-  if slashes < 0 {
-    _free_str_vec_deep(&src_lines);
-    ret "";
-  }
-  str raw_content = substr(line_text, slashes + 2, len(line_text) - slashes - 2);
-  str content = trim(raw_content);
-  free(raw_content);
-  _free_str_vec_deep(&src_lines);
-  ret content;
 }
 
 // Best-effort literal type for a global const's own initializer, when

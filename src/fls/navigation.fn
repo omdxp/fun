@@ -13,6 +13,7 @@ use symbol_table;
 use uri;
 use imports;
 use ..lexer.token;
+use ..ast.doc_comments;
 use ..parser.datatype_defs;
 use ..parser.import_resolver;
 use ..semantics.warnings;

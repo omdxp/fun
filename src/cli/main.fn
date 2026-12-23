@@ -3,6 +3,7 @@
 
 use driver;
 use bindgen;
+use doc;
 use upgrade;
 use stdlib_env;
 use std.string;
@@ -105,8 +106,11 @@ fun main(str[] args) num {
   if equals(opts.subcommand, "lint") {
     ret run_lint(opts.input, opts.lint_summary);
   }
+  if equals(opts.subcommand, "doc") {
+    ret run_doc(opts.input, opts.output, opts.check);
+  }
   if equals(opts.subcommand, "upgrade") {
-    ret upgrade_cli(opts.upgrade_check);
+    ret upgrade_cli(opts.check);
   }
   if equals(opts.subcommand, "test") {
     apply_manifest_coverage(&opts.cover);

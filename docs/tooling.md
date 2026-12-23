@@ -401,6 +401,35 @@ Files with warnings:
 - The exit code is 1 when there is any warning or any file that could
   not be analyzed, and 0 otherwise, so it can gate a CI job.
 
+## API Reference
+
+`fun doc [<path>]` writes an API reference from source: a Markdown page
+for each module under `<path>` listing what it makes public, and an
+index of the modules.
+
+```text
+$ fun doc src -out docs/api
+wrote 12 modules' pages and an index to docs/api, 12 changed
+```
+
+- `<path>` is a `.fn` file or a directory, scanned the way `fun lint`
+  scans one (default `.`). A module is named by its path under
+  `<path>`, its directories joined by dots: `src/geometry/mesh.fn`
+  under `src` is `geometry.mesh`, written to `geometry.mesh.md`.
+- Each public item is listed in the order its file declares it: its
+  declaration as written (a function's signature without its body, a
+  compound, enum or shape whole but for private `_` fields, a constant
+  without a value too long to read), then the `//` comment block
+  directly above it. A type's public methods follow it.
+- The page opens with the comment block the file starts with, and the
+  index lists each module with that comment's first sentence. A module
+  with nothing public gets no page.
+- `-out <dir>` is where the pages go (default `docs/api`). Pages
+  `fun doc` wrote before for modules since removed are deleted; any
+  other file in the directory is left alone.
+- `-check` writes nothing, lists the pages that would change, and exits
+  1 if any would, so CI can keep a committed reference current.
+
 ## Binding a C Library
 
 `fun bindgen <header.h>` reads a C header and writes Fun declarations for
@@ -538,6 +567,8 @@ fun test [<path>] -memcheck   (runs under the memory checker, see Memory Checker
 fun fuzz <input_file> [<target>]   (shorthand for `fun -in <input_file> -fuzz [-fuzz-target <target>]`)
 fun fuzz [<dir>]        (runs every `fuzz` target under <dir> for FUN_FUZZ_DEFAULT_SECONDS each, default '.'/30s)
 fun lint [<path>] [-summary]   (reports every warning under <path>, a file or directory, default '.')
+fun doc [<path>] [-out <dir>] [-check]
+                         (writes a Markdown API reference of <path>'s modules into <dir>, default docs/api, see API Reference)
 fun bindgen <header.h> [-out <file.fn>] [-name <Name>] [-prefix <prefix>] [-D name=value]
                          (writes Fun bindings for a C header, see Binding a C Library)
 fun build                (reads ./fun.toml, installs optimized binaries under fun-out/bin/)
