@@ -1532,8 +1532,7 @@ impl ParseState {
       .Sval(s) -> { name = s; }
       _ -> {}
     }
-    if self.get_scope_entity(name) != nil ||
-      !(self.is_known_compound_symbol(name) || self.is_forward_declared_type(name)) {
+    if self.get_scope_entity(name) != nil || !self.may_name_compound(name) {
       ret -1;
     }
     num brace = self.skip_generic_args_tokens(off + 1);
@@ -1762,6 +1761,20 @@ impl ParseState {
     }
   }
 
+  // True when `Name{` may open a compound literal: `name` is a compound
+  // known here or declared later in the file, or, in a file parsed without
+  // its imports, a capitalized name nothing here declares.
+  pub may_name_compound(str name) flag {
+    if self.is_known_compound_symbol(name) || self.is_forward_declared_type(name) {
+      ret true;
+    }
+    if !self.tolerate_unknown_names || self.get_symbol(name).is_some() ||
+      self.global_symbols.has(name) {
+      ret false;
+    }
+    ret len(name) > 1 && name[0] >= 'A' && name[0] <= 'Z' && !_is_c_macro_ident(name);
+  }
+
   // True when `name` is a top-level `compound`/`enum`/`shape` declared
   // anywhere in the file, per `prescan_forward_type_names`.
   pub is_forward_declared_type(str name) flag {
@@ -1790,6 +1803,21 @@ impl ParseState {
       ret self.global_symbols.get(name).is_compound;
     }
     ret false;
+  }
+
+  // True when `name<...>(` may be an explicit generic call: `name` is a
+  // known function, or, in a file parsed without its imports, a name
+  // nothing here declares and a `<` follows.
+  pub may_name_function(str name) flag {
+    if self.is_known_function(name) {
+      ret true;
+    }
+    if !self.tolerate_unknown_names || self.get_symbol(name).is_some() ||
+      self.global_symbols.has(name) {
+      ret false;
+    }
+    let after = self.token_peek_n(1);
+    ret after.is_some() && token_is_operator(after.unwrap(), "<");
   }
 
   // True if the identifier at the cursor is a known symbol resolving to a
@@ -2178,7 +2206,7 @@ impl Parser {
                 if !_is_c_macro_ident(name) {
                   flag is_possible_enum_member_access = self.state.next_token_is_operator(".");
                   if !self.state.next_token_is_operator("(") && !is_possible_enum_member_access &&
-                    !self.in_fit_condition {
+                    !self.in_fit_condition && !self.state.tolerate_unknown_names {
                     let msg = format("unknown identifier '{str}'", name);
                     defer free(msg);
                     self.state.err(msg);
@@ -2705,8 +2733,7 @@ impl Parser {
             .None -> {}
           }
           flag is_value_in_scope = self.state.get_scope_entity(name) != nil;
-          flag is_known_or_forward_type = self.state.is_known_compound_symbol(name) ||
-            self.state.is_forward_declared_type(name);
+          flag is_known_or_forward_type = self.state.may_name_compound(name);
           if !after_member_access && !is_value_in_scope && is_known_or_forward_type &&
             self.state.looks_like_compound_init() {
             DataType* dt = malloc(sizeof(DataType));
@@ -2772,7 +2799,7 @@ impl Parser {
           // `>` nearby, so it must not run for every ordinary identifier,
           // only the rare ones that are already known functions.
           flag could_be_generic_call = !after_member_access && !is_value_in_scope &&
-            self.state.is_known_function(name);
+            self.state.may_name_function(name);
           flag looks_like_generic_call = false;
           if could_be_generic_call {
             num after_generic = self.state.skip_generic_args_tokens(1);
@@ -8699,6 +8726,7 @@ impl Parser {
         ShapeArg qa;
         qa.name = aname;
         qa.dtype = adt;
+        qa.pos = aname_tok.unwrap().pos;
         margs.push(qa);
 
         if !self.state.next_token_is_operator(",") {

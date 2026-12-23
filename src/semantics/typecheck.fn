@@ -7198,14 +7198,52 @@ impl Checker {
     self.check_function_with_self(f, nodes, "");
   }
 
-  // Reports a compound field whose type names no type, once every type in
-  // the program is known.
+  // Reports a compound field, or a shape method's parameter or result,
+  // whose type names no type, once every type in the program is known.
   check_field_types(Vec<Node>* nodes) {
     num i = 0;
     for i < nodes.len {
       Node* n = &nodes.data[i];
       i = i + 1;
       fit n.kind {
+        .Shape(q) -> {
+          Vec<str> previous_params = self.active_type_params;
+          Vec<str> params;
+          params.init(q.type_params.len);
+          for tp : q.type_params {
+            params.push(tp);
+          }
+          self.active_type_params = params;
+          for m : q.methods {
+            for arg : m.args {
+              Node at = node_new(.Blank);
+              at.pos = arg.pos;
+              at.has_pos = true;
+              CheckedType written = checked_from_dtype(arg.dtype);
+              self.check_type_exists(written, &at);
+              _free_checked_type_contents(&written);
+              if self.failed {
+                break;
+              }
+            }
+            if !self.failed && m.rtype != nil {
+              Node at = node_new(.Blank);
+              at.pos = m.pos;
+              at.has_pos = true;
+              CheckedType result = checked_from_dtype(m.rtype);
+              self.check_type_exists(result, &at);
+              _free_checked_type_contents(&result);
+            }
+            if self.failed {
+              break;
+            }
+          }
+          self.active_type_params.free();
+          self.active_type_params = previous_params;
+          if self.failed {
+            ret;
+          }
+        }
         .Compound(c) -> {
           Vec<str> previous_params = self.active_type_params;
           Vec<str> params;

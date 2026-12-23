@@ -5002,6 +5002,19 @@ test "a name that is no type is reported wherever a type is written" {
     check(`compound Holder { Nope n; }`),
     "the type 'Nope' of field 'n' in 'Holder' is not declared"
   ), "expected an unknown field type reported by field";
+  assert contains(
+    check(`shape Sink { take(Nope n); }`),
+    "no type called 'Nope'"
+  ), "expected an unknown shape method parameter type reported";
+  assert contains(
+    check(`shape Source { give() Nope; }`),
+    "no type called 'Nope'"
+  ), "expected an unknown shape method result type reported";
+  accepts(
+    `shape Store<T> { put(T item); take() T; clear(); }
+    `fun main() {}`,
+    "expected a shape's own type parameter accepted in its methods"
+  );
   accepts(
     `compound Box<T> { T v; }
     `fun first<T>(Box<T> b) T { T copy = b.v; ret copy; }

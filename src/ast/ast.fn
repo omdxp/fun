@@ -753,6 +753,8 @@ pub fun compound_node_new() CompoundNode {
 pub compound ShapeArg {
   str name;
   DataType* dtype;
+  // Where its name is written.
+  Pos pos;
 }
 
 // One required method signature inside a `shape Name { ... }` declaration

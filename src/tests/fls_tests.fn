@@ -11976,3 +11976,260 @@ test "a let local of a compound offers its members while the dot is still being 
   assert contains(out, `"label":"y"`), "expected the compound's second field";
   assert !contains(out, "__fls_member"), "expected the placeholder never to be offered";
 }
+
+// A document named `name` holding `text`, for the tests below.
+fun _audit_doc(str name, str text) Document {
+  Document doc;
+  doc.uri = format("file:///{str}", name);
+  doc.path = name;
+  doc.text = text;
+  doc.version = 1;
+  ret doc;
+}
+
+test "index_of_token finds a token by its position anywhere in a long file" {
+  StringBuilder b = string_builder_init(4096);
+  num i = 0;
+  for i < 400 {
+    b.append(format("const num C{num} = {num};\n", i, i));
+    i = i + 1;
+  }
+  let lexed = tokenize(b.build(), "long.fn");
+  assert lexed.is_ok(), "expected the file to lex";
+  Vec<Token> tokens = lexed.unwrap();
+  i = 0;
+  for i < tokens.len {
+    Token t = tokens.get(i);
+    num at = index_of_token(&tokens, t);
+    assert at >= 0 && at <= i, "expected an index at or before the token's own";
+    Token found = tokens.get(at);
+    assert found.pos.line == t.pos.line && found.pos.start_col == t.pos.start_col, "expected a token at the same position";
+    i = i + 1;
+  }
+}
+
+test "a shape method's name and parameters resolve where they are declared" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "shape_decl.fn",
+    `// What draws.
+    `shape Sink {
+    `  // Draws ``n`` quads.
+    `  draw(num n, flag clear) num;
+    `}
+    `
+    `pub fun glfwWindowHint(i32 hint, i32 value);`
+  );
+  assert contains(hover(&reads, doc, 3, 3), "draw(num n, flag clear) num"), "expected the method's signature";
+  assert contains(hover(&reads, doc, 3, 3), "Draws `n` quads."), "expected the method's doc comment";
+  assert contains(definition(&reads, doc, 3, 3), `"line":3`), "expected the method's own line";
+  assert contains(hover(&reads, doc, 3, 20), "flag clear"), "expected the parameter's type";
+  assert contains(definition(&reads, doc, 3, 20), `"character":19`), "expected the parameter's own name";
+  assert contains(hover(&reads, doc, 6, 28), "i32 hint"), "expected a parameter of a function with no body";
+  assert contains(hover(&reads, doc, 6, 38), "i32 value"), "expected the second parameter too";
+}
+
+test "a variant written as a shorthand resolves from the type it is given to" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "shorthand_contexts.fn",
+    `enum Kind {
+    `  Box,
+    `  Prop,
+    `}
+    `compound Pick {
+    `  Kind kind;
+    `  num index;
+    `}
+    `shape Keys {
+    `  down(Kind k) flag;
+    `}
+    `compound Ed {
+    `  Keys* g;
+    `}
+    `const Kind[2] ALL = [.Box, .Prop];
+    `fun pick() Pick {
+    `  ret Pick{kind = .Box, index = 0};
+    `}
+    `fun many(Kind[2] ks, Ed* e) flag {
+    `  Pick p = Pick{
+    `    kind = .Prop,
+    `    index = 1,
+    `  };
+    `  ks[0] = .Prop;
+    `  ret e.g.down(.Box);
+    `}`
+  );
+  assert contains(hover(&reads, doc, 14, 22), "Box = 0"), "expected an element of a typed array literal";
+  assert contains(hover(&reads, doc, 14, 28), "Prop = 1"), "expected a later element too";
+  assert contains(hover(&reads, doc, 16, 19), "Box = 0"), "expected a compound literal's field value";
+  assert contains(hover(&reads, doc, 20, 12), "Prop = 1"), "expected a field value on a line of its own";
+  assert contains(hover(&reads, doc, 23, 11), "Prop = 1"), "expected an element set through an index";
+  assert contains(hover(&reads, doc, 24, 16), "Box = 0"), "expected an argument to a shape's method";
+  assert contains(definition(&reads, doc, 24, 16), `"line":1`), "expected the variant's own line";
+}
+
+test "a loop variable is typed by what the loop walks, wherever that is declared" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "loop_iterables.fn",
+    `use std.vec;
+    `compound P {
+    `  num x;
+    `}
+    `Vec<i32> pending;
+    `fun walk(Vec<P>* ps, P a, P b) num {
+    `  num t = 0;
+    `  for key : pending {
+    `    t = t + key;
+    `  }
+    `  for p : *ps {
+    `    t = t + p.x;
+    `  }
+    `  for q : [a, b] {
+    `    t = t + q.x;
+    `  }
+    `  ret t;
+    `}`
+  );
+  assert contains(hover(&reads, doc, 7, 7), "i32 key"), "expected the element of a top-level Vec";
+  assert contains(hover(&reads, doc, 8, 13), "i32 key"), "expected the same inside the loop";
+  assert contains(hover(&reads, doc, 11, 14), "num x"), "expected a field of what a pointer's Vec holds";
+  assert contains(hover(&reads, doc, 14, 14), "num x"), "expected a field of an array literal's element";
+}
+
+test "a fit binding inside a closure resolves" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "closure_fit.fn",
+    `enum Source {
+    `  Key(num),
+    `  Pad(num),
+    `}
+    `fun check() flag {
+    `  let held = fun(Source s) flag {
+    `    fit s {
+    `      .Key(k) -> { ret k > 0; }
+    `      .Pad(p) -> { ret p > 1; }
+    `    }
+    `  };
+    `  ret held(.Key(1));
+    `}`
+  );
+  assert contains(hover(&reads, doc, 7, 11), "num k"), "expected the binding where it is written";
+  assert contains(hover(&reads, doc, 7, 23), "num k"), "expected the binding where it is used";
+  assert contains(definition(&reads, doc, 7, 23), `"line":7`), "expected the binding's own line";
+}
+
+test "a use path's folder segment has nowhere to jump to" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Documents docs = documents_new();
+  defer docs.free();
+  WorkspaceSymbolTable symbols = workspace_symbol_table_new();
+  defer symbols.free();
+  Document doc = _audit_doc(
+    "src/tests/fixtures/stdlib_hover_probe.fn",
+    "use std.c.io;\n\nfun main() num {\n  ret 0;\n}\n"
+  );
+  assert equals(definition(&reads, doc, 0, 8), "[]"), "expected no location for a folder";
+  assert equals(
+    definition_workspace_wide(&reads, &docs, &symbols, doc, 0, 8),
+    "[]"
+  ), "expected no workspace search for a folder either";
+}
+
+test "a file whose imports don't resolve still adds its declarations to workspace search" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Documents docs = documents_new();
+  defer docs.free();
+  WorkspaceSymbolTable symbols = workspace_symbol_table_new();
+  defer symbols.free();
+  docs.opened(
+    "file:///orphan.fn",
+    `use no_such_module_anywhere;
+    `
+    `pub fun lonely(Thing t) Thing {
+    `  ret Thing{n = 1};
+    `}`,
+    1
+  );
+  str matches = workspace_symbols(&docs, &reads, &symbols, "lonely");
+  assert contains(matches, `"name":"lonely"`), "expected the function its own parse declares";
+}
+
+test "a shorthand resolves in a typed declaration, a ternary, and a function returning a generic" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "shorthand_more.fn",
+    `use std.option;
+    `enum Axis {
+    `  PosX,
+    `  NegX,
+    `}
+    `compound B {
+    `  Axis state;
+    `}
+    `fun f(B* b, flag ok, num c) Option<num> {
+    `  Axis a = .PosX;
+    `  b.state = .NegX;
+    `  Axis d = ok ? .PosX : .NegX;
+    `  ret ok ? .Some(c) : .None;
+    `}`
+  );
+  assert contains(hover(&reads, doc, 9, 13), "PosX = 0"), "expected a typed declaration's value";
+  assert contains(hover(&reads, doc, 10, 14), "NegX = 1"), "expected a field set through a pointer";
+  assert contains(hover(&reads, doc, 11, 18), "PosX = 0"), "expected a ternary's first branch";
+  assert contains(hover(&reads, doc, 11, 26), "NegX = 1"), "expected a ternary's second branch";
+  assert contains(hover(&reads, doc, 12, 13), "Some"), "expected a returned ternary's first branch";
+  assert contains(hover(&reads, doc, 12, 24), "None"), "expected a returned ternary's second branch";
+}
+
+test "every arm of a fit inside a closure resolves its variant" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "closure_fit_arms.fn",
+    `enum Source {
+    `  Key(num),
+    `  Pad(num),
+    `}
+    `fun check() flag {
+    `  let held = fun(Source s) flag {
+    `    fit s {
+    `      .Key(k) -> { ret k > 0; }
+    `      .Pad(p) -> { ret p > 1; }
+    `    }
+    `  };
+    `  ret held(.Key(1));
+    `}`
+  );
+  assert contains(hover(&reads, doc, 7, 8), "Key(num) = 0"), "expected the first arm's variant";
+  assert contains(hover(&reads, doc, 8, 8), "Pad(num) = 1"), "expected the second arm's variant";
+}
+
+test "a method called on a parenthesized index expression resolves" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "paren_index.fn",
+    `compound V {
+    `  num x;
+    `}
+    `impl V {
+    `  pub cross(V o) num {
+    `    ret self.x * o.x;
+    `  }
+    `}
+    `fun f(V[3] p) num {
+    `  ret (p[1]).cross(p[2]);
+    `}`
+  );
+  assert contains(hover(&reads, doc, 9, 15), "cross(V* self, V o) num"), "expected the method of the element type";
+}
