@@ -2011,3 +2011,26 @@ test "a relative path stays relative through normalization" {
   str got = _normalize_path("src/parser/../ast/ast.fn");
   assert equals(got, "src/ast/ast.fn"), "expected the collapsed relative path";
 }
+
+// The nodes `file`, whose source is `text`, declares, parsed on its own,
+// taking a name it can't account for as one it imports; none when it
+// doesn't parse.
+pub fun parse_alone(str file, str text) Option<Vec<Node>> {
+  let lexed = tokenize(text, file);
+  if lexed.is_err() {
+    ret .None;
+  }
+  ParseState state = parse_state_new(file, text);
+  state.tokens = lexed.unwrap();
+  state.emit_stderr = false;
+  state.tolerate_unknown_names = true;
+  Parser p = parser_new(&state);
+  let failed = p.parse();
+  state.tokens.free();
+  state.global_symbols.free();
+  free_parse_state_internal(&state);
+  if failed.is_some() {
+    ret .None;
+  }
+  ret .Some(state.nodes);
+}

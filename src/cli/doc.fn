@@ -441,27 +441,6 @@ pub fun index_page(Vec<DocModule>* modules) str {
   ret b.build();
 }
 
-// The nodes `file`, whose source is `text`, declares, parsed on its own;
-// none when it doesn't parse without what it imports.
-fun parse_alone(str file, str text) Option<Vec<Node>> {
-  let lexed = tokenize(text, file);
-  if lexed.is_err() {
-    ret .None;
-  }
-  ParseState state = parse_state_new(file, text);
-  state.tokens = lexed.unwrap();
-  state.emit_stderr = false;
-  Parser p = parser_new(&state);
-  let failed = p.parse();
-  state.tokens.free();
-  state.global_symbols.free();
-  free_parse_state_internal(&state);
-  if failed.is_some() {
-    ret .None;
-  }
-  ret .Some(state.nodes);
-}
-
 // The module declared at `file` under `root`, or why it couldn't be read:
 // parsed on its own, or when its syntax leans on what it imports, with
 // those, through a cache of its own. Everything parsed is freed once the

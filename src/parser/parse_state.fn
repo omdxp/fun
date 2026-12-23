@@ -94,6 +94,9 @@ pub compound ParseState {
   // Gates `err()`'s stderr output; set false by tests that expect a clean
   // parse failure without polluting test output.
   flag emit_stderr;
+  // Accepts a name no declaration in sight explains, for a file parsed
+  // without what it imports, where such a name is most likely imported.
+  flag tolerate_unknown_names;
   // The last error reported, kept as data. A caller that is not a
   // terminal, such as a language server, reads it from here rather than
   // scraping what was printed.
@@ -138,6 +141,7 @@ pub fun parse_state_new(str input_file_path, str input_source) ParseState {
   p.in_conversion_type = false;
   p.forward_type_names_scanned = false;
   p.emit_stderr = true;
+  p.tolerate_unknown_names = false;
   p.error_message = "";
   p.has_error = false;
   ret p;
