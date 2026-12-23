@@ -161,8 +161,26 @@ pub fun skip_generic_args_tokens(Vec<Token>* tokens, num idx) num {
 }
 
 // The index of `t` among `tokens`, or -1. Positions are compared rather
-// than tokens, since a token carries no identity of its own.
+// than tokens, since a token carries no identity of its own. Tokens are in
+// source order, so this is a binary search; a miss falls back to a scan.
 pub fun index_of_token(Vec<Token>* tokens, Token t) num {
+  num lo = 0;
+  num hi = tokens.len;
+  for lo < hi {
+    num mid = lo + (hi - lo) / 2;
+    Token m = tokens.get(mid);
+    if m.pos.line < t.pos.line || (m.pos.line == t.pos.line && m.pos.start_col < t.pos.start_col) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if lo < tokens.len {
+    Token found = tokens.get(lo);
+    if found.pos.line == t.pos.line && found.pos.start_col == t.pos.start_col {
+      ret lo;
+    }
+  }
   num i = 0;
   for i < tokens.len {
     Token other = tokens.get(i);
