@@ -765,7 +765,7 @@ fun main() {
 `align(N)` makes something start at an address that is a multiple of `N`
 bytes, a power of two: a page table, a DMA buffer, a cache-line-sized
 counter. It goes in front of a compound or union (every value of the
-type), a field, or a variable, global or local.
+type), a field, or a variable or constant, global or local.
 
 ```fun
 use std.io;

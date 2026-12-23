@@ -13422,6 +13422,11 @@ impl Codegen {
               let_lit_elem_c_type = "uint8_t";
             }
           }
+          // `align(N) const name = ...;` carries its alignment on the
+          // placeholder type a `let` or untyped `const` is declared with.
+          if is_let {
+            self._write_declared_alignment(*v.var_type);
+          }
           if let_is_bracket_literal {
             self.state.write(let_lit_elem_c_type);
           } elif is_let {
@@ -19349,6 +19354,7 @@ impl Codegen {
           }
         }
         if is_let {
+          self._write_declared_alignment(*v.var_type);
           if needs_runtime {
             // `__auto_type` needs a real initializer right here to
             // infer from, which this declarator no longer has -

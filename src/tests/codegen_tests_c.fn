@@ -4758,3 +4758,18 @@ test "len gives an array's size, and refuses an array with none" {
     "len of an array needs its size"
   ), "expected an unsized array parameter refused";
 }
+
+test "align(N) goes before a constant as it does a variable" {
+  str src = `align(64) const u8[4] TABLE = [1, 2, 3, 4];
+  `pub align(16) const u8[2] SHARED = [5, 6];
+  `align(8) const INFERRED = [7, 8];
+  `fun main() {
+  `  align(32) const u8[2] local = [9, 10];
+  `  _ = local;
+  `}`;
+  let out = emit_c(src, "align(N) goes before a constant");
+  assert contains(out, "_Alignas(64) uint8_t TABLE[4]"), "expected a typed constant aligned";
+  assert contains(out, "_Alignas(16) uint8_t SHARED[2]"), "expected a public constant aligned";
+  assert contains(out, "_Alignas(8) int64_t INFERRED[]"), "expected an inferred constant aligned";
+  assert contains(out, "_Alignas(32) uint8_t local[2]"), "expected a local constant aligned";
+}
