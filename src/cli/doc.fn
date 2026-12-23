@@ -1,0 +1,745 @@
+// `fun doc`: an API reference written from source. Each module gets a
+// Markdown page listing what it makes public, each item's declaration as
+// written and its doc comment, and an index lists the modules with the
+// first sentence of the comment each file opens with.
+
+use driver;
+use ..ast.ast;
+use ..ast.doc_comments;
+use ..parser.import_resolver;
+use ..parser.parse_state;
+use ..parser.parser;
+use ..lexer.lexer;
+use std.string;
+use std.vec;
+use std.fs;
+use std.path;
+use std.io;
+use std.c.mem;
+use std.math;
+
+// The first line of every page `fun doc` writes, which tells a page it
+// wrote before and no longer writes apart from anything else in the
+// directory, so only those are removed.
+const str GENERATED = "<!-- Written by `fun doc` from the source; edits here are overwritten. -->";
+
+// Declarations kept whole when no longer than this; a longer constant
+// shows only its name and type.
+const num LONGEST_VALUE = 100;
+
+// A public item of a module: the name it's headed by, its declaration as
+// written, its doc comment, and the type whose methods follow it, or "".
+compound DocItem {
+  str heading;
+  str declaration;
+  str doc;
+  str type_name;
+}
+
+// A module's page: its dotted name, the comment its file opens with, and
+// its items in order.
+compound DocModule {
+  str name;
+  str summary;
+  Vec<DocItem> items;
+}
+
+// How many spaces `line` starts with.
+fun indent_of(str line) num {
+  num i = 0;
+  num n = len(line);
+  for i < n && line[i] == ' ' {
+    i = i + 1;
+  }
+  ret i;
+}
+
+// `line` without its first `indent` spaces, or as much of them as it has.
+fun dedent(str line, num indent) str {
+  num cut = min(indent_of(line), indent);
+  ret substr(line, cut, len(line) - cut);
+}
+
+// `line` up to any `//` comment, which a brace or parenthesis in it
+// doesn't count against.
+fun code_of(str line) str {
+  num slashes = index_of_str(line, "//");
+  if slashes < 0 {
+    ret line;
+  }
+  ret substr(line, 0, slashes);
+}
+
+// How far `line`'s code opens `open` past closing `close`.
+fun depth_change(str line, chr open, chr close) num {
+  str code = code_of(line);
+  num depth = 0;
+  num i = 0;
+  num n = len(code);
+  for i < n {
+    if code[i] == open {
+      depth = depth + 1;
+    } elif code[i] == close {
+      depth = depth - 1;
+    }
+    i = i + 1;
+  }
+  ret depth;
+}
+
+// Whether `line`, inside a declaration's block, declares a private
+// field: one whose name starts with `_`.
+fun is_private_field(str line) flag {
+  str t = trim(code_of(line));
+  if !ends_with(t, ";") {
+    ret false;
+  }
+  num space = len(t) - 1;
+  for space >= 0 && t[space] != ' ' {
+    space = space - 1;
+  }
+  ret space >= 0 && space + 1 < len(t) && t[space + 1] == '_';
+}
+
+// The block declared from line `line` (1-indexed) of `lines` to its
+// closing brace, dedented, its private fields and their comments left
+// out.
+fun block_at(Vec<str>* lines, num line) str {
+  num first = line - 1;
+  num indent = indent_of(lines.get(first));
+  StringBuilder b = string_builder_init(256);
+  Vec<str> pending;
+  pending.init(4);
+  defer pending.free();
+  num depth = 0;
+  num i = first;
+  for i < lines.len {
+    str text = lines.get(i);
+    str t = trim(text);
+    if i > first && depth == 1 && starts_with(t, "//") {
+      pending.push(dedent(text, indent));
+    } elif i > first && depth == 1 && is_private_field(text) {
+      pending.clear();
+    } else {
+      for kept : pending {
+        b.append(kept);
+        b.append("\n");
+      }
+      pending.clear();
+      b.append(dedent(text, indent));
+      b.append("\n");
+    }
+    depth = depth + depth_change(text, '{', '}');
+    i = i + 1;
+    if depth <= 0 && (i > first + 1 || contains(text, "}")) {
+      break;
+    }
+  }
+  ret trim_right(b.build());
+}
+
+// The signature of the function declared from line `line` of `lines`:
+// its lines up to where its parameters close and its body opens, without
+// the body's brace.
+fun signature_at(Vec<str>* lines, num line) str {
+  num first = line - 1;
+  num indent = indent_of(lines.get(first));
+  StringBuilder b = string_builder_init(128);
+  num depth = 0;
+  num i = first;
+  for i < lines.len {
+    str text = dedent(lines.get(i), indent);
+    depth = depth + depth_change(text, '(', ')');
+    str t = trim_right(code_of(text));
+    flag last = depth <= 0 && (ends_with(t, "{") || !ends_with(t, ","));
+    if last && ends_with(t, "{") {
+      t = trim_right(substr(t, 0, len(t) - 1));
+    }
+    if i > first {
+      b.append("\n");
+    }
+    b.append(last ? t : text);
+    i = i + 1;
+    if last {
+      break;
+    }
+  }
+  ret b.build();
+}
+
+// The constant, global or alias declared on line `line` of `lines`, its
+// value left out when it runs on or is long.
+fun value_at(Vec<str>* lines, num line) str {
+  str text = trim(lines.get(line - 1));
+  num eq = index_of_str(text, " = ");
+  flag open = depth_change(text, '[', ']') != 0 || depth_change(text, '(', ')') != 0 ||
+    depth_change(text, '{', '}') != 0;
+  if eq >= 0 && (open || len(text) > LONGEST_VALUE) {
+    ret substr(text, 0, eq);
+  }
+  // A value starting on the next line, as a raw string's does.
+  if ends_with(text, " =") {
+    ret substr(text, 0, len(text) - 2);
+  }
+  ret text;
+}
+
+// A method's own name from the name an impl gives it, `Type__name` or
+// `Type__Shape__name`.
+fun method_name(str mangled) str {
+  num i = len(mangled) - 2;
+  for i >= 0 {
+    if mangled[i] == '_' && mangled[i + 1] == '_' {
+      ret substr(mangled, i + 2, len(mangled) - i - 2);
+    }
+    i = i - 1;
+  }
+  ret mangled;
+}
+
+// The item declared at `n` in the file whose lines are `lines`, headed
+// `heading`, declared as `declaration`, with its doc comment, the methods
+// of `type_name` following it when that isn't "".
+fun item_at(Node n, str heading, str declaration, Vec<str>* lines, str type_name) DocItem {
+  // The names are the parse's, freed with it; the page keeps its own.
+  ret DocItem{
+    heading = format("{str}", heading),
+    declaration = declaration,
+    doc = doc_comment_above_lines(lines, n.pos.line),
+    type_name = format("{str}", type_name)
+  };
+}
+
+// The public items `nodes` declare in `file`, whose source is `text`, in
+// order, each type's public methods following it, and the methods of
+// types declared elsewhere last.
+fun public_items(Vec<Node>* nodes, str file, str text) Vec<DocItem> {
+  Vec<str> lines = split_lines(text);
+  defer lines.free();
+  Vec<DocItem> out;
+  out.init(8);
+  Vec<str> types;
+  types.init(8);
+  defer types.free();
+  Vec<str> private_types;
+  private_types.init(8);
+  defer private_types.free();
+  num i = 0;
+  for i < nodes.len {
+    Node n = nodes.get(i);
+    i = i + 1;
+    if !n.has_pos || !equals(n.pos.filename, file) || n.pos.line < 1 ||
+      n.pos.line > lines.len {
+      continue;
+    }
+    flag public = n.flags.is_public;
+    fit n.kind {
+      .Function(f) -> {
+        if public && f.has_name && !equals(f.name, "") {
+          out.push(item_at(n, f.name, signature_at(&lines, n.pos.line), &lines, ""));
+        }
+      }
+      .Compound(c) -> {
+        if public {
+          out.push(item_at(n, c.name, block_at(&lines, n.pos.line), &lines, c.name));
+          types.push(c.name);
+        } else {
+          private_types.push(c.name);
+        }
+      }
+      .Enum(en) -> {
+        if public {
+          out.push(item_at(n, en.name, block_at(&lines, n.pos.line), &lines, en.name));
+          types.push(en.name);
+        } else {
+          private_types.push(en.name);
+        }
+      }
+      .Shape(q) -> {
+        if public {
+          out.push(item_at(n, q.name, block_at(&lines, n.pos.line), &lines, q.name));
+          types.push(q.name);
+        } else {
+          private_types.push(q.name);
+        }
+      }
+      .TypeAlias(a) -> {
+        if public {
+          out.push(item_at(n, a.name, value_at(&lines, n.pos.line), &lines, ""));
+        }
+      }
+      .Variable(v) -> {
+        if public {
+          out.push(item_at(n, v.name, value_at(&lines, n.pos.line), &lines, ""));
+        }
+      }
+      _ -> {}
+    }
+  }
+  // Each impl's public methods, under the type they belong to.
+  Vec<DocItem> elsewhere;
+  elsewhere.init(4);
+  defer elsewhere.free();
+  num j = 0;
+  for j < nodes.len {
+    Node n = nodes.get(j);
+    j = j + 1;
+    if !n.has_pos || !equals(n.pos.filename, file) {
+      continue;
+    }
+    fit n.kind {
+      .Impl(block) -> {
+        str target = block.type_name;
+        if block.has_concrete_dtype {
+          target = block.concrete_dtype.type_str;
+        }
+        if private_types.contains(target) {
+          continue;
+        }
+        num m = 0;
+        for m < block.methods.len {
+          Node* method = block.methods.get(m);
+          m = m + 1;
+          if method == nil || !method.flags.is_public || !method.has_pos ||
+            method.pos.line < 1 || method.pos.line > lines.len {
+            continue;
+          }
+          fit method.kind {
+            .Function(f) -> {
+              DocItem item = item_at(
+                *method,
+                format("{str}.{str}", target, method_name(f.name)),
+                signature_at(&lines, method.pos.line),
+                &lines,
+                ""
+              );
+              // After the type's own entry and its methods so far.
+              str prefix = format("{str}.", target);
+              num at = -1;
+              num k = 0;
+              for k < out.len {
+                DocItem here = out.get(k);
+                if equals(here.type_name, target) || starts_with(here.heading, prefix) {
+                  at = k;
+                }
+                k = k + 1;
+              }
+              if at >= 0 {
+                out.insert(at + 1, item);
+              } else {
+                elsewhere.push(item);
+              }
+            }
+            _ -> {}
+          }
+        }
+      }
+      _ -> {}
+    }
+  }
+  for item : elsewhere {
+    out.push(item);
+  }
+  ret out;
+}
+
+// The dotted name of the module at `file` under `root`: its path from
+// there, without `.fn`, its directories joined by dots.
+pub fun module_name(str root, str file) str {
+  str r = replace_char(root, '\\', '/');
+  str f = replace_char(file, '\\', '/');
+  if starts_with(f, "./") {
+    f = substr(f, 2, len(f) - 2);
+  }
+  if !equals(r, ".") && !equals(r, "") {
+    if starts_with(r, "./") {
+      r = substr(r, 2, len(r) - 2);
+    }
+    if !ends_with(r, "/") {
+      r = format("{str}/", r);
+    }
+    if starts_with(f, r) {
+      f = substr(f, len(r), len(f) - len(r));
+    }
+  }
+  if ends_with(f, ".fn") {
+    f = substr(f, 0, len(f) - 3);
+  }
+  ret replace_char(f, '/', '.');
+}
+
+// `text`'s first sentence, on one line: up to the first full stop
+// followed by a space or the end, or its first paragraph.
+pub fun first_sentence(str text) str {
+  num n = len(text);
+  StringBuilder b = string_builder_init(n + 1);
+  num i = 0;
+  for i < n {
+    chr c = text[i];
+    if c == '\n' {
+      if i + 1 < n && text[i + 1] == '\n' {
+        break;
+      }
+      b.append(" ");
+    } else {
+      b.append_char(c);
+    }
+    if c == '.' && (i + 1 == n || text[i + 1] == ' ' || text[i + 1] == '\n') {
+      break;
+    }
+    i = i + 1;
+  }
+  ret trim(b.build());
+}
+
+// The Markdown page of module `m`.
+pub fun module_page(DocModule* m) str {
+  StringBuilder b = string_builder_init(1024);
+  b.append(GENERATED);
+  b.append("\n\n# ");
+  b.append(m.name);
+  b.append("\n");
+  if len(m.summary) > 0 {
+    b.append("\n");
+    b.append(m.summary);
+    b.append("\n");
+  }
+  for item : m.items {
+    b.append(contains(item.heading, ".") ? "\n### " : "\n## ");
+    b.append(item.heading);
+    b.append("\n\n```fun\n");
+    b.append(item.declaration);
+    b.append("\n```\n");
+    if len(item.doc) > 0 {
+      b.append("\n");
+      b.append(item.doc);
+      b.append("\n");
+    }
+  }
+  ret b.build();
+}
+
+// The index of `modules`, in order, each linked with its summary's first
+// sentence.
+pub fun index_page(Vec<DocModule>* modules) str {
+  StringBuilder b = string_builder_init(1024);
+  b.append(GENERATED);
+  b.append("\n\n# API reference\n\n");
+  for m : *modules {
+    b.append("- [");
+    b.append(m.name);
+    b.append("](");
+    b.append(m.name);
+    b.append(".md)");
+    str summary = first_sentence(m.summary);
+    if len(summary) > 0 {
+      b.append(": ");
+      b.append(summary);
+    }
+    b.append("\n");
+  }
+  ret b.build();
+}
+
+// The nodes `file`, whose source is `text`, declares, parsed on its own;
+// none when it doesn't parse without what it imports.
+fun parse_alone(str file, str text) Option<Vec<Node>> {
+  let lexed = tokenize(text, file);
+  if lexed.is_err() {
+    ret .None;
+  }
+  ParseState state = parse_state_new(file, text);
+  state.tokens = lexed.unwrap();
+  state.emit_stderr = false;
+  Parser p = parser_new(&state);
+  let failed = p.parse();
+  state.tokens.free();
+  state.global_symbols.free();
+  free_parse_state_internal(&state);
+  if failed.is_some() {
+    ret .None;
+  }
+  ret .Some(state.nodes);
+}
+
+// The module declared at `file` under `root`, or why it couldn't be read:
+// parsed on its own, or when its syntax leans on what it imports, with
+// those, parsed once into `cache` for every module after.
+fun read_module(str root, str file, ImportCache* cache) Result<DocModule, str> {
+  str text = read_to_string(file);
+  let alone = parse_alone(file, text);
+  Vec<Node> nodes;
+  if alone.is_some() {
+    nodes = alone.unwrap();
+  } else {
+    let parsed = parse_program_cached(file, nil, cache);
+    if parsed.is_err() {
+      ret .Err(format("{str}: {str}", file, parsed.unwrap_err()));
+    }
+    nodes = parsed.unwrap().entry_nodes;
+  }
+  DocModule m = DocModule{
+    name = module_name(root, file),
+    summary = leading_doc_comment(text),
+    items = public_items(&nodes, file, text)
+  };
+  ret .Ok(m);
+}
+
+// Writes `content` to `path`, or with `check` only compares them; whether
+// the file was, or would be, different.
+fun put_page(str path, str content, flag check) Result<flag, str> {
+  if exists(path) && equals(read_to_string(path), content) {
+    ret .Ok(false);
+  }
+  if !check && !write_string(path, content) {
+    ret .Err(format("could not write {str}", path));
+  }
+  ret .Ok(true);
+}
+
+// `fun doc [<path>] [-out <dir>] [-check]`: writes the API reference of
+// every module under `root` (a directory, or one file) into `out_dir`, a
+// page a module with anything public and an index, removing pages it
+// wrote before for modules gone since. With `check`, writes nothing and
+// fails when a page would change.
+pub fun run_doc(str root, str out_dir, flag check) num {
+  str target = equals(root, "") ? "." : root;
+  str out = equals(out_dir, "") ? "docs/api" : out_dir;
+  Vec<str> files;
+  files.init(16);
+  defer files.free();
+  str base = target;
+  if is_dir(target) {
+    Vec<str> found;
+    found.init(16);
+    defer found.free();
+    collect_fun_files(target, &found);
+    for path : found {
+      if !in_fixtures_dir(path) {
+        files.push(path);
+      }
+    }
+  } elif ends_with(target, ".fn") && exists(target) {
+    files.push(target);
+    base = dirname(target);
+  } else {
+    writeln_to(Sink.Stderr, format("[Error]\nno such file or directory: {str}", target));
+    ret 1;
+  }
+  Vec<DocModule> modules;
+  modules.init(files.len);
+  defer modules.free();
+  num failed = 0;
+  ImportCache cache = import_cache_new();
+  defer import_cache_free(&cache);
+  for file : files {
+    let read = read_module(base, file, &cache);
+    if read.is_err() {
+      writeln_to(Sink.Stderr, read.unwrap_err());
+      failed = failed + 1;
+      continue;
+    }
+    DocModule m = read.unwrap();
+    if m.items.len > 0 {
+      modules.push(m);
+    }
+  }
+  if failed > 0 {
+    writeln_to(Sink.Stderr, format("[Error]\n{num} files could not be read", failed));
+    ret 1;
+  }
+  // In order of their names.
+  Vec<str> names;
+  names.init(modules.len);
+  defer names.free();
+  for m : modules {
+    names.push(m.name);
+  }
+  names.sort();
+  Vec<DocModule> sorted;
+  sorted.init(modules.len);
+  defer sorted.free();
+  for name : names {
+    for m : modules {
+      if equals(m.name, name) {
+        sorted.push(m);
+        break;
+      }
+    }
+  }
+  if !check && make_dir_all(out).is_err() {
+    writeln_to(Sink.Stderr, format("[Error]\ncould not make {str}", out));
+    ret 1;
+  }
+  Vec<str> pages;
+  pages.init(sorted.len + 1);
+  defer pages.free();
+  num changed = 0;
+  for m : sorted {
+    str name = format("{str}.md", m.name);
+    pages.push(name);
+    let put = put_page(path_join(out, name), module_page(&m), check);
+    if put.is_err() {
+      writeln_to(Sink.Stderr, format("[Error]\n{str}", put.unwrap_err()));
+      ret 1;
+    }
+    if put.unwrap() {
+      changed = changed + 1;
+      if check {
+        println(format("{str} is out of date", path_join(out, name)));
+      }
+    }
+  }
+  pages.push("index.md");
+  let put = put_page(path_join(out, "index.md"), index_page(&sorted), check);
+  if put.is_err() {
+    writeln_to(Sink.Stderr, format("[Error]\n{str}", put.unwrap_err()));
+    ret 1;
+  }
+  if put.unwrap() {
+    changed = changed + 1;
+    if check {
+      println(format("{str} is out of date", path_join(out, "index.md")));
+    }
+  }
+  // Pages written before for modules gone since.
+  if is_dir(out) {
+    let listed = list_dir(out);
+    if listed.is_ok() {
+      Vec<str> listed_names = listed.unwrap();
+      defer listed_names.free();
+      for name : listed_names {
+        str path = path_join(out, name);
+        if !ends_with(name, ".md") || pages.contains(name) ||
+          !starts_with(read_to_string(path), GENERATED) {
+          continue;
+        }
+        changed = changed + 1;
+        if check {
+          println(format("{str} is for a module that's gone", path));
+        } else {
+          _ = remove_file(path);
+        }
+      }
+    }
+  }
+  if check {
+    if changed > 0 {
+      println(
+        format("{num} pages of {str} are out of date; run `fun doc` to write them", changed, out)
+      );
+      ret 1;
+    }
+    println(format("{str} is up to date, {num} modules", out, modules.len));
+    ret 0;
+  }
+  println(
+    format(
+      "wrote {num} modules' pages and an index to {str}, {num} changed",
+      modules.len,
+      out,
+      changed
+    )
+  );
+  ret 0;
+}
+
+test "a module's name is its path under the root, its directories joined by dots" {
+  assert equals(module_name("src", "src/whirlwind/physics.fn"), "whirlwind.physics"), "expected the root left off";
+  assert equals(module_name("./src/", "./src/a/b.fn"), "a.b"), "expected leading dots and slashes ignored";
+  assert equals(module_name(".", "src\\a.fn"), "src.a"), "expected either separator";
+}
+
+test "a summary's first sentence is up to its first full stop, on one line" {
+  assert equals(first_sentence("A pool of\nthings. Then more."), "A pool of things."), "expected the first sentence";
+  assert equals(first_sentence("No stop\n\nNext paragraph"), "No stop"), "expected the first paragraph";
+  assert equals(first_sentence(""), ""), "expected nothing from nothing";
+}
+
+test "declarations are read as written: a signature without its body, a block without private fields, a long value left out" {
+  str src = `pub fun add(
+  `  num a,
+  `  num b
+  `) num {
+  `  ret a + b;
+  `}
+  `pub compound Pool {
+  `  // How many.
+  `  num count;
+  `  // Kept to itself.
+  `  num _spare;
+  `}
+  `pub const num SMALL = 4;
+  `pub u32[3] WORDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
+  `pub const str TEXT =`;
+  Vec<str> lines = split_lines(src);
+  defer lines.free();
+  assert equals(signature_at(&lines, 1), "pub fun add(\n  num a,\n  num b\n) num"), "expected the signature without its body";
+  assert equals(block_at(&lines, 7), "pub compound Pool {\n  // How many.\n  num count;\n}"), "expected the private field and its comment left out";
+  assert equals(value_at(&lines, 13), "pub const num SMALL = 4;"), "expected a short value kept";
+  assert equals(value_at(&lines, 14), "pub u32[3] WORDS"), "expected a long value left out";
+  assert equals(value_at(&lines, 15), "pub const str TEXT"), "expected a value on the next line left out";
+}
+
+test "fun doc writes a page a module and an index, checks them, and removes pages of modules gone" {
+  str dir = "fun-out/doc-test";
+  str src = path_join(dir, "src");
+  str out = path_join(dir, "api");
+  _ = make_dir_all(path_join(src, "shapes"));
+  str circle = `// Circles, as many as you like.
+  `
+  `// A circle ``r`` across.
+  `pub compound Circle {
+  `  f32 r;
+  `}
+  `
+  `impl Circle {
+  `  // Its area.
+  `  pub area() f32 {
+  `    ret 3.14 * self.r * self.r;
+  `  }
+  `
+  `  inner() f32 {
+  `    ret self.r;
+  `  }
+  `}
+  `
+  `// A circle of radius 1.
+  `pub fun unit() Circle {
+  `  ret Circle{r = 1};
+  `}
+  `
+  `fun hidden() num {
+  `  ret 0;
+  `}`;
+  _ = write_string(path_join(src, "shapes/circle.fn"), circle);
+  _ = write_string(path_join(src, "quiet.fn"), "fun nothing() num {\n  ret 0;\n}\n");
+  _ = make_dir_all(out);
+  _ = write_string(path_join(out, "gone.md"), format("{str}\n\n# gone\n", GENERATED));
+  _ = write_string(path_join(out, "notes.md"), "# Notes kept by hand\n");
+  assert run_doc(src, out, false) == 0, "expected the pages written";
+  str page = read_to_string(path_join(out, "shapes.circle.md"));
+  assert starts_with(page, GENERATED), "expected the page marked as written by fun doc";
+  assert contains(page, "# shapes.circle\n\nCircles, as many as you like.\n"), "expected the module's comment";
+  assert contains(
+    page,
+    "## Circle\n\n```fun\npub compound Circle {\n  f32 r;\n}\n```\n\nA circle `r` across.\n"
+  ), "expected the compound and its comment";
+  assert contains(page, "### Circle.area\n\n```fun\npub area() f32\n```\n\nIts area.\n"), "expected the public method under it";
+  assert contains(page, "## unit\n"), "expected the public function";
+  assert !contains(page, "inner") && !contains(page, "hidden"), "expected private items left out";
+  assert index_of_str(page, "### Circle.area") < index_of_str(page, "## unit"), "expected the method right after its type";
+  assert !exists(path_join(out, "quiet.md")), "expected no page for a module with nothing public";
+  str index = read_to_string(path_join(out, "index.md"));
+  assert contains(index, "- [shapes.circle](shapes.circle.md): Circles, as many as you like.\n"), "expected the module listed with its first sentence";
+  assert !exists(path_join(out, "gone.md")), "expected the page of a module gone removed";
+  assert exists(path_join(out, "notes.md")), "expected a page written by hand kept";
+  assert run_doc(src, out, true) == 0, "expected the pages current";
+  _ = write_string(
+    path_join(src, "shapes/circle.fn"),
+    "// Changed.\npub fun unit() num {\n  ret 1;\n}\n"
+  );
+  assert run_doc(src, out, true) == 1, "expected a changed module reported out of date";
+  assert !contains(read_to_string(path_join(out, "shapes.circle.md")), "Changed"), "expected nothing written while checking";
+}

@@ -51,8 +51,8 @@ str _cc_cached_value = "";
 
 // What the arguments asked for.
 pub compound Options {
-  // `build`, `test`, `fuzz`, `init`, `add`, `deps`, `lint`, `bindgen`, or "" for a
-  // plain compile.
+  // `build`, `test`, `fuzz`, `init`, `add`, `deps`, `lint`, `bindgen`, `doc`,
+  // or "" for a plain compile.
   str subcommand;
   // `-test`/`-fuzz` given directly (alongside `-in`) rather than via a
   // `test`/`fuzz` subcommand. Only meaningful when `subcommand` is "".
@@ -103,9 +103,9 @@ pub compound Options {
   flag fmt_check_all;
   // `fun lint`'s `-summary`: print only the totals, not each warning.
   flag lint_summary;
-  // `fun upgrade -check`: report whether a newer release exists,
-  // without downloading or installing it.
-  flag upgrade_check;
+  // `-check`: `fun upgrade` only reports whether a newer release exists,
+  // and `fun doc` only reports whether its pages are current.
+  flag check;
   // Arguments after `--`, passed to the compiled program.
   Vec<str> program_args;
   // `fun build <name>...`: the targets to build, or every one when empty.
@@ -340,7 +340,8 @@ pub fun parse_args(str[] argv) Options {
     str head = leading.unwrap();
     if equals(head, "build") || equals(head, "test") || equals(head, "fuzz") ||
       equals(head, "init") || equals(head, "add") || equals(head, "deps") ||
-      equals(head, "lint") || equals(head, "upgrade") || equals(head, "bindgen") {
+      equals(head, "lint") || equals(head, "upgrade") || equals(head, "bindgen") ||
+      equals(head, "doc") {
       o.subcommand = head;
       first_positional = 1;
     }
@@ -376,7 +377,7 @@ pub fun parse_args(str[] argv) Options {
   o.fmt_check = parsed.has("fmt-check");
   o.fmt_check_all = parsed.has("fmt-check-all");
   o.lint_summary = parsed.has("summary");
-  o.upgrade_check = parsed.has("check");
+  o.check = parsed.has("check");
   o.test_flag = parsed.has("test");
   o.fuzz_flag = parsed.has("fuzz");
   o.fuzz_target = parsed.get_or("fuzz-target", "");
@@ -395,7 +396,7 @@ pub fun parse_args(str[] argv) Options {
   if o.has_error {
     ret o;
   }
-  if !equals(o.output, "") && !equals(o.subcommand, "bindgen") {
+  if !equals(o.output, "") && !equals(o.subcommand, "bindgen") && !equals(o.subcommand, "doc") {
     if !ends_with(o.output, ".c") {
       o.has_error = true;
       o.error_text = format("-out expects a `.c` file, found `{str}`", o.output);
@@ -461,7 +462,7 @@ pub fun parse_args(str[] argv) Options {
   // looked at, so e.g. `fun -fmt-check a.fn b.fn` would report success
   // after only ever checking `a.fn`.
   if (o.fmt || o.fmt_all || o.fmt_diag || o.fmt_check || o.fmt_check_all ||
-    equals(o.subcommand, "lint")) && o.program_args.len > 0 {
+    equals(o.subcommand, "lint") || equals(o.subcommand, "doc")) && o.program_args.len > 0 {
     o.has_error = true;
     o.error_text = format(
       "only a single input file is supported here; got an extra argument: {str}",
@@ -2060,6 +2061,8 @@ pub fun help_text() str {
   `  fun bindgen <header.h> [-out <file.fn>] [-name <Name>] [-prefix <prefix>] [-D name=value]
   `                           writes Fun bindings for a C header, its functions loaded from a shared library at run time
   `  fun lint [<path>] [-summary]  reports every warning under <path> (a file or directory, default '.'), then totals; exits 1 if any
+  `  fun doc [<path>] [-out <dir>] [-check]
+  `                           writes a Markdown page for each module under <path> (default '.') listing its public items and their doc comments, and an index, into <dir> (default docs/api); -check only reports pages out of date, exiting 1 if any
   `  fun build [name...] [-obj]  reads ./fun.toml, installs binaries under fun-out/bin/ and shared libraries under fun-out/lib/, only the named targets when any are given; -obj builds objects under fun-out/obj/ instead
   `  fun init [lib|exe|mix]   scaffolds fun.toml and src/ (default exe)
   `  fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> | -rev <sha>] [-token-env <VAR>] [-raw-flags]
@@ -4257,7 +4260,7 @@ pub fun run_test_suite(
   Vec<str> files;
   files.init(16);
   defer files.free();
-  _collect_fun_files(dir, &files);
+  collect_fun_files(dir, &files);
   files.sort();
 
   Vec<str> test_files;
@@ -4267,7 +4270,7 @@ pub fun run_test_suite(
   for fi < files.len {
     str path = files.get(fi);
     fi = fi + 1;
-    if !_in_fixtures_dir(path) && _declares_top_level_block(path, "test") {
+    if !in_fixtures_dir(path) && _declares_top_level_block(path, "test") {
       test_files.push(path);
     }
   }
@@ -4557,7 +4560,7 @@ pub fun run_fuzz_suite(
   Vec<str> files;
   files.init(16);
   defer files.free();
-  _collect_fun_files(dir, &files);
+  collect_fun_files(dir, &files);
   files.sort();
 
   num budget = _fuzz_budget_seconds();
@@ -4941,7 +4944,8 @@ fun _absolute_dir(str path) str {
   ret out;
 }
 
-fun _collect_fun_files(str dir, Vec<str>* out) {
+// Every `.fn` file under `dir` that git wouldn't ignore, into `out`.
+pub fun collect_fun_files(str dir, Vec<str>* out) {
   // Every `.gitignore` from the enclosing repository's root down to
   // `dir` applies, the same as it would to git itself: a generated or
   // copied tree the project ignores (a website build's own copy of
@@ -5113,7 +5117,7 @@ fun _lint_file(str file, LintOutcome* out) {
 // True when `path` sits inside a directory named `fixtures` (or ending in
 // `_fixtures`): test inputs that are deliberately odd, which a scan of a
 // tree leaves out. Compares whole directory names, on either separator.
-fun _in_fixtures_dir(str path) flag {
+pub fun in_fixtures_dir(str path) flag {
   Vec<str> parts = split(replace_char(path, '\\', '/'), '/');
   defer parts.free();
   num i = 0;
@@ -5157,9 +5161,9 @@ pub fun lint_paths(str root) Result<LintOutcome, str> {
     Vec<str> found;
     found.init(16);
     defer found.free();
-    _collect_fun_files(target, &found);
+    collect_fun_files(target, &found);
     for path : found {
-      if !_in_fixtures_dir(path) {
+      if !in_fixtures_dir(path) {
         files.push(path);
       }
     }
@@ -5339,7 +5343,7 @@ pub fun collect_unformatted(str root) Vec<str> {
   Vec<str> files;
   files.init(16);
   defer files.free();
-  _collect_fun_files(dir, &files);
+  collect_fun_files(dir, &files);
 
   Vec<str> out;
   out.init(0);
@@ -5577,10 +5581,10 @@ test "lint leaves out fixtures directories when scanning, but lints a fixture na
   defer named.failures.free();
   assert named.files == 1 && named.findings.len == 1, "expected the named fixture linted regardless";
 
-  assert _in_fixtures_dir("src/tests/fixtures/x.fn"), "expected a fixtures directory recognized";
-  assert _in_fixtures_dir("src\\parser\\import_resolver_fixtures\\x.fn"), "expected a *_fixtures directory recognized on backslashes";
-  assert !_in_fixtures_dir("src/fixtures_helper.fn"), "expected a file merely named like fixtures kept";
-  assert !_in_fixtures_dir("fixtures"), "expected the last component, a file or leaf, not counted as a directory";
+  assert in_fixtures_dir("src/tests/fixtures/x.fn"), "expected a fixtures directory recognized";
+  assert in_fixtures_dir("src\\parser\\import_resolver_fixtures\\x.fn"), "expected a *_fixtures directory recognized on backslashes";
+  assert !in_fixtures_dir("src/fixtures_helper.fn"), "expected a file merely named like fixtures kept";
+  assert !in_fixtures_dir("fixtures"), "expected the last component, a file or leaf, not counted as a directory";
 }
 
 // A directory of `.fn` files made for one test, emptied of anything left from
@@ -6222,7 +6226,7 @@ test "project file discovery honors .gitignore rules, nested ones included" {
   Vec<str> found;
   found.init(8);
   defer found.free();
-  _collect_fun_files(dir, &found);
+  collect_fun_files(dir, &found);
   str joined = join(&found, "|");
   assert contains(joined, "a.fn"), "expected an ordinary file found";
   assert contains(joined, "keep.tmp.fn"), "expected a ! rule to re-include a file";
