@@ -959,8 +959,13 @@ pub fun definition(AnalysisCache* cache, Document doc, num line, num character) 
     }
   }
 
+  // A segment of a `use` path names a file or a folder, never a
+  // declaration; a folder has nowhere to jump to.
   str target = import_target(&tokens, doc.path, line, character);
-  if !equals(target, "") && !is_dir(target) {
+  if !equals(target, "") {
+    if is_dir(target) {
+      ret NO_LOCATION;
+    }
     ret _file_start_location_result(target);
   }
 
@@ -1122,6 +1127,9 @@ pub fun definition_workspace_wide(
     _ -> { ret NO_LOCATION; }
   }
   str name = token_word(t);
+  if !equals(import_target(&tokens, doc.path, line, character), "") {
+    ret NO_LOCATION;
+  }
 
   symbols.ensure_all(cache, docs);
   let bucket_opt = symbols.by_name.at(name);
@@ -1610,8 +1618,15 @@ fun _preceded_by_dot(Vec<Token>* tokens, Token t) flag {
   // (it doesn't care which call/group the paren closes, just that
   // something ending in `)` precedes the dot) - only the bare, no-
   // argument `!?` needs its own explicit check here, same as `?`/`!`.
-  ret token_is_symbol(bd, ')') || token_is_symbol(bd, ']') ||
-    token_is_operator(bd, "?") || token_is_operator(bd, "!") || token_is_operator(bd, "!?");
+  if token_is_symbol(bd, ')') || token_is_symbol(bd, ']') {
+    ret true;
+  }
+  // A propagation's `?` or `!` is written right against the dot it chains
+  // into; a ternary's `?` before a shorthand (`ok ? .Box : .Prop`) isn't.
+  Token d = dot.unwrap();
+  flag touching = bd.pos.line == d.pos.line && bd.pos.end_col == d.pos.start_col;
+  ret touching &&
+    (token_is_operator(bd, "?") || token_is_operator(bd, "!") || token_is_operator(bd, "!?"));
 }
 
 // True when `t` is a bare `.Name` fit-pattern shorthand: directly
@@ -1731,6 +1746,32 @@ pub fun dot_shorthand_context_type_at(
       ret "";
     }
     Token last = operand.unwrap();
+    // A field set in a compound literal: `Pick{kind = .Box}`.
+    if token_is_operator(prev, "=") && last.type == .Identifier {
+      str literal_name = "";
+      Vec<str> literal_args;
+      flag in_literal = compound_literal_field_context(
+        tokens,
+        last,
+        program,
+        file,
+        line,
+        &literal_name,
+        &literal_args
+      );
+      Option<Declaration> field = .None;
+      if in_literal {
+        field = lookup_field(program, literal_name, token_word(last), literal_args);
+      }
+      literal_args.free();
+      if field.is_some() {
+        ret type_text_from_detail(field.unwrap().detail);
+      }
+    }
+    // An element set through an index: `kinds[i] = .Box`.
+    if token_is_symbol(last, ']') {
+      ret _type_written_at(tokens, program, last, file, line);
+    }
     // `full_type_name`, not `chain_ending_type`'s bare `type_name`
     // alone: a generic comparison operand (`x == .Some(5)` against an
     // `Option<num>` operand) needs its own concrete args to reach the
@@ -1750,11 +1791,112 @@ pub fun dot_shorthand_context_type_at(
     ).full_type_name;
   }
 
+  // A branch of a ternary takes the type the whole ternary is given:
+  // `Kind k = ok ? .Box : .Prop`, `ret ok ? .Some(x) : .None`.
+  if token_is_operator(prev, "?") || token_is_operator(prev, ":") {
+    num start = _ternary_start(tokens, i);
+    if start < 0 {
+      ret "";
+    }
+    Token before = tokens.get(start);
+    if token_is_keyword(before, "ret") {
+      let rdt = enclosing_return_dtype(program, file, line);
+      if rdt.is_none() {
+        ret "";
+      }
+      ret render_type(rdt.unwrap());
+    }
+    ret dot_shorthand_context_type_at(tokens, program, start + 1, file, line);
+  }
+
+  if token_is_operator(prev, "[") || token_is_operator(prev, ",") {
+    // An element of an array literal given to a typed name:
+    // `Kind[2] all = [.Box, .Prop]`.
+    num open = _innermost_open(tokens, dot_idx);
+    if open > 0 && token_is_operator(tokens.get(open), "[") {
+      let before_open = token_before(tokens, open);
+      if before_open.is_none() || !token_is_operator(before_open.unwrap(), "=") {
+        ret "";
+      }
+      let target = token_before(tokens, index_of_token(tokens, before_open.unwrap()));
+      if target.is_none() {
+        ret "";
+      }
+      ret element_type_text(_type_written_at(tokens, program, target.unwrap(), file, line));
+    }
+  }
+
   if token_is_operator(prev, "(") || token_is_operator(prev, ",") {
     ret _call_arg_expected_type(tokens, program, dot_idx, file, line);
   }
 
   ret "";
+}
+
+// The index of the token just before the ternary whose `?` or `:` is at
+// `branch_idx`: the `=`, `(`, `,`, `[` or `ret` its value goes to, or -1.
+fun _ternary_start(Vec<Token>* tokens, num branch_idx) num {
+  num depth = 0;
+  num i = branch_idx - 1;
+  for i >= 0 {
+    Token tk = tokens.get(i);
+    if token_is_symbol(tk, ')') || token_is_symbol(tk, ']') || token_is_symbol(tk, '}') {
+      depth = depth + 1;
+    } elif token_is_operator(tk, "(") || token_is_operator(tk, "[") || token_is_symbol(tk, '{') {
+      if depth == 0 {
+        ret token_is_symbol(tk, '{') ? -1 : i;
+      }
+      depth = depth - 1;
+    } elif depth == 0 {
+      if token_is_symbol(tk, ';') {
+        ret -1;
+      }
+      if token_is_operator(tk, "=") || token_is_operator(tk, ",") || token_is_keyword(tk, "ret") {
+        ret i;
+      }
+    }
+    i = i - 1;
+  }
+  ret -1;
+}
+
+// Whether the parameter written as `piece` is the receiver, `self`.
+fun _names_self(str piece) flag {
+  str t = trim(piece);
+  ret equals(t, "self") || ends_with(t, " self") || ends_with(t, "*self");
+}
+
+// The index of the innermost `(`, `[` or `{` still open before `idx`, or -1.
+fun _innermost_open(Vec<Token>* tokens, num idx) num {
+  num depth = 0;
+  num i = idx - 1;
+  for i >= 0 {
+    Token tk = tokens.get(i);
+    if token_is_symbol(tk, ')') || token_is_symbol(tk, ']') || token_is_symbol(tk, '}') {
+      depth = depth + 1;
+    } elif token_is_operator(tk, "(") || token_is_operator(tk, "[") || token_is_symbol(tk, '{') {
+      if depth == 0 {
+        ret i;
+      }
+      depth = depth - 1;
+    }
+    i = i - 1;
+  }
+  ret -1;
+}
+
+// The type of the expression ending at `last`, generic arguments and array
+// sizes kept.
+fun _type_written_at(Vec<Token>* tokens, Vec<Node>* program, Token last, str file, num line) str {
+  ret chain_ending_receiver(
+    tokens,
+    last,
+    token_is_symbol(last, ')'),
+    program,
+    file,
+    line,
+    0
+  ).full_type_name;
 }
 
 // The type a `?!(err)` argument must have: `E` of an enclosing
@@ -1900,10 +2042,8 @@ fun _call_arg_expected_type(
 
   let before_callee = token_before(tokens, callee_idx);
   str signature = "";
+  flag is_method = false;
   if before_callee.is_some() && token_is_operator(before_callee.unwrap(), ".") {
-    // A method call: written arguments never include `self`, but the
-    // callee's own rendered signature does - shift the index to match.
-    arg_index = arg_index + 1;
     // `chain_receiver`, not `chain_ending_type`: the latter needs
     // the receiver chain's own last token handed in already correctly
     // isolated, which this call site got wrong for anything beyond a
@@ -1924,6 +2064,7 @@ fun _call_arg_expected_type(
       ret "";
     }
     signature = method.unwrap().detail;
+    is_method = true;
   } else {
     let f = lookup_top_level(program, callee_name);
     if f.is_none() {
@@ -1934,6 +2075,11 @@ fun _call_arg_expected_type(
 
   Vec<str> params = split_signature_params(signature);
   defer free_params_vec(&params);
+  // Written arguments never include `self`, which an impl method's
+  // signature lists first and a shape's doesn't.
+  if is_method && params.len > 0 && _names_self(params.get(0)) {
+    arg_index = arg_index + 1;
+  }
   if arg_index >= params.len {
     ret "";
   }

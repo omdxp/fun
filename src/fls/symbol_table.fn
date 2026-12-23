@@ -15,6 +15,8 @@
 use documents;
 use analysis;
 use symbols;
+use ..ast.ast;
+use ..parser.import_resolver;
 use std.map;
 use std.vec;
 use std.string;
@@ -74,6 +76,21 @@ impl WorkspaceSymbolTable {
 
     let current_version = self.versions.at(uri);
     if current_version.is_some() && current_version.unwrap() == doc.version {
+      ret;
+    }
+
+    // A file's own declarations need only that file parsed. Whatever
+    // doesn't parse without its imports goes through the full analysis.
+    let alone = parse_alone(doc.path, doc.text);
+    if alone.is_some() {
+      Vec<Node> nodes = alone.unwrap();
+      Vec<Declaration> own;
+      own.init(8);
+      _collect_declarations(&nodes, doc.path, &own);
+      str own_uri = self._own_uri(uri);
+      self._replace(own_uri, own);
+      self.versions.put(own_uri, doc.version);
+      free_node_tree(&nodes);
       ret;
     }
 

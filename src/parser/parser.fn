@@ -8726,6 +8726,7 @@ impl Parser {
         ShapeArg qa;
         qa.name = aname;
         qa.dtype = adt;
+        qa.pos = aname_tok.unwrap().pos;
         margs.push(qa);
 
         if !self.state.next_token_is_operator(",") {

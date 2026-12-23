@@ -1727,6 +1727,13 @@ pub fun lookup_field(
   ret .None;
 }
 
+// Whether `name` is a compound the program declares, or an alias of one.
+fun _names_compound(Vec<Node>* program, str name) flag {
+  let declared = lookup_top_level(program, name);
+  ret declared.is_some() &&
+    (declared.unwrap().kind == .Compound || declared.unwrap().kind == .TypeAlias);
+}
+
 // Whether `field_tok` sits at a compound-literal's own `field = value`
 // position (`Box<AsyncCounter>{v = q}`'s own `v`, `.{ v = q }`'s own
 // `v`, or plain `Box{v = q}`'s own `v`), and if so, the literal's own
@@ -1814,10 +1821,17 @@ pub fun compound_literal_field_context(
       lo = lo + 1;
       hi = hi - 1;
     }
+    if !_names_compound(program, token_word(name_tok.unwrap())) {
+      ret false;
+    }
     *out_name = token_word(name_tok.unwrap());
     ret true;
   }
   if before_brace.unwrap().type == .Identifier {
+    // A block can follow a name too, as in `for v : items {`.
+    if !_names_compound(program, token_word(before_brace.unwrap())) {
+      ret false;
+    }
     *out_name = token_word(before_brace.unwrap());
     ret true;
   }
@@ -5217,6 +5231,39 @@ pub fun chain_ending_receiver(
   empty.full_type_name = "";
   empty.generic_args.init(0);
 
+  // An element read through an index: `p[0]`, `self.items[i]`.
+  if token_is_symbol(last_tok, ']') {
+    let open = _matching_lbracket(tokens, index_of_token(tokens, last_tok));
+    if open.is_none() {
+      ret empty;
+    }
+    let indexed = token_before(tokens, open.unwrap());
+    if indexed.is_none() {
+      ret empty;
+    }
+    Token it = indexed.unwrap();
+    if it.type != .Identifier && !token_is_symbol(it, ')') && !token_is_symbol(it, ']') {
+      ret empty;
+    }
+    ChainReceiver whole = chain_ending_receiver(
+      tokens,
+      it,
+      token_is_symbol(it, ')'),
+      program,
+      file,
+      line,
+      depth + 1
+    );
+    str elem = element_type_text(whole.full_type_name);
+    if equals(elem, "") {
+      ret empty;
+    }
+    empty.type_name = bare_type_expr(elem);
+    empty.full_type_name = elem;
+    empty.generic_args = generic_args_of_detail(format("{str} it", elem));
+    ret empty;
+  }
+
   ChainReceiver receiver = chain_receiver(tokens, last_tok, program, file, line, depth);
   str name = token_word(last_tok);
   if equals(receiver.type_name, "") {
@@ -5293,6 +5340,19 @@ pub fun chain_ending_receiver(
       ret empty;
     }
     empty.type_name = type_name_of_local(tokens, program, name, file, line);
+    if equals(empty.type_name, "") {
+      // A top-level variable or constant.
+      let global = lookup_top_level(program, name);
+      if global.is_some() && global.unwrap().kind == .Global {
+        str declared = global_type_text(global.unwrap().detail);
+        if !equals(declared, "") {
+          empty.type_name = bare_type_expr(declared);
+          empty.full_type_name = declared;
+          empty.generic_args = generic_args_of_detail(format("{str} it", declared));
+        }
+      }
+      ret empty;
+    }
     empty.generic_args = local_generic_args(tokens, program, name, file, line);
     if empty.generic_args.len == 0 {
       empty.full_type_name = empty.type_name;
@@ -7046,6 +7106,12 @@ fun _lookup_local(
           }
         }
       }
+      .Shape(q) -> {
+        let in_shape = _lookup_in_shape_method(q, name, file, line);
+        if in_shape.is_some() {
+          ret in_shape;
+        }
+      }
       .Test(td) -> {
         if !covers_body(n, td.body, file, line) {
           continue;
@@ -7186,6 +7252,51 @@ fun _fuzz_param_named(FuzzDeclNode fz, str name) Option<Declaration> {
         }
       }
       _ -> {}
+    }
+  }
+  ret .None;
+}
+
+// `name` as a method of `q`, or one of its parameters, written in the
+// method's signature on `line`.
+fun _lookup_in_shape_method(ShapeNode q, str name, str file, num line) Option<Declaration> {
+  num m = 0;
+  for m < q.methods.len {
+    ShapeMethodSig ms = q.methods.get(m);
+    m = m + 1;
+    if !equals(ms.pos.filename, file) || line < ms.pos.line {
+      continue;
+    }
+    num last = ms.pos.line;
+    num a = 0;
+    for a < ms.args.len {
+      ShapeArg arg = ms.args.get(a);
+      a = a + 1;
+      if arg.pos.line > last {
+        last = arg.pos.line;
+      }
+    }
+    if line > last {
+      continue;
+    }
+    if equals(ms.name, name) {
+      Declaration d = _declaration(name, .Function, render_shape_method(ms), ms.pos);
+      d.container = q.name;
+      ret .Some(d);
+    }
+    a = 0;
+    for a < ms.args.len {
+      ShapeArg arg = ms.args.get(a);
+      a = a + 1;
+      if equals(arg.name, name) {
+        StringBuilder b = string_builder_init(24);
+        str type_text = render_type(arg.dtype);
+        b.append(type_text);
+        free(type_text);
+        b.append(" ");
+        b.append(arg.name);
+        ret .Some(_declaration(name, .Parameter, b.build(), arg.pos));
+      }
     }
   }
   ret .None;
@@ -7344,7 +7455,20 @@ fun _type_param_bound_of(FunctionNode f, str name) str {
 // function the cursor actually sits in.
 pub fun covers(Node n, FunctionNode f, str file, num line) flag {
   if !f.has_body {
-    ret false;
+    // A declaration with no body covers its own signature.
+    if !n.has_pos || !equals(n.pos.filename, file) || line < n.pos.line {
+      ret false;
+    }
+    num last = n.pos.line;
+    num a = 0;
+    for a < f.args.len {
+      Node* arg = f.args.get(a);
+      a = a + 1;
+      if arg != nil && arg.has_pos && arg.pos.line > last {
+        last = arg.pos.line;
+      }
+    }
+    ret line <= last;
   }
   ret covers_body(n, f.body, file, line);
 }
@@ -7785,7 +7909,11 @@ fun _lookup_in_body(
       }
       fit fk {
         .Iter(fi) -> {
-          let bindings = for_iter_bindings(tokens, fi, program, file, line);
+          // The iterable is read in the scope the loop starts in, before
+          // its own names exist; looked up from inside the loop, it would
+          // reach this loop again.
+          num outside = body.has_pos ? body.pos.line - 1 : line;
+          let bindings = for_iter_bindings(tokens, fi, program, file, outside);
           for b : bindings {
             if equals(b.name, name) {
               str detail = name;
@@ -7858,7 +7986,11 @@ fun _lookup_in_closures(
           _ -> {}
         }
       }
-      ret _lookup_in_body(tokens, f.body, name, program, file, line);
+      let local = _lookup_in_body(tokens, f.body, name, program, file, line);
+      if local.is_some() {
+        ret local;
+      }
+      ret _lookup_fit_binding(tokens, f.body, name, program, file, line);
     }
     .Expression(e) -> {
       if e.has_left {
@@ -7928,6 +8060,9 @@ fun _for_iter_declared_detail(
     .Identifier(s) -> {
       let found = _lookup_local(tokens, program, s, file, line);
       if found.is_none() {
+        found = lookup_top_level(program, s);
+      }
+      if found.is_none() {
         ret "";
       }
       Declaration d = found.unwrap();
@@ -7953,6 +8088,40 @@ fun _for_iter_declared_detail(
         ret format("{str} {str}", inferred, s);
       }
       ret d.detail;
+    }
+    // What a pointer points at: `for p : *items`.
+    .Unary(u) -> {
+      if u.is_left_operanded_unary || !equals(u.op, "*") {
+        ret "";
+      }
+      str pointer_type = type_text_from_detail(
+        _for_iter_declared_detail(tokens, program, u.operand, file, line)
+      );
+      num pn = len(pointer_type);
+      if pn == 0 || pointer_type[pn - 1] != '*' {
+        ret "";
+      }
+      ret format("{str} it", substr(pointer_type, 0, pn - 1));
+    }
+    // An array literal, `for p : [a, b]`, holds what its first element is.
+    .Bracket(inner) -> {
+      Node* first = inner;
+      for first != nil {
+        fit first.kind {
+          .Expression(ce) -> {
+            if !equals(ce.op, ",") || !ce.has_left {
+              break;
+            }
+            first = ce.left;
+          }
+          _ -> { break; }
+        }
+      }
+      str elem_type = _expr_type_name(tokens, program, first, file, line);
+      if equals(elem_type, "") {
+        ret "";
+      }
+      ret format("{str}[1] it", elem_type);
     }
     // A literal iterable (`StepRange<Day>{...}`, or the `Range` a range
     // loop builds) has its type written right there.
@@ -8072,6 +8241,46 @@ pub fun _for_iter_item_type(
   }
   if args.len == 0 {
     _free_str_vec_deep(&args);
+    ret "";
+  }
+  str first = args.get(0);
+  str out = substr(first, 0, len(first));
+  _free_str_vec_deep(&args);
+  ret out;
+}
+
+// The type a top-level variable or constant is declared with, read from
+// its rendered `detail` (`const Kind[2] ALL = [...]`, `Vec<num> items`).
+pub fun global_type_text(str detail) str {
+  str written = detail;
+  if starts_with(written, "const ") {
+    written = substr(written, 6, len(written) - 6);
+  }
+  num value_at = index_of_str(written, " = ");
+  if value_at > 0 {
+    written = substr(written, 0, value_at);
+  }
+  ret type_text_from_detail(written);
+}
+
+// The type of one element of a value of type `type_text`, as indexing
+// reads it: an array's element (`num[2][3]` -> `num[3]`), what a pointer
+// points at, or a generic container's first argument (`Vec<T>` -> `T`).
+pub fun element_type_text(str type_text) str {
+  if equals(type_text, "") {
+    ret "";
+  }
+  num bracket = _top_level_bracket(type_text);
+  if bracket >= 0 {
+    ret _without_bracket_group(type_text, bracket);
+  }
+  num n = len(type_text);
+  if type_text[n - 1] == '*' {
+    ret substr(type_text, 0, n - 1);
+  }
+  Vec<str> args = generic_args_of_detail(format("{str} it", type_text));
+  if args.len == 0 {
+    args.free();
     ret "";
   }
   str first = args.get(0);
@@ -8667,6 +8876,43 @@ pub fun covering_fit(Vec<Node>* program, str file, num line) Option<Node*> {
   ret _find_covering_fit(enclosing_body(program, file, line)?, line);
 }
 
+// Appends to `out` the body of every closure literal written in `n`, a
+// statement or expression, outside any other closure.
+pub fun closure_bodies(Node* n, Vec<Node*>* out) {
+  if n == nil {
+    ret;
+  }
+  fit n.kind {
+    .ClosureLiteral(f) -> {
+      if f.has_body {
+        out.push(f.body);
+      }
+    }
+    .Variable(v) -> {
+      if v.has_val {
+        closure_bodies(v.val, out);
+      }
+    }
+    .Expression(e) -> {
+      if e.has_left {
+        closure_bodies(e.left, out);
+      }
+      if e.has_right {
+        closure_bodies(e.right, out);
+      }
+    }
+    .ExpressionParenthesis(inner) -> { closure_bodies(inner, out); }
+    .Unary(u) -> { closure_bodies(u.operand, out); }
+    .StatementReturn(value) -> { closure_bodies(value, out); }
+    .CompoundInit(ci) -> {
+      for fld : ci.fields {
+        closure_bodies(fld.value, out);
+      }
+    }
+    _ -> {}
+  }
+}
+
 // Descends into every nested block a statement can hide one inside,
 // looking for a `fit` whose overall span (from its own line through
 // the last line any of its branches reaches) covers `line`.
@@ -8742,6 +8988,16 @@ fun _find_covering_fit(Node* body, num line) Option<Node*> {
       let nested = single_nested_body(body);
       if nested.is_some() {
         ret _find_covering_fit(nested.unwrap(), line);
+      }
+      Vec<Node*> closures;
+      closures.init(0);
+      defer closures.free();
+      closure_bodies(body, &closures);
+      for c : closures {
+        let in_closure = _find_covering_fit(c, line);
+        if in_closure.is_some() {
+          ret in_closure;
+        }
       }
     }
   }
