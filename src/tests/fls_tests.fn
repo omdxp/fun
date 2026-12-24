@@ -8174,7 +8174,7 @@ test "semantic tokens read a declared type as a type, however it's spelled" {
   assert !contains(out, "10,6,0,") && !contains(out, "8,6,0,"), "expected neither read as a variable";
 }
 
-test "semantic tokens read a capitalized name after a value's dot as its field or call, not an enum member" {
+test "semantic tokens read a capitalized field, and a call through one, as a value and a call" {
   AnalysisCache reads = analysis_cache_new();
   defer reads.free();
   Document doc;
@@ -8197,9 +8197,11 @@ test "semantic tokens read a capitalized name after a value's dot as its field o
   doc.version = 1;
 
   str out = semantic_tokens(&reads, doc);
-  // `GetShaderiv` (length 11) called on `api`: function 5, at its call.
+  // `GetShaderiv` (length 11) called on `api`: function 5, at its call,
+  // and variable 6 where the field is declared, never type 7.
   assert contains(out, "11,5,0,"), "expected a capitalized call on a value read as a function";
-  assert !contains(out, "11,8,0,"), "expected it never read as an enum member";
+  assert contains(out, "11,6,0,"), "expected the capitalized field's declaration read as a value";
+  assert !contains(out, "11,8,0,") && !contains(out, "11,7,0,"), "expected it never read as an enum member or a type";
   // `Count` (length 5) read off `api`: variable 6.
   assert contains(out, "5,6,0,"), "expected a capitalized field on a value read as a variable";
   // `Quiet` after the enum's name and `Loud` after a bare dot: enumMember 8.

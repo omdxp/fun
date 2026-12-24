@@ -305,6 +305,37 @@ fun _keyword_token_type(Token t) num {
   ret TokenKind.Keyword;
 }
 
+// Whether `t` can be the last token of a type a name is declared with: a
+// name, a primitive, or the `*`, `>` or `]` that closes a pointer, generic
+// or array type. A function type ends with its result's type, so a `)`
+// never comes right before a declared name.
+fun _ends_a_type(Token t) flag {
+  if t.type == .Identifier {
+    ret true;
+  }
+  if t.type == .Keyword {
+    ret keyword_is_datatype(token_word(t));
+  }
+  ret _is_punctuation(t, "*") || _is_punctuation(t, ">") || _is_punctuation(t, "]");
+}
+
+// Whether `t` can follow a declared name: the `;` or `=` that ends or
+// starts its value, or the `,` or `)` after a parameter.
+fun _ends_a_declared_name(Token t) flag {
+  for mark : [";", "=", ",", ")"] {
+    if _is_punctuation(t, mark) {
+      ret true;
+    }
+  }
+  ret false;
+}
+
+// Whether `t` is the punctuation `mark`, lexed as an operator or, for one
+// character, a symbol.
+fun _is_punctuation(Token t, str mark) flag {
+  ret token_is_operator(t, mark) || (len(mark) == 1 && token_is_symbol(t, mark[0]));
+}
+
 // Whether the `.` token `dot` follows a type, as `Shape.Circle` does, or
 // nothing that could be a value, as the shorthand `.Circle` does, so the
 // capitalized name after it is an enum member. After a value, such as
@@ -392,6 +423,13 @@ fun _identifier_token_type(
   }
   // A name read off a value is one of its fields, whatever its spelling.
   if after_dot {
+    ret TokenKind.Variable;
+  }
+  // A name being declared, a field, parameter or variable written after
+  // its type, is a value whatever its spelling: `fun(u32) void GetShaderiv;`.
+  let right_after = token_after(tokens, idx + 1);
+  if prev.is_some() && _ends_a_type(prev.unwrap()) && right_after.is_some() &&
+    _ends_a_declared_name(right_after.unwrap()) {
     ret TokenKind.Variable;
   }
 
