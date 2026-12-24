@@ -7860,7 +7860,16 @@ impl Codegen {
         // identical C spelling; a plain `(left op right)` emission is
         // correct as-is.
         if equals(e.op, "()") {
-          ret self.emit_call(e);
+          // A call's arguments are values of their own, whatever
+          // declaration the call initializes.
+          flag saved_array_init = self.in_array_initializer;
+          flag saved_bare_init = self.in_bare_initializer_context;
+          self.in_array_initializer = false;
+          self.in_bare_initializer_context = false;
+          let call_err = self.emit_call(e);
+          self.in_array_initializer = saved_array_init;
+          self.in_bare_initializer_context = saved_bare_init;
+          ret call_err;
         }
         if equals(e.op, ".") {
           ret self.emit_field_access(e);

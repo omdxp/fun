@@ -4791,3 +4791,28 @@ test "a constant global may cast an array, measure one or call a function" {
   str out = run_source(src, "constant_global_casts", "constant global casts");
   assert contains(out, "3 12 9 8"), format("expected each constant's value, got: {str}", out);
 }
+
+test "a literal passed to a call in a declaration's initializer keeps its own type" {
+  str src = `use std.c.io;
+  `use std.string;
+  `compound Point {
+  `  num x;
+  `  num y;
+  `}
+  `fun take(str[] items) num {
+  `  ret len(items[1]);
+  `}
+  `fun mag(Point p) num {
+  `  ret p.x + p.y;
+  `}
+  `num G = take(["a", "bcd"]);
+  `fun main() num {
+  `  num u = take(["a", "bc"]);
+  `  let t = take(["a", "b"]);
+  `  num m = mag(Point{x = 3, y = 4});
+  `  printf("%lld %lld %lld %lld\n", u, t, m, G);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "initializer_call_literals", "initializer call literals");
+  assert contains(out, "2 1 7 3"), format("expected each call's result, got: {str}", out);
+}
