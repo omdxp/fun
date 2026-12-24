@@ -203,6 +203,52 @@ pub fun deps_root_for(str name, Vec<ResolvedDep>* resolved) Option<str> {
   ret .None;
 }
 
+// Every dependency `use deps.<name>...` can reach from the project at
+// `root`: those `fun.lock` has resolved, and the local ones its fun.toml
+// names that the lock doesn't have yet, since a local dependency needs no
+// fetching to be found.
+pub fun known_deps(str root) Vec<ResolvedDep> {
+  Vec<ResolvedDep> out = read_lock(root);
+  str toml = equals(root, "") ? "fun.toml" : format("{str}/fun.toml", root);
+  if !exists(toml) {
+    ret out;
+  }
+  str text = read_to_string(toml);
+  defer free(text);
+  let doc = parse_document(text);
+  defer doc.free();
+  let deps_table = doc.table("deps");
+  if deps_table.is_none() {
+    ret out;
+  }
+  let dt = deps_table.unwrap();
+  let names = dt.values.keys();
+  defer names.free();
+  num i = 0;
+  for i < names.len() {
+    str borrowed_name = names.get(i);
+    i = i + 1;
+    let entry_val = dt.values.get(borrowed_name);
+    if !entry_val.is_table() || deps_root_for(borrowed_name, &out).is_some() {
+      continue;
+    }
+    str git = entry_val.table_field("git");
+    str path = entry_val.table_field("path");
+    if !equals(git, "") || equals(path, "") {
+      continue;
+    }
+    ResolvedDep d;
+    d.name = substr(borrowed_name, 0, len(borrowed_name));
+    d.git = git;
+    d.path = path;
+    d.spec_text = "local";
+    d.resolved_rev = "";
+    d.local_root = local_dep_root(root, path);
+    out.push(d);
+  }
+  ret out;
+}
+
 // `read_lock` + `deps_root_for` in one call - what `resolve_import_path`
 // actually needs for a `deps.<name>...` path: the nearest `fun.lock`
 // above `project_root`'s own root, read fresh (a real disk read every
@@ -210,7 +256,7 @@ pub fun deps_root_for(str name, Vec<ResolvedDep>* resolved) Option<str> {
 // a hot path the way `stdlib_root`'s own upward directory walk is
 // guarded against being).
 pub fun resolve_deps_import_root(str name, str project_root) Option<str> {
-  let locked = read_lock(project_root);
+  let locked = known_deps(project_root);
   defer locked.free();
   ret deps_root_for(name, &locked);
 }

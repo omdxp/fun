@@ -1056,6 +1056,32 @@ test "local path dependencies resolve where they are, their own local ones from 
   remove_dir_best_effort(base);
 }
 
+test "a local dependency is found from fun.toml before anything locks it" {
+  str base = "fun-out/deps_test_unlocked";
+  remove_dir_best_effort(base);
+  make_dir_all(path_join(base, "game"));
+  make_dir_all(path_join(base, "api/src"));
+  write_string(path_join(base, "api/src/api.fn"), "pub fun answer() num {\n  ret 42;\n}\n");
+  write_string(
+    path_join(base, "game/fun.toml"),
+    `[package]
+    `name = "game"
+    `
+    `[deps]
+    `api = { path = "../api" }
+    `far = { git = "https://example.com/far.git", tag = "v1" }`
+  );
+  str root = path_join(base, "game");
+  assert !exists(path_join(root, "fun.lock")), "expected no lock yet";
+  let known = known_deps(root);
+  defer known.free();
+  assert known.len == 1 && equals(known.get(0).name, "api"), "expected the local dependency known and the unfetched one not";
+  let found = resolve_deps_import_root("api", root);
+  assert found.is_some() && is_dir(found.unwrap()), "expected the local dependency's directory reached";
+  assert resolve_deps_import_root("far", root).is_none(), "expected an unfetched dependency left unresolved";
+  remove_dir_best_effort(base);
+}
+
 sequential test "a dependency fetched from git can't name a local path dependency" {
   set_env("FUN_DEPS_CACHE", "fun-out/deps_test_cache");
   str url = _local_repo(
