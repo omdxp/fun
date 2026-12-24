@@ -1,0 +1,34 @@
+// A WebAssembly module for driver.fn's own test: an exported function, a
+// helper that stays private, a function the host provides, and a global set
+// up as the module starts.
+
+use std.vec;
+use std.io;
+use std.string;
+
+// Told each new total; the host provides it.
+fun host_score(i64 total);
+
+Vec<i64> seen = start_seen();
+
+fun start_seen() Vec<i64> {
+  Vec<i64> v;
+  v.init(1);
+  v.push(100);
+  ret v;
+}
+
+fun helper(i64 x) i64 {
+  ret x * 2;
+}
+
+pub fun on_coin(i64 points) i64 {
+  seen.push(helper(points));
+  i64 total = 0;
+  for p : seen {
+    total += p;
+  }
+  host_score(total);
+  println(format("coin {i64} total {i64} on {str}", points, total, TARGET_OS));
+  ret total;
+}

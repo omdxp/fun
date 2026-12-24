@@ -720,9 +720,13 @@ pub fun target_arch_name() str {
   ret host_arch_name();
 }
 
-// The OS the program is built for: none on bare metal, the browser's for
-// an emscripten build, else this machine's own.
+// The OS the program is built for: WASI for a `[[wasm]]` module, none on
+// bare metal, the browser's for an emscripten build, else this machine's
+// own.
 pub fun target_os_name() str {
+  if is_wasi_module_build() {
+    ret "wasi";
+  }
   if is_freestanding_build() {
     ret "none";
   }
@@ -732,8 +736,11 @@ pub fun target_os_name() str {
   ret host_os_name();
 }
 
-// `target_arch_name`, or `wasm32` for an emscripten build.
+// `target_arch_name`, or `wasm32` for a WebAssembly build.
 fun _target_arch_for_defines() str {
+  if is_wasi_module_build() {
+    ret "wasm32";
+  }
   if !is_freestanding_build() && compiler_is_emscripten(_resolve_c_compiler_cached()) {
     ret "wasm32";
   }
@@ -2960,7 +2967,7 @@ pub fun build_project(
     ret 1;
   }
 
-  if m.kind() == .Empty {
+  if m.kind() == .Empty && m.shared.len == 0 && m.wasm.len == 0 {
     writeln_to(
       Sink.Stderr,
       format("[Error]\npackage `{str}` declares no [lib] or [[exe]] target", m.package_name)
@@ -3110,6 +3117,75 @@ pub fun build_project(
     }
     println(format("built {str} -> {str}", lib.name, lib_out));
   }
+  i = 0;
+  for i < m.wasm.len {
+    ExeTarget* module = &m.wasm.data[i];
+    i = i + 1;
+    if _builds(only, module.name) && _build_wasm_module(module, extra_defines, debug_info) != 0 {
+      ret 1;
+    }
+  }
+  ret 0;
+}
+
+// Builds the `[[wasm]]` target `module` into `fun-out/lib/NAME.wasm` with
+// wasi-sdk's clang, found through `WASI_SDK_PATH`. The module is a WASI
+// reactor: its host calls `_initialize`, which sets up its globals, then
+// the `pub` functions its entry file exports. A function declared without a
+// body is imported from the host's `env` module.
+fun _build_wasm_module(ExeTarget* module, Vec<Define>* extra_defines, flag debug_info) num {
+  str sdk = env_or("WASI_SDK_PATH", "");
+  if equals(sdk, "") {
+    writeln_to(
+      Sink.Stderr,
+      format(
+        "[Error]\n[[wasm]] `{str}` needs wasi-sdk: set WASI_SDK_PATH to its folder (https://github.com/WebAssembly/wasi-sdk/releases)",
+        module.name
+      )
+    );
+    ret 1;
+  }
+  str clang = path_join(sdk, equals(host_os_name(), "windows") ? "bin/clang.exe" : "bin/clang");
+  if !exists(clang) {
+    writeln_to(
+      Sink.Stderr,
+      format("[Error]\n[[wasm]] `{str}`: WASI_SDK_PATH has no {str}", module.name, clang)
+    );
+    ret 1;
+  }
+  set_wasi_module_build(true);
+  defer set_wasi_module_build(false);
+  Vec<Define> defines = resolved_defines(extra_defines);
+  defer defines.free();
+  make_dir_all("fun-out/lib");
+  str c_path = path_join("fun-out/lib", format("{str}.c", module.name));
+  let lowered = compile_to_c(module.path, c_path, &defines, debug_info, true, module.path);
+  if lowered.is_err() {
+    writeln_to(Sink.Stderr, format("[Error]\n{str}", lowered.unwrap_err()));
+    ret 1;
+  }
+  str out = path_join("fun-out/lib", format("{str}.wasm", module.name));
+  Vec<str> argv_args;
+  argv_args.init(0);
+  defer argv_args.free();
+  argv_args.push(clang);
+  argv_args.push("--target=wasm32-wasip1");
+  argv_args.push("-mexec-model=reactor");
+  if _wants_optimization(true, debug_info) {
+    argv_args.push("-O2");
+  }
+  argv_args.push(c_path);
+  argv_args.push("-o");
+  argv_args.push(out);
+  argv_args.push(debug_info ? "-g" : "-g0");
+  argv_args.push("-Wl,--allow-undefined");
+  str[] argv = argv_from(&argv_args);
+  let code = _run_cc(argv);
+  free_argv(argv);
+  if code != 0 {
+    ret 1;
+  }
+  println(format("built {str} -> {str}", module.name, out));
   ret 0;
 }
 
@@ -3141,6 +3217,9 @@ fun _unknown_build_target(Manifest* m, Vec<str>* only) str {
     for lib : m.shared {
       found = found || equals(lib.name, wanted);
     }
+    for module : m.wasm {
+      found = found || equals(module.name, wanted);
+    }
     if !found {
       StringBuilder names = string_builder_init(64);
       if m.has_lib {
@@ -3157,6 +3236,12 @@ fun _unknown_build_target(Manifest* m, Vec<str>* only) str {
           names.append(", ");
         }
         names.append(lib.name);
+      }
+      for module : m.wasm {
+        if names.len() > 0 {
+          names.append(", ");
+        }
+        names.append(module.name);
       }
       str listed = names.build();
       names.free();
@@ -6292,6 +6377,111 @@ test "a shared library exports its entry file's pub functions and initializes it
     free(beside);
   }
   assert score == 102, format("expected the global initialized on load, got {num}", score);
+}
+
+sequential test "a WebAssembly module exports its entry file's pub functions and imports what has no body" {
+  str src = "src/cli/wasm_module_fixtures/coins.fn";
+  str c_path = "src/cli/wasm_module_fixtures/coins.test-out.c";
+  Vec<Define> none;
+  none.init(0);
+  defer none.free();
+  set_wasi_module_build(true);
+  assert equals(target_os_name(), "wasi"), target_os_name();
+  Vec<Define> defines = resolved_defines(&none);
+  defer defines.free();
+  let lowered = compile_to_c(src, c_path, &defines, false, true, src);
+  set_wasi_module_build(false);
+  assert lowered.is_ok(), lowered.is_err() ? lowered.unwrap_err() : "";
+  str c = read_to_string(c_path);
+  _ = remove_file(c_path);
+  assert contains(c, "__attribute__((export_name(\"on_coin\"))) int64_t on_coin("), "expected the pub function exported by name";
+  assert !contains(c, "export_name(\"helper\")"), "expected a private function kept in";
+  assert contains(c, "void host_score(int64_t total);"), "expected the bodiless function left to the host";
+  assert contains(c, "setvbuf(stdout, NULL, _IOLBF, 0)"), "expected each printed line sent as written";
+  assert contains(c, "__fun_lib_init"), "expected the globals set up as the module starts";
+  assert !contains(c, "getaddrinfo") && !contains(c, "getpid"), "expected nothing WASI lacks";
+}
+
+sequential test "a WebAssembly module refuses what WASI can't give it" {
+  Vec<Define> defines;
+  defines.init(0);
+  defer defines.free();
+  str[] sources = [
+    `use std.net;
+    `pub fun f() num {
+    `  ret tcp_listen(0);
+    `}`,
+    `use std.process;
+    `pub fun f() num {
+    `  ret 0;
+    `}`,
+    `fun g() {}
+    `pub fun f() num {
+    `  fork g();
+    `  ret 0;
+    `}`,
+    `pub async fun f() num {
+    `  ret 1;
+    `}`
+  ];
+  str[] wanted = [
+    "std.net is not available in a WebAssembly module",
+    "std.process is not available in a WebAssembly module",
+    "`fork` and `async` are not available in a WebAssembly module",
+    "`fork` and `async` are not available in a WebAssembly module"
+  ];
+  str path = "src/cli/wasm_module_fixtures/refused.test.fn";
+  str c_path = "src/cli/wasm_module_fixtures/refused.test.c";
+  num i = 0;
+  for i < len(sources) {
+    assert write_string(path, sources[i]), "could not stage the fixture";
+    set_wasi_module_build(true);
+    let lowered = compile_to_c(path, c_path, &defines, false, true, path);
+    set_wasi_module_build(false);
+    assert lowered.is_err() && contains(lowered.unwrap_err(), wanted[i]), format(
+      "expected `{str}`, got {str}",
+      wanted[i],
+      lowered.is_err() ? lowered.unwrap_err() : "a module"
+    );
+    i += 1;
+  }
+  _ = remove_file(path);
+  _ = remove_file(c_path);
+}
+
+sequential test "a WebAssembly module runs in its host, when wasi-sdk is installed" {
+  // Skipped without wasi-sdk or node; CI's Linux build has both.
+  if equals(env_or("WASI_SDK_PATH", ""), "") || equals(find_on_path("node"), "") {
+    ret;
+  }
+  ExeTarget module;
+  module.name = "wasm_module_test";
+  module.path = "src/cli/wasm_module_fixtures/coins.fn";
+  Vec<Define> none;
+  none.init(0);
+  defer none.free();
+  assert _build_wasm_module(&module, &none, false) == 0, "expected the module to build";
+  str wasm = "fun-out/lib/wasm_module_test.wasm";
+  defer remove_file(wasm);
+  defer remove_file("fun-out/lib/wasm_module_test.c");
+  Vec<str> host_args;
+  host_args.init(3);
+  host_args.push("node");
+  host_args.push("src/cli/wasm_module_fixtures/run.mjs");
+  host_args.push(wasm);
+  str[] host_argv = argv_from(&host_args);
+  let ran = run(host_argv);
+  free_argv(host_argv);
+  host_args.free();
+  assert ran.is_ok(), "expected node to run the host";
+  ProcessResult r = ran.unwrap();
+  str out = r.stdout_text;
+  assert contains(out, "exports _initialize memory on_coin"), out;
+  assert contains(out, "host told 110"), out;
+  assert contains(out, "coin 5 total 110 on wasi"), out;
+  assert contains(out, "host told 124"), out;
+  assert contains(out, "coin 7 total 124 on wasi"), out;
+  assert contains(out, "returned 124"), format("{str}{str}", out, r.stderr_text);
 }
 
 test "a shared library's file name follows the system's convention" {

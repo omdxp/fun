@@ -60,6 +60,15 @@ jobs:
         uses: emscripten-core/setup-emsdk@v16
         with:
           version: 6.0.13
+      # wasi-sdk builds `[[wasm]]` modules; with it, the suite's test that
+      # builds one and runs it in a host runs here instead of skipping.
+      - name: Set up wasi-sdk
+        if: matrix.os == 'ubuntu-24.04'
+        timeout-minutes: 5
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/wasi-sdk.tar.gz" https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          tar xzf "$RUNNER_TEMP/wasi-sdk.tar.gz" -C "$RUNNER_TEMP"
+          echo "WASI_SDK_PATH=$RUNNER_TEMP/wasi-sdk-35.0-x86_64-linux" >> "$GITHUB_ENV"
       - name: Set up MSVC for Windows
         if: matrix.os == 'windows-latest'
         uses: omdxp/msvc-dev-cmd@v1

@@ -150,6 +150,18 @@ path = "src/main.fn"
   path = "src/gameplay.fn"
   ```
 
+- A `[[wasm]]` target (`name` and `path`) builds a WebAssembly module a
+  host program loads and runs, such as a sandboxed mod, into
+  `fun-out/lib/NAME.wasm`. Its entry file's `pub fun`s are exported, and a
+  function declared without a body is one the host provides. It builds
+  with wasi-sdk; see "WebAssembly modules" in the platforms guide.
+
+  ```toml
+  [[wasm]]
+  name = "coins"
+  path = "src/coins.fn"
+  ```
+
 - A `[lib]` table (one `path`, no name) declares a library entry point:
   `fun build` compiles it to an object file under `fun-out/lib/` instead
   of a linked executable, with no `main` required. This is unrelated to
@@ -163,9 +175,9 @@ path = "src/main.fn"
   `[deps]` entries use below (`key = { a = "x", b = "y" }`); nothing
   deeper.
 
-`fun build` reads `./fun.toml`, compiles every `[[exe]]` and `[[shared]]`
-target, and installs executables under `fun-out/bin/` and shared libraries
-under `fun-out/lib/`. Naming targets builds just those: `fun build
+`fun build` reads `./fun.toml`, compiles every `[[exe]]`, `[[shared]]` and
+`[[wasm]]` target, and installs executables under `fun-out/bin/` and shared
+libraries and modules under `fun-out/lib/`. Naming targets builds just those: `fun build
 gameplay` rebuilds one shared library in a moment, without relinking the
 program that has it loaded. Unlike `fun -in file.fn`, nothing is run
 afterward: `fun build` only ever compiles.
