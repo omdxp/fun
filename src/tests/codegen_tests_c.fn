@@ -4773,3 +4773,21 @@ test "align(N) goes before a constant as it does a variable" {
   assert contains(out, "_Alignas(8) int64_t INFERRED[]"), "expected an inferred constant aligned";
   assert contains(out, "_Alignas(32) uint8_t local[2]"), "expected a local constant aligned";
 }
+
+test "a constant global may cast an array, measure one or call a function" {
+  str src = `use std.c.io;
+  `u32[3] WORDS = [7, 8, 9];
+  `const num COUNT = len(WORDS);
+  `const num BYTES = sizeof(u32) * 3;
+  `const u32* VIEW = WORDS as u32*;
+  `fun second() u32* {
+  `  ret &WORDS[1];
+  `}
+  `const u32* FOUND = second();
+  `fun main() num {
+  `  printf("%lld %lld %u %u\n", COUNT, BYTES, VIEW[2], FOUND[0]);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "constant_global_casts", "constant global casts");
+  assert contains(out, "3 12 9 8"), format("expected each constant's value, got: {str}", out);
+}

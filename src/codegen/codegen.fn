@@ -19052,6 +19052,48 @@ impl Codegen {
     }
   }
 
+  // Whether the call `e` is written as a C constant expression: `sizeof`,
+  // `len` of an array, and `as`, a plain cast, of a constant or of a
+  // global array's address.
+  _call_is_constant(ExprNode e) flag {
+    if !e.has_left || !e.has_right {
+      ret false;
+    }
+    str callee = "";
+    fit e.left.kind {
+      .Identifier(name) -> { callee = name; }
+      _ -> { ret false; }
+    }
+    Node* arg = e.right;
+    fit e.right.kind {
+      .ExpressionParenthesis(inner) -> { arg = inner; }
+      _ -> {}
+    }
+    if equals(callee, "sizeof") {
+      ret true;
+    }
+    if equals(callee, "len") {
+      let measured = self.infer_arg_dtype(arg);
+      ret measured.is_some() && measured.unwrap().is_array && measured.unwrap().pointer_depth == 0;
+    }
+    if equals(callee, "__fun_as") && e.generic_args.len == 1 {
+      fit arg.kind {
+        .Identifier(name) -> {
+          let gi = self._global_var_index(name);
+          if gi >= 0 && !self.global_is_pointer.get(gi) {
+            let gdt = self.global_dtype.get(gi);
+            if gdt.is_some() && gdt.unwrap().is_array {
+              ret true;
+            }
+          }
+        }
+        _ -> {}
+      }
+      ret !self._global_init_needs_runtime(*arg);
+    }
+    ret false;
+  }
+
   // Whether `n`, somewhere inside a global/const's own initializer tree,
   // forces that initializer to be evaluated at runtime rather than
   // written as a literal C constant expression. C rejects a function
@@ -19070,7 +19112,10 @@ impl Codegen {
         // An embedded file is data the compiler writes, constant as any
         // literal.
         if equals(e.op, "()") {
-          ret equals(embed_call_name(&n), "");
+          if !equals(embed_call_name(&n), "") {
+            ret false;
+          }
+          ret !self._call_is_constant(e);
         }
         if e.has_left && self._global_init_needs_runtime(*e.left) {
           ret true;
@@ -19417,7 +19462,7 @@ impl Codegen {
             subst_dt
           );
         }
-        if v.is_const && const_is_ptr_binding {
+        if v.is_const && const_is_ptr_binding && !needs_runtime {
           self.state.write(" const");
         }
         self.state.write(" ");
