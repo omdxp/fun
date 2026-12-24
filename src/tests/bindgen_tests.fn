@@ -70,6 +70,25 @@ fun header() str {
   `
   `union DEMO_Either { int a; float b; };
   `
+  `typedef struct DEMO_Import {
+  `  const char* name;
+  `  bool linked;
+  `  union {
+  `    DEMO_World* world;
+  `    DEMO_Vec3 at;
+  `  } u;
+  `  struct { uint8_t r, g; } color;
+  `} DEMO_Import;
+  `
+  `typedef struct DEMO_Inst* DEMO_InstRef;
+  `typedef const char* DEMO_Label;
+  `typedef DEMO_InstRef* DEMO_InstList;
+  `typedef struct DEMO_Slot { DEMO_InstRef inst; union { DEMO_Label label; int n; } as; } DEMO_Slot;
+  `DEMO_API DEMO_InstRef DEMO_Make(DEMO_Label label, DEMO_InstList all);
+  `
+  `typedef union DEMO_Wide { uint8_t bytes[12]; uint64_t word; } DEMO_Wide;
+  `typedef struct { DEMO_Wide w; union { int i; double d; }; } DEMO_Holder;
+  `
   `typedef void (DEMO_CALL *DEMO_TraceFunc)(const char* message);
   `typedef float DEMO_RayCallback(void* context, const DEMO_Vec3* hit);
   `
@@ -96,7 +115,8 @@ fun generate(str src, str prefix) str {
     name = "Demo",
     prefix = prefix,
     defines = defines,
-    header_name = "demo.h"
+    header_name = "demo.h",
+    allow_missing = false
   };
   let out = bindgen_source(src, &opts);
   if out.is_err() {
@@ -137,7 +157,34 @@ test "structs keep their fields in order" {
   assert contains(out, "fun(raw*, DEMO_BodyID) flag ShouldCollide;"), "expected a function pointer field";
   assert contains(out, "pub compound DEMO_Tagged {\n  u8 flags;\n  DEMO_Vec3 at;\n}"), "expected a tagged struct";
   assert contains(out, "pub als DEMO_TaggedAlias = DEMO_Tagged;"), "expected a typedef of a tag";
-  assert !contains(out, "DEMO_Either"), "expected a union left out";
+}
+
+test "unions share storage as wide and aligned as their widest member" {
+  str out = generate(header(), "DEMO_");
+  assert contains(out, "pub compound DEMO_Either {\n  u32[1] _storage;\n}"), "expected an int's storage";
+  assert contains(out, "  pub a() i32* {\n    ret &self._storage[0] as i32*;\n  }"), "expected a member's method";
+  assert contains(out, "  pub b() f32* {"), "expected every member a method";
+  // Twelve bytes aligned to eight take sixteen.
+  assert contains(out, "pub compound DEMO_Wide {\n  u64[2] _storage;\n}"), "expected storage padded to its alignment";
+  assert contains(out, "  pub bytes() u8* {"), "expected an array member as its first element";
+}
+
+test "a struct or union written inside another is named for its field" {
+  str out = generate(header(), "DEMO_");
+  assert contains(
+    out,
+    "pub compound DEMO_Import {\n  str name;\n  flag linked;\n  DEMO_Import_u u;\n  DEMO_Import_color color;\n}"
+  ), "expected the nested ones as fields";
+  assert contains(out, "pub compound DEMO_Import_u {\n  u64[2] _storage;\n}"), "expected a pointer and a Vec3 sharing storage";
+  assert contains(out, "  pub world() DEMO_World** {"), "expected a pointer member";
+  assert contains(out, "pub compound DEMO_Import_color {\n  u8 r;\n  u8 g;\n}"), "expected a nested struct";
+  assert contains(
+    out,
+    "pub compound DEMO_Holder {\n  DEMO_Wide w;\n  DEMO_Holder_anon1 anon1;\n}"
+  ), "expected an unnamed member named for its place";
+  assert contains(out, "pub compound DEMO_Holder_anon1 {\n  u64[1] _storage;\n}"), "expected the unnamed union's storage";
+  str opaque = generate("typedef struct W W;\nunion U { W w; int i; };", "");
+  assert starts_with(opaque, "ERROR") && contains(opaque, "size"), "expected a member of unknown size rejected";
 }
 
 test "typedefs become aliases" {
@@ -146,6 +193,16 @@ test "typedefs become aliases" {
   assert contains(out, "pub als DEMO_World = raw;"), "expected an opaque struct";
   assert contains(out, "pub als DEMO_TraceFunc = fun(str) void;"), "expected a function pointer typedef";
   assert contains(out, "pub als DEMO_RayCallback = fun(raw*, DEMO_Vec3*) f32;"), "expected a function typedef";
+}
+
+test "a typedef of a pointer is written out as the pointer where it's used" {
+  str out = generate(header(), "DEMO_");
+  assert !contains(out, "DEMO_InstRef") && !contains(out, "DEMO_Label") &&
+    !contains(out, "DEMO_InstList"), "expected no alias for a pointer";
+  assert contains(out, "pub als DEMO_Inst = raw;"), "expected the struct pointed at opaque";
+  assert contains(out, "fun(str, DEMO_Inst**) DEMO_Inst* Make;"), "expected each pointer written out";
+  assert contains(out, "pub compound DEMO_Slot {\n  DEMO_Inst* inst;\n  DEMO_Slot_as as_;\n}"), "expected a pointer field";
+  assert contains(out, "pub compound DEMO_Slot_as {\n  u64[1] _storage;\n}"), "expected a pointer member sized as a pointer";
 }
 
 test "functions become fields of one loaded compound" {
@@ -167,6 +224,24 @@ test "functions become fields of one loaded compound" {
   assert !contains(out, "DEMO_Helper"), "expected a function defined in the header left out";
 }
 
+test "-allow-missing leaves a function the library lacks nil instead of failing the load" {
+  Vec<str> defines;
+  defines.init(0);
+  BindgenOptions opts = BindgenOptions{
+    name = "Demo",
+    prefix = "DEMO_",
+    defines = defines,
+    header_name = "demo.h",
+    allow_missing = true
+  };
+  let out = bindgen_source(header(), &opts);
+  assert out.is_ok(), "expected the header bound";
+  str text = out.unwrap();
+  assert !contains(text, "has no function"), "expected no failure on a missing function";
+  assert contains(text, "one it\n// lacks is nil"), "expected the loader to say so";
+  assert contains(generate(header(), "DEMO_"), "has no function"), "expected the strict loader by default";
+}
+
 test "a define picks the branch it names" {
   Vec<str> defines;
   defines.init(1);
@@ -175,29 +250,20 @@ test "a define picks the branch it names" {
     name = "Demo",
     prefix = "",
     defines = defines,
-    header_name = "demo.h"
+    header_name = "demo.h",
+    allow_missing = false
   };
   let out = bindgen_source(header(), &opts);
   assert out.is_ok(), "expected the header bound";
   assert contains(out.unwrap(), "fun(f64) void DEMO_OnlyDouble;"), "expected the branch's function, prefix kept";
 }
 
-test "variadic functions and unions are reported as left out" {
+test "variadic functions are reported as left out" {
   Vec<str> defines;
   defines.init(0);
   Vec<str> skipped = bindgen_skipped(header(), &defines);
-  assert skipped.len == 2, format("expected two left out, got {num}", skipped.len);
-  flag union_noted = false;
-  flag variadic_noted = false;
-  for s : skipped {
-    if contains(s, "DEMO_Either") {
-      union_noted = true;
-    }
-    if contains(s, "DEMO_Log") && contains(s, "variadic") {
-      variadic_noted = true;
-    }
-  }
-  assert union_noted && variadic_noted, "expected each one named with its reason";
+  assert skipped.len == 1, format("expected one left out, got {num}", skipped.len);
+  assert contains(skipped.get(0), "DEMO_Log") && contains(skipped.get(0), "variadic"), "expected it named with its reason";
 }
 
 test "a type whose size differs between platforms is an error" {
@@ -246,6 +312,26 @@ test "the compound name defaults to the header's capitalized stem" {
   assert equals(bindgen_default_name("3d.h"), "Lib3d"), "expected a leading digit prefixed";
 }
 
+test "a header's own includes are read in, each once, and the system's left out" {
+  str dir = "src/tests/fixtures";
+  str top = format("{str}/bindgen_top.h", dir);
+  str part = format("{str}/bindgen_part.h", dir);
+  assert write_string(part, "typedef struct Sym { const char* name; void* fn; } Sym;\n"), "expected the part written";
+  assert write_string(
+    top,
+    "#include <stdint.h>\n#include \"bindgen_part.h\"\n#  include \"bindgen_part.h\"\n#include \"missing.h\"\nint reg(Sym* s, uint32_t n);\n"
+  ), "expected the header written";
+  str src = bindgen_read_header(top);
+  _ = remove_file(top);
+  _ = remove_file(part);
+  assert contains(src, "typedef struct Sym"), "expected the included header read in";
+  assert count(src, "typedef struct Sym") == 1, "expected it read once";
+  assert contains(src, "#include <stdint.h>"), "expected the system header left as it is";
+  assert contains(src, "#include \"missing.h\""), "expected a header not found left as it is";
+  str out = generate(src, "");
+  assert contains(out, "pub compound Sym {\n  str name;\n  raw* fn;\n}"), "expected the included struct bound";
+}
+
 test "fun bindgen writes the bindings to the file named" {
   str dir = "src/tests/fixtures";
   str h = format("{str}/bindgen_cli.h", dir);
@@ -253,14 +339,14 @@ test "fun bindgen writes the bindings to the file named" {
   assert write_string(h, "typedef struct W W;\nW* w_make(int n);\n"), "expected the header written";
   Vec<str> defines;
   defines.init(0);
-  num code = bindgen_command(h, out, "", "w_", &defines);
+  num code = bindgen_command(h, out, "", "w_", false, &defines);
   str written = read_to_string(out);
   _ = remove_file(h);
   _ = remove_file(out);
   assert code == 0, "expected success";
   assert contains(written, "pub compound BindgenCli {"), "expected the default name";
   assert contains(written, "fun(i32) W* make;"), "expected the prefix taken off";
-  assert bindgen_command("", "", "", "", &defines) == 1, "expected a missing header reported";
-  assert bindgen_command("no/such.h", "", "", "", &defines) == 1, "expected an unknown header reported";
-  assert bindgen_command("README.md", "x.c", "", "", &defines) == 1, "expected a non-.fn output reported";
+  assert bindgen_command("", "", "", "", false, &defines) == 1, "expected a missing header reported";
+  assert bindgen_command("no/such.h", "", "", "", false, &defines) == 1, "expected an unknown header reported";
+  assert bindgen_command("README.md", "x.c", "", "", false, &defines) == 1, "expected a non-.fn output reported";
 }

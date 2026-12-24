@@ -354,6 +354,13 @@ pub fun current_dir() str {
   ret dir;
 }
 
+// Makes `path`, absolute or relative to where the process is now, its
+// working directory, for it and the programs it starts from then on.
+// False when it isn't a directory the process may enter.
+pub fun set_current_dir(str path) flag {
+  ret __fun_set_current_dir(path) == 0;
+}
+
 // The running program's own executable file as an absolute path, links
 // resolved, or "" when the OS can't say. A program finds files shipped
 // beside it from here, wherever it was started from.

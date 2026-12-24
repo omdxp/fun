@@ -1762,6 +1762,17 @@ impl Checker {
       ret to.base != .Unknown;
     }
     if self.shapes.has(to.name) {
+      if from.pointer_depth == 1 && to.generic_args.len == 0 {
+        // A pointer to a plain compound stands for a shape only through
+        // an `impl ... as` of it; a generic one's is derived from its
+        // methods.
+        CheckedType pointee = from;
+        pointee.pointer_depth = 0;
+        let info = self.compounds.at(self.canonical_type_name(from.name));
+        if info.is_some() && !info.unwrap().is_generic {
+          ret self.implements_shape(pointee, to.name);
+        }
+      }
       ret from.pointer_depth > 0 || self.shapes.has(from.name);
     }
     ret false;

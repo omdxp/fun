@@ -3343,6 +3343,50 @@ test "an enum whose variants carry data cannot be compared with == or !=, but a 
   );
 }
 
+test "a pointer to a compound stands for a shape only through an impl of it" {
+  accepts(
+    `shape Api { note(str line); }
+    `compound Printer { num n; }
+    `impl Printer as Api { note(str line) { self.n += 1; } }
+    `compound Holder { Api api; }
+    `fun use_api(Api a) { a.note("x"); }
+    `fun main() num {
+    `  Printer p;
+    `  use_api(&p);
+    `  Api a = &p;
+    `  Holder h;
+    `  h.api = &p;
+    `  ret 0;
+    `}`,
+    "expected an implementor accepted as an argument, a let and a field"
+  );
+  str src = `shape Api { note(str line); }
+  `compound Printer { num n; }
+  `impl Printer { note(str line) { self.n += 1; } }
+  `compound Holder { Api api; }
+  `fun use_api(Api a) { a.note("x"); }
+  `fun main() num {
+  `  Printer p;
+  `  BODY
+  `  ret 0;
+  `}`;
+  str arg = check(replace_str(src, "BODY", "use_api(&p);"));
+  assert contains(arg, "expects Api, found Printer*"), format(
+    "expected the argument refused, got: {str}",
+    arg
+  );
+  str let_msg = check(replace_str(src, "BODY", "Api a = &p;"));
+  assert contains(let_msg, "cannot initialize 'a' of type Api with Printer*"), format(
+    "expected the let refused, got: {str}",
+    let_msg
+  );
+  str field = check(replace_str(src, "BODY", "Holder h;\n  h.api = &p;"));
+  assert contains(field, "cannot assign Printer* to a field of type Api"), format(
+    "expected the field refused, got: {str}",
+    field
+  );
+}
+
 test "a shape-downcast fit accepts a real implementor and rejects everything else" {
   accepts(
     `shape HasArea { area() num; }

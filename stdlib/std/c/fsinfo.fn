@@ -1,6 +1,7 @@
 // The running program's own file, the working directory, and file
 // permissions, backing `std.process.exe_path`, `std.process.current_dir`,
-// `std.fs.file_mode` and `std.fs.set_file_mode`.
+// `std.process.set_current_dir`, `std.fs.file_mode` and
+// `std.fs.set_file_mode`.
 //
 // The compiler emits this into the prelude of any program that imports this
 // module, asking the OS directly: `GetModuleFileNameW` and friends on
@@ -14,6 +15,9 @@ pub fun __fun_exe_path() str;
 // The working directory's absolute path in UTF-8, or nil. The caller owns
 // the string.
 pub fun __fun_current_dir() str;
+
+// Makes `path` the working directory; 0 on success.
+pub fun __fun_set_current_dir(str path) num;
 
 // The permission bits of the file at `path` (as `0o755`), or -1 when it
 // can't be read. Windows has no such bits: a file reads as `0o644`, or

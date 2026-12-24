@@ -3566,6 +3566,32 @@ test "current_dir reports a real, non-empty working directory" {
   assert contains(out, "nonempty=1"), "expected a real working directory to come back";
 }
 
+test "set_current_dir moves the working directory, and refuses one that isn't there" {
+  str src = `use std.io;
+  `use std.fs;
+  `use std.path;
+  `use std.string;
+  `use std.process;
+  `fun main() num {
+  `  _ = make_dir_all("fun-out/cd_probe_dir");
+  `  println(set_current_dir("fun-out/cd_probe_dir") ? "moved" : "stayed");
+  `  println(ends_with(current_dir(), "cd_probe_dir") ? "inside" : "outside");
+  `  _ = write_string("here.txt", "x");
+  `  println(set_current_dir("..") && exists("cd_probe_dir/here.txt") ? "back" : "lost");
+  `  println(set_current_dir("no/such/dir") ? "moved" : "refused");
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "set_current_dir_probe",
+    "set_current_dir moves the working directory, and refuses one that isn't there"
+  );
+  assert contains(out, "moved"), "expected the move into the directory";
+  assert contains(out, "inside"), "expected current_dir to report it";
+  assert contains(out, "back"), "expected a relative path to move back out";
+  assert contains(out, "refused"), "expected a missing directory refused";
+}
+
 test "memcheck's own quarantine recycles retired guard pages past its budget, with no false report" {
   str src = `use std.c.mem;
   `use std.io;
