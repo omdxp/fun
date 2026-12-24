@@ -599,11 +599,16 @@ pub compound Binding {
 // The names in scope, innermost last.
 pub compound TypeEnv {
   Vec<Map<str, Binding>> scopes;
+  // An outermost scope shared with other envs and owned elsewhere, read
+  // after every scope of this env's own and never freed with it: the
+  // program's globals, built once rather than for every function.
+  Map<str, Binding>* base;
 }
 
 pub fun type_env_new() TypeEnv {
   TypeEnv e;
   e.scopes.init(4);
+  e.base = nil;
   ret e;
 }
 
@@ -667,6 +672,9 @@ impl TypeEnv {
       if found.is_some() {
         ret found;
       }
+    }
+    if self.base != nil {
+      ret self.base.at(name);
     }
     ret .None;
   }
@@ -1455,6 +1463,11 @@ compound Checker {
   // body is checked - every function seeds its globals from the written
   // `var_type`, which for an inferred global is only the placeholder.
   Map<str, CheckedType> global_inferred;
+  // Every global as a function body sees it, the base scope of each
+  // function's env, built the first time a function is checked, once
+  // every inferred global's type is known.
+  TypeEnv function_globals;
+  flag function_globals_ready;
   // Every enum the program declares, whether or not its variants carry
   // payloads. `plain_enums` holds only the ones that read as numbers.
   Set<str> enum_names;
@@ -1537,6 +1550,8 @@ fun _checker_new() Checker {
   c.plain_enums = set_init("", 16);
   c.globals.init(16);
   c.global_inferred.init(16);
+  c.function_globals = type_env_new();
+  c.function_globals_ready = false;
   c.enum_names = set_init("", 16);
   c.variant_owners.init(16);
   c.variant_payloads.init(16);
@@ -7409,6 +7424,37 @@ impl Checker {
     }
   }
 
+  // Every global bound as a function body sees it: its written type, or
+  // the one inferred from its initializer when it was written without
+  // one. Built once, the first time a function is checked.
+  globals_for_functions(Vec<Node>* nodes) Map<str, Binding>* {
+    if !self.function_globals_ready {
+      self.function_globals_ready = true;
+      self.function_globals.push();
+      num g = 0;
+      for g < nodes.len {
+        fit nodes.data[g].kind {
+          .Variable(v) -> {
+            // `bind` stores its own clone, so this fresh value is freed
+            // once it's bound.
+            CheckedType vt = checked_from_dtype(v.var_type);
+            let inferred_global = self.global_inferred.at(v.name);
+            if (is_unknown(vt) || (vt.is_array && vt.array_sizes.len == 0)) &&
+              inferred_global.is_some() {
+              self.function_globals.bind(v.name, inferred_global.unwrap(), v.is_const);
+            } else {
+              self.function_globals.bind(v.name, vt, v.is_const);
+            }
+            _free_checked_type_contents(&vt);
+          }
+          _ -> {}
+        }
+        g = g + 1;
+      }
+    }
+    ret &self.function_globals.scopes.data[0];
+  }
+
   check_function_with_self(FunctionNode f, Vec<Node>* nodes, str self_type) {
     if !f.has_body {
       ret;
@@ -7443,30 +7489,7 @@ impl Checker {
     }
     TypeEnv env = type_env_new();
     defer env.free();
-    env.push();
-    num g = 0;
-    for g < nodes.len {
-      fit nodes.data[g].kind {
-        .Variable(v) -> {
-          // `bind` stores its own clone (see its own note on why), so
-          // this fresh value is redundant - and, unlike every other
-          // caller here, which passes an alias shared with something
-          // that outlives this call, this one owns it outright and
-          // nothing else ever frees it otherwise.
-          CheckedType vt = checked_from_dtype(v.var_type);
-          let inferred_global = self.global_inferred.at(v.name);
-          if (is_unknown(vt) || (vt.is_array && vt.array_sizes.len == 0)) &&
-            inferred_global.is_some() {
-            env.bind(v.name, inferred_global.unwrap(), v.is_const);
-          } else {
-            env.bind(v.name, vt, v.is_const);
-          }
-          _free_checked_type_contents(&vt);
-        }
-        _ -> {}
-      }
-      g = g + 1;
-    }
+    env.base = self.globals_for_functions(nodes);
     env.push();
     if !equals(self_type, "") {
       CheckedType receiver = checked_unknown();
@@ -7645,6 +7668,7 @@ pub fun typecheck_program_with_aliases(
   defer _free_checked_type_map(&checker.shape_elem_by_type);
   defer checker.plain_enums.free();
   defer checker.globals.free();
+  defer checker.function_globals.free();
   defer checker.enum_names.free();
   defer _free_variant_owners_map(&checker.variant_owners);
   defer _free_variant_payloads_map(&checker.variant_payloads);

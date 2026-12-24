@@ -356,6 +356,8 @@ pub compound Codegen {
   // shape-implementing impl's mangles to `Type__Shape__method`.
   Vec<str> impl_method_owner_type;
   Vec<str> impl_method_bare_name;
+  // Where each `owner::bare` pair first appears in the arrays above.
+  Map<str, num> impl_method_index;
   Vec<str> impl_method_mangled_name;
   // Each method's declared return type, parallel to the three arrays
   // above. Populated only for a plain (non-generic) impl's methods.
@@ -457,7 +459,15 @@ pub compound Codegen {
   // inline forward-declared prototype from
   // `ensure_plain_impl_method_prototype_emitted`, keyed
   // `"<owner_type>::<bare_name>"`.
-  Vec<str> emitted_plain_method_protos;
+  Set<str> emitted_plain_method_protos;
+  // The names of the program's plain enums and non-generic shapes, which
+  // C can't name in a prototype written before their definitions; built
+  // from `all_nodes` and rebuilt when it changes length.
+  Set<str> early_unsafe_type_names;
+  // Every `owner::bare` method of a plain impl that declares type
+  // params of its own, built alongside the set above.
+  Set<str> plain_generic_method_keys;
+  num early_unsafe_nodes_len;
   // Every plain top-level function that already got its own inline
   // forward-declared prototype, keyed by bare name.
   Vec<str> emitted_plain_function_protos;
@@ -811,6 +821,7 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.const_values.init(8);
   g.top_level_const_type_names.init(0);
   g.impl_method_owner_type.init(0);
+  g.impl_method_index.init(64);
   g.impl_method_bare_name.init(0);
   g.impl_method_mangled_name.init(0);
   g.impl_method_rtype.init(0);
@@ -843,7 +854,10 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.instantiation_arg_dtypes.init(0);
   g.emitted_generic_impl_methods.init(0);
   g.emitted_method_own_param_insts.init(0);
-  g.emitted_plain_method_protos.init(0);
+  g.emitted_plain_method_protos = set_init("", 64);
+  g.early_unsafe_type_names = set_init("", 64);
+  g.plain_generic_method_keys = set_init("", 16);
+  g.early_unsafe_nodes_len = -1;
   g.emitted_plain_function_protos.init(0);
   g.pending_generic_impl_method_owner.init(0);
   g.pending_generic_impl_method_bare.init(0);
@@ -958,6 +972,19 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.fuzz_target = "";
   g.in_main = false;
   ret g;
+}
+
+// The key an impl method is found by: its owning type and bare name.
+fun _impl_method_key(str owner_type, str bare_name) str {
+  ret format("{str}::{str}", owner_type, bare_name);
+}
+
+// Whether `type_str` names an instantiation of the generic `tmpl`, whose
+// mangled names start with the template's and two underscores.
+fun _starts_with_template(str type_str, str tmpl) flag {
+  num n = len(tmpl);
+  ret len(type_str) > n + 1 && starts_with(type_str, tmpl) && type_str[n] == '_' &&
+    type_str[n + 1] == '_';
 }
 
 // True if `node`'s subtree contains a `fork <call>;` statement anywhere.
@@ -3451,41 +3478,70 @@ impl Codegen {
     // name with no generic args, so the check above misses it; detect it
     // by matching a registered generic template's prefix instead.
     for tmpl_name : self.generic_compound_names {
-      StringBuilder tmpl_pfx2 = string_builder_init(16);
-      tmpl_pfx2.append(tmpl_name);
-      tmpl_pfx2.append("__");
-      if starts_with(dt.type_str, tmpl_pfx2.build()) {
+      if _starts_with_template(dt.type_str, tmpl_name) {
         ret true;
       }
     }
     for tmpl_name2 : self.generic_enum_names {
-      StringBuilder tmpl_pfx3 = string_builder_init(16);
-      tmpl_pfx3.append(tmpl_name2);
-      tmpl_pfx3.append("__");
-      if starts_with(dt.type_str, tmpl_pfx3.build()) {
+      if _starts_with_template(dt.type_str, tmpl_name2) {
         ret true;
       }
     }
+    // A shape's C typedef (its vtable and fat-pointer struct) isn't
+    // emitted until its first concrete impl is processed, so it's unsafe
+    // here for the same reason a plain enum is. A generic shape has no
+    // monomorphic struct at all.
+    self.refresh_node_indexes();
+    ret self.early_unsafe_type_names.has(dt.type_str);
+  }
+
+  // Rebuilds the sets read from `all_nodes` when it has changed length:
+  // the plain enums and non-generic shapes, and the methods of plain
+  // impls that declare type params of their own.
+  refresh_node_indexes() {
+    if self.early_unsafe_nodes_len == self.all_nodes.len {
+      ret;
+    }
+    self.early_unsafe_nodes_len = self.all_nodes.len;
+    self.early_unsafe_type_names.clear();
+    self.plain_generic_method_keys.clear();
     for n : self.all_nodes {
       fit n.kind {
-        .Enum(e) -> {
-          if equals(e.name, dt.type_str) {
-            ret true;
+        .Enum(e) -> { self.early_unsafe_type_names.add(e.name); }
+        .Shape(q) -> {
+          if !q.is_generic {
+            self.early_unsafe_type_names.add(q.name);
           }
         }
-        // A shape's C typedef (its vtable and fat-pointer struct) isn't
-        // emitted until its first concrete impl is processed, so it's
-        // unsafe here for the same reason a plain enum is. A generic
-        // shape has no monomorphic struct at all.
-        .Shape(q) -> {
-          if !q.is_generic && equals(q.name, dt.type_str) {
-            ret true;
+        .Impl(pi) -> {
+          if !pi.has_type_params {
+            str ptpfx = format("{str}__", pi.type_name);
+            for pm : pi.methods {
+              fit pm.kind {
+                .Function(pfn) -> {
+                  if pfn.has_type_params {
+                    self.plain_generic_method_keys.add(
+                      _impl_method_key(pi.type_name, strip_prefix(pfn.name, ptpfx))
+                    );
+                  }
+                }
+                _ -> {}
+              }
+            }
+            free(ptpfx);
           }
         }
         _ -> {}
       }
     }
-    ret false;
+  }
+
+  // Where `owner_type`'s method `bare_name` first appears in the impl
+  // method arrays, or -1.
+  impl_method_at(str owner_type, str bare_name) num {
+    str key = _impl_method_key(owner_type, bare_name);
+    defer free(key);
+    ret self.impl_method_index.at(key).unwrap_or(-1);
   }
 
   // True when every one of `n`'s declared param/return types is safe
@@ -4187,42 +4243,27 @@ impl Codegen {
     if self.suppress_generic_impl_method_draining && self.hoist_scratch_depth == 0 {
       ret;
     }
-    StringBuilder pm_key_sb = string_builder_init(16);
-    pm_key_sb.append(owner_type);
-    pm_key_sb.append("::");
-    pm_key_sb.append(bare_name);
-    str pm_key = pm_key_sb.build();
-    num pmki = 0;
-    for pmki < self.emitted_plain_method_protos.len {
-      if equals(self.emitted_plain_method_protos.get(pmki), pm_key) {
-        ret;
-      }
-      pmki = pmki + 1;
-    }
-
-    num pmi = 0;
-    flag found_pm = false;
-    for pmi < self.impl_method_owner_type.len {
-      if equals(self.impl_method_owner_type.get(pmi), owner_type) &&
-        equals(
-        self.impl_method_bare_name.get(pmi),
-        bare_name
-      ) {
-        found_pm = true;
-        break;
-      }
-      pmi = pmi + 1;
-    }
-    if !found_pm {
+    str pm_key = _impl_method_key(owner_type, bare_name);
+    if self.emitted_plain_method_protos.has(pm_key) {
+      free(pm_key);
       ret;
     }
+    num pmi = self.impl_method_at(owner_type, bare_name);
+    if pmi < 0 {
+      free(pm_key);
+      ret;
+    }
+    // A method that needs no prototype here never will, so it's
+    // remembered as settled as surely as one that got its prototype.
     DataType* pm_rtype = self.impl_method_rtype.get(pmi);
     if pm_rtype == nil {
+      self.emitted_plain_method_protos.add(pm_key);
       ret;
     }
     let pm_param_types = self.impl_method_param_types.get(pmi);
     for pm_pt : pm_param_types {
       if pm_pt.has_fn_sig {
+        self.emitted_plain_method_protos.add(pm_key);
         ret;
       }
     }
@@ -4232,22 +4273,8 @@ impl Codegen {
     // the implicit `self`. Narrower than
     // `prototype_type_is_unsafe_early`: just the plain-enum and shape
     // name check, since a mangled generic instantiation has its own path.
-    flag pm_owner_unsafe = false;
-    for pm_owner_n : self.all_nodes {
-      fit pm_owner_n.kind {
-        .Enum(pm_oe) -> {
-          if equals(pm_oe.name, owner_type) {
-            pm_owner_unsafe = true;
-          }
-        }
-        .Shape(pm_oq) -> {
-          if !pm_oq.is_generic && equals(pm_oq.name, owner_type) {
-            pm_owner_unsafe = true;
-          }
-        }
-        _ -> {}
-      }
-    }
+    self.refresh_node_indexes();
+    flag pm_owner_unsafe = self.early_unsafe_type_names.has(owner_type);
     flag pm_unsafe = pm_owner_unsafe;
     if !pm_unsafe {
       pm_unsafe = self.prototype_type_is_unsafe_early(*pm_rtype);
@@ -4260,6 +4287,7 @@ impl Codegen {
       }
     }
     if !pm_unsafe {
+      self.emitted_plain_method_protos.add(pm_key);
       ret;
     }
 
@@ -4320,7 +4348,7 @@ impl Codegen {
       // path always lands at file scope, so it's safe to remember for
       // every future call site the same way the broad branches below
       // are.
-      self.emitted_plain_method_protos.push(pm_key);
+      self.emitted_plain_method_protos.add(pm_key);
       self.hoist_insert_pos = .None;
       self.emit_hoisted(pm_text);
       self.hoist_insert_pos = saved_pm_hoist_pos;
@@ -4331,7 +4359,7 @@ impl Codegen {
       // visible - see `ProtoSplice`'s own doc comment.
       let pm_splice = self.fn_proto_splice_pos(pm_type_names);
       if pm_splice.broad {
-        self.emitted_plain_method_protos.push(pm_key);
+        self.emitted_plain_method_protos.add(pm_key);
       }
       let pm_splice_pos = pm_splice.pos;
       self.hoist_insert_pos = pm_splice_pos;
@@ -4899,29 +4927,12 @@ impl Codegen {
     // A plain impl's own methods can declare type params too, and are
     // monomorphized through the same path with an empty impl-level
     // substitution.
-    for n : self.all_nodes {
-      fit n.kind {
-        .Impl(pi) -> {
-          if !pi.has_type_params && equals(pi.type_name, owner_type) {
-            StringBuilder ppfx = string_builder_init(16);
-            ppfx.append(pi.type_name);
-            ppfx.append("__");
-            str ptpfx = ppfx.build();
-            for pm : pi.methods {
-              fit pm.kind {
-                .Function(pfn) -> {
-                  if pfn.has_type_params &&
-                    equals(strip_prefix(pfn.name, ptpfx), bare_name) {
-                    ret true;
-                  }
-                }
-                _ -> {}
-              }
-            }
-          }
-        }
-        _ -> {}
-      }
+    self.refresh_node_indexes();
+    str plain_key = _impl_method_key(owner_type, bare_name);
+    flag plain_generic = self.plain_generic_method_keys.has(plain_key);
+    free(plain_key);
+    if plain_generic {
+      ret true;
     }
     for tmpl : self.generic_impl_templates {
       fit tmpl.kind {
@@ -5889,6 +5900,12 @@ impl Codegen {
     Vec<DataType*> param_types,
     Vec<Node*> default_values
   ) {
+    str key = _impl_method_key(owner_type, bare_name);
+    if self.impl_method_index.has(key) {
+      free(key);
+    } else {
+      self.impl_method_index.put(key, self.impl_method_owner_type.len);
+    }
     self.impl_method_owner_type.push(owner_type);
     self.impl_method_bare_name.push(bare_name);
     self.impl_method_mangled_name.push(mangled_name);
@@ -5924,20 +5941,13 @@ impl Codegen {
   // means the method isn't recognized, or its return type wasn't
   // recorded (a generic impl's method).
   lookup_impl_method_rtype(str owner_type, str bare_name) Option<DataType*> {
-    num i = 0;
-    for i < self.impl_method_owner_type.len {
-      if equals(self.impl_method_owner_type.get(i), owner_type) &&
-        equals(
-        self.impl_method_bare_name.get(i),
-        bare_name
-      ) {
-        let rtype = self.impl_method_rtype.get(i);
-        if rtype == nil {
-          ret .None;
-        }
-        ret .Some(rtype);
+    num i = self.impl_method_at(owner_type, bare_name);
+    if i >= 0 {
+      let rtype = self.impl_method_rtype.get(i);
+      if rtype == nil {
+        ret .None;
       }
-      i = i + 1;
+      ret .Some(rtype);
     }
     ret .None;
   }
@@ -5946,20 +5956,13 @@ impl Codegen {
   // (excluding `self`) on `owner_type`. `.None` when the method isn't
   // recognized, or `arg_index` is out of range.
   lookup_impl_method_param_type(str owner_type, str bare_name, num arg_index) Option<DataType*> {
-    num i = 0;
-    for i < self.impl_method_owner_type.len {
-      if equals(self.impl_method_owner_type.get(i), owner_type) &&
-        equals(
-        self.impl_method_bare_name.get(i),
-        bare_name
-      ) {
-        let param_types = self.impl_method_param_types.get(i);
-        if arg_index >= param_types.len {
-          ret .None;
-        }
-        ret .Some(param_types.get(arg_index));
+    num i = self.impl_method_at(owner_type, bare_name);
+    if i >= 0 {
+      let param_types = self.impl_method_param_types.get(i);
+      if arg_index >= param_types.len {
+        ret .None;
       }
-      i = i + 1;
+      ret .Some(param_types.get(arg_index));
     }
     ret .None;
   }
@@ -5967,32 +5970,18 @@ impl Codegen {
   // Looks up `bare_name`'s full declared param list (excluding `self`),
   // for `emit_method_call`'s default-parameter fill-in.
   lookup_impl_method_param_types(str owner_type, str bare_name) Option<Vec<DataType*>> {
-    num i = 0;
-    for i < self.impl_method_owner_type.len {
-      if equals(self.impl_method_owner_type.get(i), owner_type) &&
-        equals(
-        self.impl_method_bare_name.get(i),
-        bare_name
-      ) {
-        ret .Some(self.impl_method_param_types.get(i));
-      }
-      i = i + 1;
+    num i = self.impl_method_at(owner_type, bare_name);
+    if i >= 0 {
+      ret .Some(self.impl_method_param_types.get(i));
     }
     ret .None;
   }
 
   // Looks up `bare_name`'s trailing default-parameter value expressions.
   lookup_impl_method_default_values(str owner_type, str bare_name) Option<Vec<Node*>> {
-    num i = 0;
-    for i < self.impl_method_owner_type.len {
-      if equals(self.impl_method_owner_type.get(i), owner_type) &&
-        equals(
-        self.impl_method_bare_name.get(i),
-        bare_name
-      ) {
-        ret .Some(self.impl_method_default_values.get(i));
-      }
-      i = i + 1;
+    num i = self.impl_method_at(owner_type, bare_name);
+    if i >= 0 {
+      ret .Some(self.impl_method_default_values.get(i));
     }
     ret .None;
   }
@@ -6424,16 +6413,9 @@ impl Codegen {
 
   // Looks up `bare_name`'s fully mangled C call-site name on `owner_type`.
   lookup_impl_method(str owner_type, str bare_name) Option<str> {
-    num i = 0;
-    for i < self.impl_method_owner_type.len {
-      if equals(self.impl_method_owner_type.get(i), owner_type) &&
-        equals(
-        self.impl_method_bare_name.get(i),
-        bare_name
-      ) {
-        ret .Some(self.impl_method_mangled_name.get(i));
-      }
-      i = i + 1;
+    num i = self.impl_method_at(owner_type, bare_name);
+    if i >= 0 {
+      ret .Some(self.impl_method_mangled_name.get(i));
     }
     ret .None;
   }

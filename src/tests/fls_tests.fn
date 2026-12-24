@@ -8151,6 +8151,64 @@ test "semantic tokens mark a language primitive defaultLibrary, but any declared
   assert contains(out, "3,7,0,"), "expected Vec's own token NOT marked defaultLibrary";
 }
 
+test "semantic tokens read a declared type as a type, however it's spelled" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///lowertypes.fn";
+  doc.path = "lowertypes.fn";
+  doc.text = `compound wasm_val_t {
+  `  num n;
+  `}
+  `als handle_t = raw;
+  `fun take(wasm_val_t v, handle_t h) num {
+  `  ret v.n;
+  `}`;
+  doc.version = 1;
+
+  str out = semantic_tokens(&reads, doc);
+  // `wasm_val_t` (length 10) and `handle_t` (length 8) at their uses in
+  // `take`'s parameters: type 7, not variable 6.
+  assert contains(out, "10,7,0,"), "expected the lowercase compound read as a type";
+  assert contains(out, "8,7,0,"), "expected the lowercase alias read as a type";
+  assert !contains(out, "10,6,0,") && !contains(out, "8,6,0,"), "expected neither read as a variable";
+}
+
+test "semantic tokens read a capitalized field, and a call through one, as a value and a call" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///dotcalls.fn";
+  doc.path = "dotcalls.fn";
+  doc.text = `enum Mode {
+  `  Quiet,
+  `  Loud(num),
+  `}
+  `compound Api {
+  `  fun(num) num GetShaderiv;
+  `  num Count;
+  `}
+  `fun pick(Api* api) Mode {
+  `  num a = api.GetShaderiv(1);
+  `  num b = api.Count;
+  `  Mode m = Mode.Quiet;
+  `  ret .Loud(a + b);
+  `}`;
+  doc.version = 1;
+
+  str out = semantic_tokens(&reads, doc);
+  // `GetShaderiv` (length 11) called on `api`: function 5, at its call,
+  // and variable 6 where the field is declared, never type 7.
+  assert contains(out, "11,5,0,"), "expected a capitalized call on a value read as a function";
+  assert contains(out, "11,6,0,"), "expected the capitalized field's declaration read as a value";
+  assert !contains(out, "11,8,0,") && !contains(out, "11,7,0,"), "expected it never read as an enum member or a type";
+  // `Count` (length 5) read off `api`: variable 6.
+  assert contains(out, "5,6,0,"), "expected a capitalized field on a value read as a variable";
+  // `Quiet` after the enum's name and `Loud` after a bare dot: enumMember 8.
+  assert count(out, "5,8,0,") >= 2, "expected Quiet as an enum member at its declaration and use";
+  assert count(out, "4,8,0,") >= 2, "expected Loud as an enum member at its declaration and use";
+}
+
 test "semantic tokens classify a C builtin correctly against its own naming convention, not by capitalization" {
   // NULL/EOF/... are uppercase but name a value, not a type; size_t/
   // ptrdiff_t/... are lowercase but name a type, not a value - both

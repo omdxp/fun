@@ -10,6 +10,12 @@ on:
   # several-minutes-plus cost to every ordinary push/PR.
   workflow_dispatch: {}
 
+# A newer push to the same branch or pull request cancels a run still
+# going.
+concurrency:
+  group: ci-dev-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
