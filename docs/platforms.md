@@ -137,6 +137,52 @@ reference website's own Interactive Playground closes that gap for
 arbitrary, freshly-typed code anyway, without a dedicated WebAssembly
 codegen backend: see "The in-browser Playground" below for how.
 
+### WebAssembly modules
+
+A `[[wasm]]` target in `fun.toml` builds a module for a host program to
+load and run in a WebAssembly runtime, which keeps it to what the host
+lets it do: game mods and plugins, say.
+
+```toml
+[[wasm]]
+name = "coins"
+path = "src/coins.fn"
+```
+
+```fun
+use std.io;
+use std.string;
+
+// Provided by the host.
+fun award(i64 points);
+
+i64 collected = 0;
+
+pub fun on_coin(i64 value) i64 {
+  collected += value;
+  award(value * 2);
+  println(format("{i64} collected", collected));
+  ret collected;
+}
+```
+
+- `fun build` writes `fun-out/lib/coins.wasm` with
+  [wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases): set
+  `WASI_SDK_PATH` to the folder it unpacks to.
+- The entry file's `pub fun`s are exported under their own names. A
+  function declared without a body, such as `award` above, is imported
+  from the host's `env` module.
+- The module targets WASI preview 1 as a reactor: the host calls
+  `_initialize` once, which sets up its globals, then calls its exports
+  as often as it likes, its globals keeping their values between calls.
+  Each line it prints reaches the host's standard output as it's written.
+- Strings, collections, formatting, `std.toml`, `std.json` and most of
+  the standard library work. A module has one thread, so `fork` and
+  `async` are refused at compile time, and starting a thread returns an
+  error. `std.net`, `std.http`, `std.process`, `std.dynlib` and
+  `std.crypto` are refused too. Files are those the host opens to it.
+- `TARGET_OS` is `"wasi"` and `TARGET_ARCH` is `"wasm32"`.
+
 ### Bare metal (freestanding builds)
 
 `-freestanding` (or `freestanding = true` in `[build]`) builds a kernel,

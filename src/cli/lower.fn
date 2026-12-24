@@ -345,16 +345,19 @@ pub fun lower_to_c(
   cg.test_mode = test_mode;
   cg.fuzz_mode = fuzz_mode;
   cg.fuzz_target = fuzz_target;
-  cg.msvc_mode = msvc_mode;
-  cg.emscripten_mode = emscripten_mode;
-  cg.freestanding = is_freestanding_build();
+  // A WebAssembly module is always compiled by wasi-sdk's clang, whatever
+  // compiles the rest of the project.
+  cg.wasi_mode = is_wasi_module_build();
+  cg.msvc_mode = msvc_mode && !cg.wasi_mode;
+  cg.emscripten_mode = emscripten_mode && !cg.wasi_mode;
+  cg.freestanding = is_freestanding_build() && !cg.wasi_mode;
   cg.os_main_thread = is_os_main_thread_build();
   cg.shared_lib_entry = shared_entry;
   // A library's `pub` functions are what loads it, which no Fun read can
   // show, as are those native `[build]` sources call.
   cg.keep_public_roots = project_build_settings().sources.len > 0 ||
     !equals(cg.shared_lib_entry, "");
-  cg.host_arch = host_arch;
+  cg.host_arch = cg.wasi_mode ? "wasm32" : host_arch;
   // A freestanding entry point is called from the program's own startup
   // code, never from Fun, so nothing can be pruned as unreachable.
   cg.prune_unreachable = prune_unreachable && !cg.freestanding;
