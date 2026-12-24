@@ -305,17 +305,37 @@ fun _keyword_token_type(Token t) num {
   ret TokenKind.Keyword;
 }
 
+// Whether the `.` token `dot` follows a type, as `Shape.Circle` does, or
+// nothing that could be a value, as the shorthand `.Circle` does, so the
+// capitalized name after it is an enum member. After a value, such as
+// `gl.GetShaderiv(`, the name is that value's field or method.
+fun _dot_reaches_type(Vec<Token>* tokens, Token dot, Map<str, flag>* type_names) flag {
+  let before = token_before(tokens, index_of_token(tokens, dot));
+  if before.is_none() {
+    ret true;
+  }
+  Token recv = before.unwrap();
+  if equals(token_word(recv), "self") {
+    ret false;
+  }
+  if recv.type != .Identifier {
+    ret !token_is_operator(recv, ")") && !token_is_operator(recv, "]");
+  }
+  str name = token_word(recv);
+  ret looks_like_type_name(name) || type_names.at(name).is_some();
+}
+
 // An identifier's own type, read from its immediate neighbors and
 // from what was already collected about the whole program:
 //
 // - a function's declaration name (after `fun`), an enum variant's
 // own declaration site (`variant_decl`) or a qualified/bare-dot
-// reference to one (`Enum.Circle`, `.Circle`, preceded by `.` and
-// capitalized - Fun's own convention never capitalizes a field or
-// method name, so this is unambiguous) both read as an enum
+// reference to one (`Enum.Circle`, `.Circle`: capitalized, after a
+// `.` that follows a type or no value at all) both read as an enum
 // member, checked before the "any bare name immediately followed
 // by `(`" function-call rule below, since a variant with a payload
-// has that exact shape too
+// has that exact shape too; after a value's `.`, a capitalized name
+// is a field or method like any other (a C binding's `gl.GetShaderiv`)
 // - any other bare name immediately followed by `(`, covering a
 // method's own declaration with no `fun` keyword of its own the
 // same way it covers an ordinary call
@@ -346,7 +366,9 @@ fun _identifier_token_type(
     ret TokenKind.EnumMember;
   }
   str word = token_word(t);
-  if prev.is_some() && token_is_operator(prev.unwrap(), ".") && looks_like_type_name(word) {
+  flag after_dot = prev.is_some() && token_is_operator(prev.unwrap(), ".");
+  if after_dot && looks_like_type_name(word) &&
+    _dot_reaches_type(tokens, prev.unwrap(), type_names) {
     ret TokenKind.EnumMember;
   }
 
@@ -367,6 +389,10 @@ fun _identifier_token_type(
   }
   if next_is_paren {
     ret TokenKind.Function;
+  }
+  // A name read off a value is one of its fields, whatever its spelling.
+  if after_dot {
+    ret TokenKind.Variable;
   }
 
   // A C macro or typedef the language accepts without a declaration
