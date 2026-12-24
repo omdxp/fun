@@ -100,6 +100,7 @@ fun main(str[] args) num {
       opts.output,
       opts.bindgen_name,
       opts.bindgen_prefix,
+      opts.bindgen_allow_missing,
       &defines
     );
   }

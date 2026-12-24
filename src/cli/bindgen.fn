@@ -16,6 +16,7 @@ use std.fs;
 use std.path;
 use std.ctype;
 use std.io;
+use std.math;
 
 // What a header token is.
 enum CTokKind {
@@ -665,6 +666,7 @@ enum DeclKind {
   Alias,
   Opaque,
   Struct,
+  Union,
   Enum,
   Function,
 }
@@ -672,6 +674,14 @@ enum DeclKind {
 compound Field {
   str name;
   CType ctype;
+}
+
+// A struct or union written inside another, named for the field holding
+// it.
+compound Nested {
+  str tag;
+  str outer;
+  str field;
 }
 
 compound Enumerator {
@@ -717,6 +727,8 @@ compound DeclParser {
   // Struct and enum tags to the typedef name that names them.
   Map<str, str> tags;
   Vec<str> skipped;
+  Vec<Nested> nested;
+  num anon_count;
   // The tag of a body read in the declaration being parsed, which a
   // typedef in that same declaration names.
   str body_tag;
@@ -881,7 +893,13 @@ impl DeclParser {
   // the type that names it, which a typedef may rename.
   body(str keyword, str tag) str {
     num line = self.line();
-    str name = equals(tag, "") ? format("__anon{num}", self.decls.len) : tag;
+    str name = tag;
+    if equals(tag, "") {
+      // Counted apart from the declarations: a body inside another is
+      // named before the one around it is recorded.
+      name = format("__anon{num}", self.anon_count);
+      self.anon_count += 1;
+    }
     self.body_tag = name;
     if equals(keyword, "enum") {
       Decl d = decl_new(.Enum, name, line);
@@ -924,26 +942,17 @@ impl DeclParser {
       self.decls.push(d);
       ret format("enum {str}", name);
     }
-    Decl d = decl_new(.Struct, name, line);
-    if equals(keyword, "union") {
-      self.skip_group("{", "}");
-      self.skipped.push(format("union {str} (line {num}): Fun has no unions", name, line));
-      ret format("union {str}", name);
-    }
+    Decl d = decl_new(equals(keyword, "union") ? .Union : .Struct, name, line);
     self.pos += 1;
     for !self.at_end() && !equals(self.peek(), "}") {
       CType base = self.specifiers();
       if !equals(self.error, "") {
         ret name;
       }
-      if starts_with(base.base, "struct __anon") || starts_with(base.base, "union ") {
-        self.fail(
-          format(
-            "struct {str} holds a nested struct or union, which bindgen can't lay out",
-            name
-          )
-        );
-        ret name;
+      // A struct or union written in place, `union { ... } u;`.
+      str inner = "";
+      if starts_with(base.base, "struct __anon") || starts_with(base.base, "union __anon") {
+        inner = substr(base.base, index_of_char(base.base, ' ') + 1, len(base.base));
       }
       for true {
         str field = "";
@@ -953,9 +962,17 @@ impl DeclParser {
         }
         if equals(self.peek(), ":") {
           self.fail(
-            format("struct {str} has a bit-field, which bindgen can't lay out", name)
+            format("{str} {str} has a bit-field, which bindgen can't lay out", keyword, name)
           );
           ret name;
+        }
+        if equals(field, "") && !equals(inner, "") {
+          // A member with no name of its own, whose fields C reaches
+          // directly, is a field named for its place.
+          field = format("anon{num}", d.fields.len);
+        }
+        if !equals(inner, "") {
+          self.nested.push(Nested{tag = inner, outer = name, field = field});
         }
         d.fields.push(Field{name = field, ctype = ft});
         if !self.eat(",") {
@@ -963,13 +980,15 @@ impl DeclParser {
         }
       }
       if !self.eat(";") {
-        self.fail(format("expected `;` after a field of struct {str}", name));
+        self.fail(format("expected `;` after a field of {str} {str}", keyword, name));
         ret name;
       }
     }
     _ = self.eat("}");
     self.decls.push(d);
-    ret format("struct {str}", name);
+    // A body read inside this one named itself; a typedef names this one.
+    self.body_tag = name;
+    ret format("{str} {str}", keyword, name);
   }
 
   // The declarator after `base`: pointers, a name (into `*name`, which
@@ -1190,6 +1209,7 @@ compound Header {
   Vec<Decl> decls;
   Map<str, str> tags;
   Vec<str> skipped;
+  Vec<Nested> nested;
 }
 
 fun parse_header(str src, Vec<str>* defines) Result<Header, str> {
@@ -1207,6 +1227,8 @@ fun parse_header(str src, Vec<str>* defines) Result<Header, str> {
   dp.decls.init(64);
   dp.tags.init(64);
   dp.skipped.init(0);
+  dp.nested.init(0);
+  dp.anon_count = 0;
   dp.body_tag = "";
   dp.error = "";
   // The numeric macros come first, ahead of the declarations they size.
@@ -1232,7 +1254,7 @@ fun parse_header(str src, Vec<str>* defines) Result<Header, str> {
   if !equals(dp.error, "") {
     ret .Err(dp.error);
   }
-  ret .Ok(Header{decls = dp.decls, tags = dp.tags, skipped = dp.skipped});
+  ret .Ok(Header{decls = dp.decls, tags = dp.tags, skipped = dp.skipped, nested = dp.nested});
 }
 
 // Fills `c` with the Fun type and literal for a macro whose body is a
@@ -1367,6 +1389,9 @@ pub compound BindgenOptions {
   str prefix;
   Vec<str> defines;
   str header_name;
+  // A function the library lacks is left nil rather than failing the
+  // load, for a library built with only some of what its header declares.
+  flag allow_missing;
 }
 
 // Turns C types into Fun ones for one header.
@@ -1381,10 +1406,93 @@ compound TypeMap {
   // Types used but declared nowhere, emitted as opaque.
   Set<str> opaque;
   Vec<str> opaque_order;
+  // Structs, unions, enums and typedefs by the name they're emitted
+  // under, as indexes into the header's declarations.
+  Map<str, num> by_name;
+  // Typedefs of a pointer, which a Fun alias can't be: each is written
+  // out as the pointer where it's used.
+  Map<str, CType> pointer_typedefs;
   str error;
 }
 
 impl TypeMap {
+  // The bytes `t` takes, with its alignment in `*align`, as the 64-bit
+  // systems Fun runs on lay it out: a pointer is 8 bytes.
+  size_of(CType t, str context, num* align) num {
+    num count = 1;
+    for n : t.arrays {
+      count *= n;
+    }
+    if t.ptr > 0 || (t.is_fn && t.fn_ptr > 0) {
+      *align = 8;
+      ret 8 * count;
+    }
+    CType plain = t;
+    plain.arrays.init(0);
+    str ft = self.fun_type(plain, context);
+    num size = 0;
+    fit ft {
+      "i8", "u8", "chr", "flag" -> { size = 1; }
+      "i16", "u16" -> { size = 2; }
+      "i32", "u32", "f32" -> { size = 4; }
+      "i64", "u64", "f64", "str" -> { size = 8; }
+      _ -> {}
+    }
+    if ends_with(ft, "*") || starts_with(ft, "fun(") {
+      size = 8;
+    }
+    if size > 0 {
+      *align = size;
+      ret size * count;
+    }
+    let found = self.by_name.at(ft);
+    if found.is_none() {
+      if equals(self.error, "") {
+        self.error = format(
+          "{str} holds `{str}`, whose size the header doesn't give",
+          context,
+          ft
+        );
+      }
+      *align = 1;
+      ret 0;
+    }
+    Decl d = self.header.decls.get(found.unwrap());
+    fit d.kind {
+      .Alias -> { size = self.size_of(d.ctype, context, align); }
+      .Enum -> {
+        size = 4;
+        for e : d.items {
+          if e.value > 2147483647 || e.value < -2147483648 {
+            size = 8;
+          }
+        }
+        *align = size;
+      }
+      _ -> { size = self.record_size(&d, ft, align); }
+    }
+    ret size * count;
+  }
+
+  // The bytes a struct or union named `name` takes, padded to its
+  // alignment, which goes in `*align`.
+  record_size(Decl* d, str name, num* align) num {
+    num size = 0;
+    num widest = 1;
+    for f : d.fields {
+      num a = 1;
+      num s = self.size_of(f.ctype, format("field {str} of {str}", f.name, name), &a);
+      widest = max(widest, a);
+      if d.kind == .Union {
+        size = max(size, s);
+      } else {
+        size = (size + a - 1) / a * a + s;
+      }
+    }
+    *align = widest;
+    ret (size + widest - 1) / widest * widest;
+  }
+
   // The name a `struct Tag` or `enum Tag` is declared under.
   tag_name(str base) str {
     num sp = index_of_char(base, ' ');
@@ -1451,6 +1559,12 @@ impl TypeMap {
       }
       ret "i64";
     }
+    let pointed = self.pointer_typedefs.at(b);
+    if pointed.is_some() {
+      CType target = pointed.unwrap();
+      *ptr += target.ptr;
+      ret self.base_name(&target, ptr, context);
+    }
     if self.fn_typedefs.has(b) && *ptr > 0 {
       *ptr -= 1;
     }
@@ -1493,6 +1607,21 @@ impl TypeMap {
     str base = self.base_name(&t, &ptr, context);
     ret format("{str}{str}", base, repeat("*", ptr));
   }
+}
+
+// The name a struct or union written inside another goes by: its
+// parent's, then the field holding it.
+fun nested_name(Header* h, str tag) str {
+  let named = h.tags.at(tag);
+  if named.is_some() {
+    ret named.unwrap();
+  }
+  for n : h.nested {
+    if equals(n.tag, tag) {
+      ret format("{str}_{str}", nested_name(h, n.outer), n.field);
+    }
+  }
+  ret tag;
 }
 
 // `name` usable as a Fun name: a Fun keyword gets a trailing `_`.
@@ -1561,11 +1690,23 @@ pub fun bindgen_source(str src, BindgenOptions* opts) Result<str, str> {
   tm.opaque = set_init("", 16);
   tm.opaque_order.init(16);
   tm.error = "";
+  tm.by_name.init(64);
+  tm.pointer_typedefs.init(16);
+  // A struct or union written inside another goes by its parent's name
+  // and the field holding it.
+  for n : h.nested {
+    h.tags.put(n.tag, nested_name(&h, n.tag));
+  }
   for d : h.decls {
     fit d.kind {
       .Struct -> { tm.declared.add(d.name); }
+      .Union -> { tm.declared.add(d.name); }
       .Enum -> { tm.declared.add(d.name); }
       .Alias -> {
+        if d.ctype.ptr > 0 && !d.ctype.is_fn {
+          tm.pointer_typedefs.put(d.name, d.ctype);
+          continue;
+        }
         tm.declared.add(d.name);
         if d.ctype.is_fn && d.ctype.fn_ptr == 0 && d.ctype.ptr == 0 {
           tm.fn_typedefs.add(d.name);
@@ -1578,14 +1719,19 @@ pub fun bindgen_source(str src, BindgenOptions* opts) Result<str, str> {
   // renames it.
   Map<str, str> renamed;
   renamed.init(16);
+  num at = 0;
   for d : h.decls {
-    if d.kind == .Struct || d.kind == .Enum {
+    if d.kind == .Struct || d.kind == .Union || d.kind == .Enum {
       let alias = h.tags.at(d.name);
       if alias.is_some() {
         renamed.put(d.name, alias.unwrap());
         tm.declared.add(alias.unwrap());
       }
+      tm.by_name.put(renamed.get_or(d.name, d.name), at);
+    } elif d.kind == .Alias {
+      tm.by_name.put(d.name, at);
     }
+    at += 1;
   }
 
   StringBuilder body = string_builder_init(4096);
@@ -1649,7 +1795,47 @@ pub fun bindgen_source(str src, BindgenOptions* opts) Result<str, str> {
         }
         body.append("}\n");
       }
+      .Union -> {
+        // Fun has no unions: the members share storage as wide and as
+        // aligned as the widest, each reached through a method.
+        num align = 1;
+        num size = tm.record_size(&d, name, &align);
+        str word = "u8";
+        fit align {
+          8 -> { word = "u64"; }
+          4 -> { word = "u32"; }
+          2 -> { word = "u16"; }
+          _ -> {}
+        }
+        body.append("\n// Each member is read and written through a pointer to it.\n");
+        body.append(
+          format(
+            "pub compound {str} {\n  {str}[{num}] _storage;\n}\n\nimpl {str} {\n",
+            name,
+            word,
+            size / align,
+            name
+          )
+        );
+        for f : d.fields {
+          CType plain = f.ctype;
+          plain.arrays.init(0);
+          str t = tm.fun_type(plain, format("field {str} of {str}", f.name, name));
+          body.append(
+            format(
+              "  pub {str}() {str}* {\n    ret &self._storage[0] as {str}*;\n  }\n",
+              fun_name(f.name),
+              t,
+              t
+            )
+          );
+        }
+        body.append("}\n");
+      }
       .Alias -> {
+        if tm.pointer_typedefs.has(d.name) {
+          continue;
+        }
         str target = tm.fun_type(d.ctype, format("typedef {str}", d.name));
         if d.ctype.is_fn && d.ctype.fn_ptr == 0 {
           // A function type stands for a pointer to it.
@@ -1729,8 +1915,15 @@ pub fun bindgen_source(str src, BindgenOptions* opts) Result<str, str> {
         stem
       )
     );
-    loader.append("// Opens the shared library at `path` and looks up every function, failing\n");
-    loader.append("// on the first one it lacks.\n");
+    if opts.allow_missing {
+      loader.append("// Opens the shared library at `path` and looks up every function; one it\n");
+      loader.append("// lacks is nil, so test a field against nil before calling it.\n");
+    } else {
+      loader.append(
+        "// Opens the shared library at `path` and looks up every function, failing\n"
+      );
+      loader.append("// on the first one it lacks.\n");
+    }
     loader.append(
       format(
         "pub fun {str}_load(str path) Result<{str}*, str> {\n  let opened = library_open(path);\n  if opened.is_err() {\n    ret .Err(opened.unwrap_err());\n  }\n  {str}* lib = malloc(sizeof({str}));\n  lib.{str} = opened.unwrap();\n  str missing = \"\";\n",
@@ -1755,12 +1948,16 @@ pub fun bindgen_source(str src, BindgenOptions* opts) Result<str, str> {
       );
       i += 1;
     }
-    loader.append(
-      format(
-        "  if !equals(missing, \"\") {\n    lib.{str}.close();\n    free(lib);\n    ret .Err(format(\"PLACEHOLDER_STR has no function PLACEHOLDER_STR\", path, missing));\n  }\n  ret .Ok(lib);\n}\n\n",
-        lib_field
-      )
-    );
+    if opts.allow_missing {
+      loader.append("  ret .Ok(lib);\n}\n\n");
+    } else {
+      loader.append(
+        format(
+          "  if !equals(missing, \"\") {\n    lib.{str}.close();\n    free(lib);\n    ret .Err(format(\"PLACEHOLDER_STR has no function PLACEHOLDER_STR\", path, missing));\n  }\n  ret .Ok(lib);\n}\n\n",
+          lib_field
+        )
+      );
+    }
     loader.append("// Closes the library; nothing looked up from it may be called after.\n");
     loader.append(
       format(
@@ -1821,10 +2018,53 @@ pub fun bindgen_skipped(str src, Vec<str>* defines) Vec<str> {
   ret h.skipped;
 }
 
+// The header at `path` with each `#include "name"` it can find beside
+// the file including it read in its place, once; `<name>` includes are
+// the system's and stay out.
+pub fun bindgen_read_header(str path) str {
+  Set<str> seen = set_init("", 8);
+  ret read_with_includes(path, &seen);
+}
+
+fun read_with_includes(str path, Set<str>* seen) str {
+  seen.add(path);
+  str dir = dirname(path);
+  StringBuilder sb = string_builder_init(4096);
+  for line : split(read_to_string(path), '\n') {
+    str t = trim(line);
+    if starts_with(t, "#") {
+      str d = trim(substr(t, 1, len(t) - 1));
+      if starts_with(d, "include") {
+        str target = trim(substr(d, 7, len(d) - 7));
+        if len(target) > 2 && target[0] == '"' && target[len(target) - 1] == '"' {
+          str inner = path_join(dir, substr(target, 1, len(target) - 2));
+          if exists(inner) {
+            if !seen.has(inner) {
+              sb.append(read_with_includes(inner, seen));
+              sb.append("\n");
+            }
+            continue;
+          }
+        }
+      }
+    }
+    sb.append(line);
+    sb.append("\n");
+  }
+  ret sb.build();
+}
+
 // `fun bindgen <header> [-out file.fn] [-name Name] [-prefix P] [-D ...]`:
 // writes the bindings to `output`, or prints them when it is empty, and
 // reports anything left out on stderr.
-pub fun bindgen_command(str input, str output, str name, str prefix, Vec<str>* defines) num {
+pub fun bindgen_command(
+  str input,
+  str output,
+  str name,
+  str prefix,
+  flag allow_missing,
+  Vec<str>* defines
+) num {
   if equals(input, "") {
     writeln_to(Sink.Stderr, "[Error]\nfun bindgen expects a C header");
     ret 1;
@@ -1840,12 +2080,13 @@ pub fun bindgen_command(str input, str output, str name, str prefix, Vec<str>* d
     );
     ret 1;
   }
-  str src = read_to_string(input);
+  str src = bindgen_read_header(input);
   BindgenOptions opts = BindgenOptions{
     name = equals(name, "") ? bindgen_default_name(input) : name,
     prefix = prefix,
     defines = *defines,
-    header_name = basename(input)
+    header_name = basename(input),
+    allow_missing = allow_missing
   };
   let generated = bindgen_source(src, &opts);
   if generated.is_err() {

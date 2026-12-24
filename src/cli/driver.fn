@@ -127,9 +127,10 @@ pub compound Options {
   str dep_rev;
   str dep_token_env;
   flag dep_raw_flags;
-  // `fun bindgen`'s `-name` and `-prefix`.
+  // `fun bindgen`'s `-name`, `-prefix` and `-allow-missing`.
   str bindgen_name;
   str bindgen_prefix;
+  flag bindgen_allow_missing;
   // `-cover` and its companions (see `CoverOptions`).
   CoverOptions cover;
   // Set when parsing failed, with `error_text` explaining why.
@@ -199,6 +200,7 @@ fun _options_new() Options {
   o.dep_raw_flags = false;
   o.bindgen_name = "";
   o.bindgen_prefix = "";
+  o.bindgen_allow_missing = false;
   o.cover = _cover_options_new();
   o.has_error = false;
   o.error_text = "";
@@ -392,6 +394,7 @@ pub fun parse_args(str[] argv) Options {
   o.dep_raw_flags = parsed.has("raw-flags");
   o.bindgen_name = parsed.get_or("name", "");
   o.bindgen_prefix = parsed.get_or("prefix", "");
+  o.bindgen_allow_missing = parsed.has("allow-missing");
   _parse_cover_options(&parsed, &o);
   if o.has_error {
     ret o;
@@ -2065,7 +2068,7 @@ pub fun help_text() str {
   `  fun test [<path>] -memcheck   runs the tests under the built-in memory checker (leaks, double-frees, use-after-free)
   `  fun fuzz <input.fn> [<target>]   builds and runs one fuzz block, open-ended
   `  fun fuzz [<dir>]         runs every fuzz target under <dir>, briefly bounded
-  `  fun bindgen <header.h> [-out <file.fn>] [-name <Name>] [-prefix <prefix>] [-D name=value]
+  `  fun bindgen <header.h> [-out <file.fn>] [-name <Name>] [-prefix <prefix>] [-allow-missing] [-D name=value]
   `                           writes Fun bindings for a C header, its functions loaded from a shared library at run time
   `  fun lint [<path>] [-summary]  reports every warning under <path> (a file or directory, default '.'), then totals; exits 1 if any
   `  fun doc [<path>] [-out <dir>] [-check]
@@ -2325,7 +2328,7 @@ test "reads a -D define" {
   assert equals(o.defines.get(0).value, "v1.2.3"), "expected the define's value";
 }
 
-test "fun bindgen takes a header, a .fn output, a name and a prefix" {
+test "fun bindgen takes a header, a .fn output, a name, a prefix and -allow-missing" {
   Vec<str> a;
   a.init(0);
   a.push("bindgen");
@@ -2336,6 +2339,7 @@ test "fun bindgen takes a header, a .fn output, a name and a prefix" {
   a.push("Lib");
   a.push("-prefix");
   a.push("LIB_");
+  a.push("-allow-missing");
   let o = parse_args(_argv(&a));
   defer o.free();
   assert !o.has_error, "expected a .fn output accepted";
@@ -2344,6 +2348,7 @@ test "fun bindgen takes a header, a .fn output, a name and a prefix" {
   assert equals(o.output, "src/lib.fn"), "expected the output";
   assert equals(o.bindgen_name, "Lib"), "expected the name";
   assert equals(o.bindgen_prefix, "LIB_"), "expected the prefix";
+  assert o.bindgen_allow_missing, "expected -allow-missing";
 }
 
 test "a malformed -D is reported" {

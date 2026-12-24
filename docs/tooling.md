@@ -453,13 +453,28 @@ $ fun bindgen include/physics.h -out src/physics.fn -name Physics -prefix PHY_
   arrays and function pointers included, so its layout matches. A
   struct that is only ever declared, never defined, becomes an alias of
   `raw`, used through pointers.
+- A union becomes a compound whose storage is as wide and as aligned as
+  its widest member, with a method per member returning a pointer to it:
+  `*v.of.f64() = 2.5;`. Sizes are those of the 64-bit systems Fun runs
+  on.
+- A struct or union written inside another becomes a compound of its
+  own, named for its parent and the field holding it (`Import_u` for
+  `union { ... } u;` in `Import`); one with no field name is a field
+  named for its place, `anon2`.
 - A typedef becomes an alias; a function pointer or function type
-  becomes a function type.
+  becomes a function type. A typedef of a pointer is written out as the
+  pointer wherever it is used, since an alias can't be a pointer.
+- A header's own `#include "name.h"`, found beside the header including
+  it, is read in, each once; `<name.h>` includes are the system's and
+  are left out.
 - Every function becomes a field of one compound, named by `-name`
   (default: the header's file stem in CamelCase), with `-prefix` taken
   off each field's name. `<name>_load(path)` opens the library and
   looks up every function, failing on the first one it lacks;
-  `<name>_close(lib)` closes it.
+  `<name>_close(lib)` closes it. With `-allow-missing`, a function the
+  library lacks is left `nil` instead, for a library built with only
+  some of what its header declares; test a field against `nil` before
+  calling it.
 
 ```fun
 use physics;
@@ -483,10 +498,10 @@ fun main() num {
   and the fixed-width integer types are their Fun counterparts. `long`
   and `wchar_t` change size between platforms, so a header using them is
   rejected, naming the declaration.
-- Functions taking variadic arguments and unions are left out, each
-  reported on stderr; a bit-field or a nested struct or union is an
-  error. Functions defined in the header itself have no symbol to load
-  and are skipped.
+- Functions taking variadic arguments are left out, each reported on
+  stderr; a bit-field is an error, as is a union holding a type the
+  header never defines. Functions defined in the header itself have no
+  symbol to load and are skipped.
 - The output is formatted, so it passes `fun -fmt-check-all` as written.
 
 ## The Language Server (`fls`)
@@ -678,7 +693,8 @@ quick orientation.
 - `std.process`: running programs and reading their output; `exe_path`
   is the running program's own file, so it can find what ships beside
   it wherever it was started from, and `current_dir` the directory it
-  runs in.
+  runs in, which `set_current_dir` moves, for the programs it starts
+  too.
 - `std.base64`: `encode` bytes as base64 text and `decode` it back.
 - `std.zlib`: `deflate`/`inflate` for raw DEFLATE data and
   `zlib_compress`/`zlib_decompress` for zlib streams (header and checksum
