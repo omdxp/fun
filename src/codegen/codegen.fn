@@ -10086,15 +10086,9 @@ impl Codegen {
     // also above zero, but there a statement position is active and the temp
     // belongs in that body, right before its statement; only an expression
     // buffer, which has no statement position, needs the reach-through below.
-    if self.closure_stmt_state != nil && self.closure_stmt_pos.is_some() &&
-      self.hoist_scratch_depth > self.closure_stmt_depth &&
-      self.current_stmt_start_pos.is_none() {
-      // Inside an expression of a closure body's statement: the temp goes
-      // before that statement, in the body.
-      str closure_tmp_text = recv_tmp_stmt_sb.build();
-      num at = self.closure_stmt_pos.unwrap();
-      self.closure_stmt_state.out.insert_at(at, closure_tmp_text);
-      self.closure_stmt_pos = .Some(at + len(closure_tmp_text));
+    str recv_tmp_text = recv_tmp_stmt_sb.build();
+    if self._splice_into_closure_stmt(recv_tmp_text) {
+      // Placed before the closure body's statement.
     } elif self.hoist_scratch_depth > 0 && self.current_stmt_start_pos.is_none() {
       // Nested inside `resolve_field_chain`'s call-as-receiver scratch
       // buffer. `hoist_insert_pos`/`current_stmt_start_pos` only reach
@@ -10107,7 +10101,7 @@ impl Codegen {
       self.state = self.root_state;
       self.hoist_insert_pos = self.root_stmt_start_pos;
       self.current_stmt_start_pos = self.root_stmt_start_pos;
-      str recv_tmp_text_root = recv_tmp_stmt_sb.build();
+      str recv_tmp_text_root = recv_tmp_text;
       // `root_hoist_pos` tracks a coarser position into the same root
       // buffer, so it needs the same splice-shift adjustment that
       // `emit_hoisted` below applies to `current_stmt_start_pos`.
@@ -10135,7 +10129,6 @@ impl Codegen {
         recv_tmp_splice_pos = self.closure_stmt_pos;
       }
       self.hoist_insert_pos = recv_tmp_splice_pos;
-      str recv_tmp_text = recv_tmp_stmt_sb.build();
       self.emit_hoisted(recv_tmp_text);
       if in_closure_stmt {
         self.closure_stmt_pos = .Some(recv_tmp_splice_pos.unwrap() + len(recv_tmp_text));
@@ -12356,7 +12349,25 @@ impl Codegen {
     ret dt.is_some() && _is_fixed_array_dtype(dt.unwrap());
   }
 
+  // Puts `text` before the statement of a closure body whose expression is
+  // being rendered into a scratch buffer, which has no statement position
+  // of its own, and returns true; false, placing nothing, anywhere else.
+  _splice_into_closure_stmt(str text) flag {
+    if self.closure_stmt_state == nil || self.closure_stmt_pos.is_none() ||
+      self.hoist_scratch_depth <= self.closure_stmt_depth ||
+      self.current_stmt_start_pos.is_some() {
+      ret false;
+    }
+    num at = self.closure_stmt_pos.unwrap();
+    self.closure_stmt_state.out.insert_at(at, text);
+    self.closure_stmt_pos = .Some(at + len(text));
+    ret true;
+  }
+
   _splice_before_statement(str text) {
+    if self._splice_into_closure_stmt(text) {
+      ret;
+    }
     let hoist_save = self.hoist_insert_pos;
     let splice_pos = self.current_stmt_start_pos;
     self.hoist_insert_pos = splice_pos;
