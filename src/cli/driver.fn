@@ -46,6 +46,8 @@ use std.c.time;
 use std.c.pid;
 use std.thread_pool;
 use std.atomic;
+use std.range;
+use csplit;
 
 str _cc_cached_value = "";
 
@@ -963,6 +965,18 @@ fun _push_env_args(Vec<str>* argv_args, str name) {
   }
 }
 
+// The program's own C: `c_path`, or the objects its parts were already
+// compiled to.
+fun _push_c_inputs(Vec<str>* argv_args, str c_path, Vec<str>* objects) {
+  if objects == nil {
+    argv_args.push(c_path);
+    ret;
+  }
+  for o : *objects {
+    argv_args.push(o);
+  }
+}
+
 fun _append_compile_args(
   Vec<str>* argv_args,
   str cc,
@@ -971,7 +985,8 @@ fun _append_compile_args(
   flag debug_info,
   flag optimize,
   flag shared = false,
-  str manifest = ""
+  str manifest = "",
+  Vec<str>* objects = nil
 ) {
   if compiler_is_msvc(cc) {
     _push_msvc_base_flags(argv_args);
@@ -982,7 +997,7 @@ fun _append_compile_args(
       argv_args.push("/MD");
     }
     _push_build_compile_flags(argv_args, true);
-    argv_args.push(c_path);
+    _push_c_inputs(argv_args, c_path, objects);
     _push_build_sources(argv_args);
     if !equals(manifest, "") {
       argv_args.push(manifest);
@@ -1086,7 +1101,7 @@ fun _append_compile_args(
       argv_args.push("-O2");
     }
     _push_build_compile_flags(argv_args, false);
-    argv_args.push(c_path);
+    _push_c_inputs(argv_args, c_path, objects);
     _push_build_sources(argv_args);
     argv_args.push("-o");
     argv_args.push(exe_path);
@@ -1122,7 +1137,7 @@ fun _append_compile_args(
         argv_args.push("-fvisibility=hidden");
       }
     }
-    argv_args.push(c_path);
+    _push_c_inputs(argv_args, c_path, objects);
     _push_build_sources(argv_args);
     if !equals(manifest, "") && _clang_targets_msvc(cc) {
       argv_args.push(manifest);
@@ -1725,6 +1740,220 @@ fun _move_aside_previous_output(str path) {
   }
 }
 
+// The least generated C worth building in parts, in bytes, and how much
+// each part should hold.
+const num SPLIT_C_MIN_BYTES = 1048576;
+const num SPLIT_C_PART_BYTES = 524288;
+
+// One part's compile, run on a worker thread of its own.
+compound _PartCompile {
+  Vec<str> argv;
+  num exit_code;
+  ProcessResult result;
+  flag spawned;
+}
+
+fun _part_compile_worker(raw* arg) raw* {
+  _PartCompile* job = arg;
+  str[] argv = argv_from(&job.argv);
+  let result = run(argv);
+  free_argv(argv);
+  if result.is_ok() {
+    job.spawned = true;
+    job.result = result.unwrap();
+    job.exit_code = job.result.exit_code;
+  }
+  ret nil;
+}
+
+// The arguments compiling one part of a program's C, `part`, to the object
+// `object`, as the whole program's own compile would.
+fun _append_part_args(
+  Vec<str>* argv_args,
+  str cc,
+  str c_path,
+  str part,
+  str object,
+  flag debug_info,
+  flag optimize,
+  flag shared
+) {
+  if compiler_is_msvc(cc) {
+    _push_msvc_base_flags(argv_args);
+    if _wants_optimization(optimize, debug_info) {
+      argv_args.push("/O2");
+    }
+    if is_dll_c_runtime_build() {
+      argv_args.push("/MD");
+    }
+    _push_build_compile_flags(argv_args, true);
+    argv_args.push("/c");
+    argv_args.push(part);
+    argv_args.push(format("/Fo:{str}", object));
+    if debug_info {
+      argv_args.push("/Z7");
+    }
+    ret;
+  }
+  if _wants_optimization(optimize, debug_info) {
+    argv_args.push("-O2");
+  }
+  if is_dll_c_runtime_build() && _clang_targets_msvc(cc) {
+    argv_args.push("-fms-runtime-lib=dll");
+  }
+  _push_build_compile_flags(argv_args, false);
+  if shared && !runtime_backend_is_windows() {
+    argv_args.push("-fPIC");
+    argv_args.push("-fvisibility=hidden");
+  }
+  argv_args.push("-c");
+  argv_args.push(part);
+  argv_args.push("-o");
+  argv_args.push(object);
+  argv_args.push(debug_info ? "-g" : "-g0");
+  argv_args.push("-pthread");
+  str openssl_marker = format("__fun_link: -l{str} -l{str}", "ssl", "crypto");
+  if !runtime_backend_is_windows() && contains(read_to_string(c_path), openssl_marker) {
+    str openssl_prefix = _find_openssl_prefix();
+    if !equals(openssl_prefix, "") {
+      argv_args.push(format("-I{str}/include", openssl_prefix));
+    }
+  }
+}
+
+// Builds a large program's C in parts at once: split into a header and a
+// part per worker (see `csplit.fn`), each part compiled to an object on a
+// thread of its own, then the objects linked as the whole file would have
+// been. The compiler's exit code, or -1 when the program is built whole
+// instead: too small, a compiler or build kind this doesn't drive, or C the
+// splitter declines. `FUN_SPLIT_C=0` always builds whole.
+fun _compile_in_parts(
+  str c_path,
+  str exe_path,
+  flag debug_info,
+  flag optimize,
+  flag shared,
+  str manifest,
+  num min_bytes = SPLIT_C_MIN_BYTES,
+  num part_bytes = SPLIT_C_PART_BYTES
+) num {
+  if !optimize || is_freestanding_build() || is_wasi_module_build() ||
+    equals(env_or("FUN_SPLIT_C", ""), "0") {
+    ret -1;
+  }
+  num workers = cpu_count();
+  if workers > 16 {
+    workers = 16;
+  }
+  if workers < 2 || size(c_path) < min_bytes {
+    ret -1;
+  }
+  _ensure_msvc_env();
+  str cc = _resolve_c_compiler_cached();
+  if compiler_is_emscripten(cc) || (compiler_is_msvc(cc) && equals(env_or("INCLUDE", ""), "")) {
+    ret -1;
+  }
+  num parts = size(c_path) / part_bytes;
+  if parts > workers {
+    parts = workers;
+  }
+  if parts < 2 {
+    ret -1;
+  }
+  str stem = ends_with(c_path, ".c") ? substr(c_path, 0, len(c_path) - 2) : c_path;
+  str header_path = format("{str}.parts.h", stem);
+  let split = split_c(read_to_string(c_path), basename(header_path), parts);
+  if split.is_err() {
+    ret -1;
+  }
+  CSplit s = split.unwrap();
+  if !write_string(header_path, s.header) {
+    ret -1;
+  }
+  str object_ext = compiler_is_msvc(cc) ? "obj" : "o";
+  Vec<str> objects;
+  objects.init(s.parts.len());
+  defer objects.free();
+  Vec<_PartCompile> jobs;
+  jobs.init(s.parts.len());
+  defer jobs.free();
+  for k : 0..s.parts.len() {
+    str part = format("{str}.part{num}.c", stem, k);
+    str object = format("{str}.part{num}.{str}", stem, k, object_ext);
+    if !write_string(part, s.parts.get(k)) {
+      ret -1;
+    }
+    objects.push(object);
+    _PartCompile job;
+    job.argv.init(16);
+    job.argv.push(cc);
+    _append_part_args(&job.argv, cc, c_path, part, object, debug_info, optimize, shared);
+    job.exit_code = 1;
+    job.spawned = false;
+    jobs.push(job);
+  }
+
+  ThreadPool pool = thread_pool_new(jobs.len());
+  defer pool.destroy();
+  raw* args_mem = malloc(sizeof(raw*) * jobs.len());
+  raw * [] args = args_mem;
+  for k2 : 0..jobs.len() {
+    args[k2] = jobs.get_ptr(k2);
+  }
+  if pool.start_all(_part_compile_worker, args) != 0 {
+    free(args_mem);
+    ret -1;
+  }
+  _ = pool.join_all(nil);
+  free(args_mem);
+
+  for job2 : jobs {
+    if !job2.spawned {
+      // No such compiler: the whole-file path finds one, or says so.
+      ret -1;
+    }
+    if job2.exit_code != 0 {
+      _print_cc_failure(job2.result);
+      ret job2.exit_code;
+    }
+  }
+
+  _move_aside_previous_output(exe_path);
+  Vec<str> link;
+  link.init(32);
+  defer link.free();
+  link.push(cc);
+  _append_compile_args(
+    &link,
+    cc,
+    c_path,
+    exe_path,
+    debug_info,
+    optimize,
+    shared,
+    manifest,
+    &objects
+  );
+  str[] link_argv = argv_from(&link);
+  let linked = run(link_argv);
+  free_argv(link_argv);
+  if linked.is_err() {
+    ret -1;
+  }
+  ProcessResult lr = linked.unwrap();
+  if lr.exit_code != 0 {
+    _print_cc_failure(lr);
+    ret lr.exit_code;
+  }
+  // The parts are only scaffolding once the program is built.
+  for k3 : 0..s.parts.len() {
+    _ = remove_file(format("{str}.part{num}.c", stem, k3));
+    _ = remove_file(objects.get(k3));
+  }
+  _ = remove_file(header_path);
+  ret 0;
+}
+
 // `compile_c_to_exe`, optionally with the C compiler's own optimizer on
 // (`-O2`, `/O2` for MSVC). Used by `fun build`, whose output is a program
 // that gets run many times, unlike the quick compile-and-run and test paths
@@ -1738,7 +1967,10 @@ pub fun compile_c_to_exe_mode(
   flag shared = false
 ) num {
   str manifest = _write_manifest_input(c_path, shared);
-  num code = _compile_c_to_exe_with(c_path, exe_path, debug_info, optimize, shared, manifest);
+  num code = _compile_in_parts(c_path, exe_path, debug_info, optimize, shared, manifest);
+  if code < 0 {
+    code = _compile_c_to_exe_with(c_path, exe_path, debug_info, optimize, shared, manifest);
+  }
   if !equals(manifest, "") {
     _ = remove_file(manifest);
   }
@@ -2122,6 +2354,103 @@ fun _argv(Vec<str>* parts) str[] {
   }
   out[parts.len + 1] = nil;
   ret out;
+}
+
+test "a program built in parts runs as it does built whole" {
+  str dir = "fun-out/split_parts_test";
+  _ = make_dir_all(dir);
+  str src = path_join(dir, "prog.fn");
+  _ = write_string(
+    src,
+    `use std.io;
+    `use std.vec;
+    `use std.map;
+    `use std.string;
+    `use std.range;
+    `
+    `num counter = 0;
+    `str[] names = ["ada", "grace", "edsger"];
+    `const num LIMIT = 3;
+    `
+    `enum Kind {
+    `  Small,
+    `  Big(num),
+    `}
+    `
+    `shape Speaker {
+    `  speak() str;
+    `}
+    `
+    `compound Dog {
+    `  str name;
+    `}
+    `
+    `impl Dog as Speaker {
+    `  pub speak() str {
+    `    ret format("{str} barks", self.name);
+    `  }
+    `}
+    `
+    `fun bump() num {
+    `  counter += 1;
+    `  ret counter;
+    `}
+    `
+    `fun describe(Kind k) str {
+    `  fit k {
+    `    .Small -> { ret "small"; }
+    `    .Big(n) -> { ret format("big {num}", n); }
+    `  }
+    `}
+    `
+    `fun talk(Speaker s) str {
+    `  ret s.speak();
+    `}
+    `
+    `fun main() num {
+    `  Vec<num> v;
+    `  v.init(4);
+    `  for i : 0..LIMIT {
+    `    v.push(bump() * 10);
+    `  }
+    `  Map<str, num> lengths;
+    `  lengths.init(4);
+    `  for n : names {
+    `    lengths.put(n, len(n));
+    `  }
+    `  let twice = fun[&v](num x) num {
+    `    ret x * 2 + v.len();
+    `  };
+    `  Dog d = Dog{name = "rex"};
+    `  println_fmt("sum {num}", v.get(0) + v.get(1) + v.get(2));
+    `  println_fmt("grace {num}", lengths.at("grace").unwrap());
+    `  println_fmt("twice {num}", twice(4));
+    `  println(describe(.Big(7)));
+    `  println(talk(&d));
+    `  println_fmt("counter {num}", counter);
+    `  ret 0;
+    `}
+    ``
+  );
+  str c_path = path_join(dir, "prog.c");
+  Vec<Define> defines;
+  defines.init(0);
+  defer defines.free();
+  assert compile_to_c(src, c_path, &defines, false).is_ok(), "expected the program to lower";
+  str exe = path_join(dir, runtime_backend_is_windows() ? "prog.exe" : "prog");
+  num code = _compile_in_parts(c_path, exe, false, true, false, "", 0, 1);
+  if code < 0 {
+    // A single CPU, or a compiler this doesn't drive, builds whole.
+    ret;
+  }
+  assert code == 0, "expected the parts to compile and link";
+  str[] argv = [exe, nil];
+  let ran = run(argv);
+  assert ran.is_ok() && ran.unwrap().exit_code == 0, "expected the program to run";
+  str out = ran.unwrap().stdout_text;
+  for line : ["sum 60", "grace 5", "twice 11", "big 7", "rex barks", "counter 3"] {
+    assert contains(out, line), format("expected `{str}` in the output", line);
+  }
 }
 
 test "parses an input path and an output path" {
