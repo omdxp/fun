@@ -4115,6 +4115,37 @@ test "a closure capturing a fixed-size array holds its own copy, or shares it by
   assert contains(out, "after 7"), "expected the closure's write through the reference kept";
 }
 
+test "a captured closure called as a method's receiver inside another closure" {
+  str src = `use std.c.io;
+  `compound V {
+  `  num x;
+  `}
+  `impl V {
+  `  pub scale(num k) V {
+  `    ret V{x = self.x * k};
+  `  }
+  `}
+  `fun run(closure() num f) num {
+  `  ret f();
+  `}
+  `fun main() num {
+  `  let make = fun(num h) V {
+  `    ret V{x = h};
+  `  };
+  `  let outer = fun() num {
+  `    ret make(2).scale(3).x;
+  `  };
+  `  printf("scaled %lld\n", run(outer));
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "closure_call_receiver_in_closure",
+    "a captured closure called as a method's receiver inside another closure"
+  );
+  assert contains(out, "scaled 6"), "expected the inner closure's call through the captured one";
+}
+
 test "integer constants fold where C needs a constant: array sizes and constants made from others" {
   str src = `use std.c.io;
   `const num BASE = 2;
