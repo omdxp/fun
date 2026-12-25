@@ -4600,6 +4600,27 @@ impl Checker {
         }
       }
       if want.has_fn_sig {
+        // Functions named directly are matched by `_check_fn_args`; a
+        // local holding a closure never fits a plain function slot.
+        fit args.get(i).kind {
+          .Identifier(held) -> {
+            let local = env.lookup(held);
+            if local.is_some() && local.unwrap().has_closure_sig {
+              self.fail(
+                format(
+                  "argument {num} of '{str}' expects {str}, found {str}; take a `closure(...)` parameter to pass a closure",
+                  i + 1,
+                  name,
+                  type_name(want),
+                  type_name(local.unwrap())
+                ),
+                args.get(i)
+              );
+              ret;
+            }
+          }
+          _ -> {}
+        }
         i = i + 1;
         continue;
       }
