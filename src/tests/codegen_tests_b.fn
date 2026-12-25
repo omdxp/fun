@@ -4622,6 +4622,34 @@ test "a for loop over an array of pointers to vectors walks the pointers" {
   assert contains(out, want), format("expected the pointers walked, got: {str}", out);
 }
 
+test "a closure walks a vector it captured" {
+  str src = `use std.io;
+  `use std.vec;
+  `
+  `compound P {
+  `  num n;
+  `}
+  `
+  `fun main() num {
+  `  Vec<P> ps;
+  `  ps.init(2);
+  `  ps.push(P{n = 4});
+  `  ps.push(P{n = 5});
+  `  let add = fun() {
+  `    num total = 0;
+  `    for p : ps {
+  `      total = total + p.n;
+  `    }
+  `    println(format("sum {num}", total));
+  `  };
+  `  add();
+  `  add.free();
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "for_in_closure", "for over a captured vector");
+  assert contains(out, "sum 9"), format("expected the captured vector walked, got: {str}", out);
+}
+
 test "spawn_value from its module joins each thread's result" {
   str src = `use std.io;
   `use std.thread_spawn;

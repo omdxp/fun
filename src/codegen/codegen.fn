@@ -15353,6 +15353,13 @@ impl Codegen {
           ret self._emit_for_over_temp(fi);
         }
       }
+      // Parentheses walk what they hold, as a closure's captured name does
+      // once its body reads it as `(*name)`.
+      .ExpressionParenthesis(inner) -> {
+        ForIterNode unwrapped = fi;
+        unwrapped.iterable = inner;
+        ret self.emit_for_iter(unwrapped);
+      }
       _ -> {}
     }
     // The iterable is either a plain identifier, checked structurally via
