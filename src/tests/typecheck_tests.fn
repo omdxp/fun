@@ -4485,6 +4485,43 @@ test "a closure field is called with its own signature" {
   );
 }
 
+test "a closure held in a local isn't passed where a plain function is taken" {
+  assert contains(
+    check(
+      `fun apply(fun(num) num f, num x) num { ret f(x); }
+      `fun main() {
+      `  let twice = fun(num v) num { ret v * 2; };
+      `  _ = apply(twice, 4);
+      `}`
+    ),
+    "argument 1 of 'apply' expects fun(num) num, found closure(num) num"
+  ), "expected the closure refused for the function parameter";
+  accepts(
+    `fun apply(closure(num) num f, num x) num { ret f(x); }
+    `fun main() {
+    `  let twice = fun(num v) num { ret v * 2; };
+    `  _ = apply(twice, 4);
+    `  twice.free();
+    `}`,
+    "expected a closure parameter to take it"
+  );
+}
+
+test "an array has no methods, whatever its elements have" {
+  assert contains(
+    check(`fun main() { str[2] names = ["a", "b"]; _ = names.len(); }`),
+    "an array has no method 'len'; `len(...)` gives its size"
+  ), "expected len refused as a method, pointing at len()";
+  assert contains(
+    check(`fun main() { num[3] n = [1, 2, 3]; _ = n.abs(); }`),
+    "an array has no method 'abs'"
+  ), "expected any method on an array refused";
+  accepts(
+    `fun main() { str[2] names = ["a", "b"]; _ = len(names); }`,
+    "expected len() to count it"
+  );
+}
+
 test "sizeof takes any declared type, whatever its name looks like" {
   accepts(
     `compound box_t {

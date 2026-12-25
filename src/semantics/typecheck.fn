@@ -4334,12 +4334,21 @@ impl Checker {
         }
         CheckedType receiver = self.infer(callee.left, env);
         // A method call through a single pointer reaches the pointee, so
-        // that is what must have the method. A deeper pointer or an
-        // array is not a receiver at all.
-        if receiver.pointer_depth == 1 && !receiver.is_array && receiver.base != .Str {
+        // that is what must have the method. A deeper pointer is left
+        // alone; an array has no methods at all, whatever its elements do.
+        if receiver.is_array {
+          self.fail(
+            equals(method, "len")
+            ? "an array has no method 'len'; `len(...)` gives its size"
+            : format("an array has no method '{str}'", method),
+            node
+          );
+          ret;
+        }
+        if receiver.pointer_depth == 1 && receiver.base != .Str {
           receiver.pointer_depth = 0;
         }
-        if receiver.pointer_depth > 0 || receiver.is_array {
+        if receiver.pointer_depth > 0 {
           ret;
         }
         if self.receiver_method(receiver, method).is_some() {
@@ -4600,6 +4609,27 @@ impl Checker {
         }
       }
       if want.has_fn_sig {
+        // Functions named directly are matched by `_check_fn_args`; a
+        // local holding a closure never fits a plain function slot.
+        fit args.get(i).kind {
+          .Identifier(held) -> {
+            let local = env.lookup(held);
+            if local.is_some() && local.unwrap().has_closure_sig {
+              self.fail(
+                format(
+                  "argument {num} of '{str}' expects {str}, found {str}; take a `closure(...)` parameter to pass a closure",
+                  i + 1,
+                  name,
+                  type_name(want),
+                  type_name(local.unwrap())
+                ),
+                args.get(i)
+              );
+              ret;
+            }
+          }
+          _ -> {}
+        }
         i = i + 1;
         continue;
       }
@@ -6131,12 +6161,14 @@ impl Checker {
         // directly implement `Iterator<Elem>`? Covers `Range`, `Vec`,
         // `Map` (yielding `(K, V)` pairs), `Set`, and any user-defined
         // type with its own `impl X as Iterator<T>`.
-        Option<CheckedType> elem_opt = self.shape_arg_of(iterable_type, "Iterator");
-        // A raw array has no shape impls; it walks its own elements.
-        flag walks_array = elem_opt.is_none() && iterable_type.is_array &&
-          iterable_type.pointer_depth == 0;
+        // A raw array walks its own elements, whatever they are: an array
+        // of pointers to vectors yields the pointers, not their items.
+        Option<CheckedType> elem_opt = .None;
+        flag walks_array = iterable_type.is_array;
         if walks_array {
           elem_opt = .Some(_array_element(iterable_type));
+        } else {
+          elem_opt = self.shape_arg_of(iterable_type, "Iterator");
         }
         if it.item_is_destructure {
           // `for (a, b) : pairs`: the loop item is a tuple, destructured
