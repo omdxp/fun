@@ -9,6 +9,7 @@
 use std.string;
 use std.vec;
 use std.option;
+use std.map;
 use std.result;
 use std.ctype;
 use std.range;
@@ -637,6 +638,139 @@ compound Unit {
 // A part's unit defining `def`. Inside a conditional group, the header
 // marks the definition where it stood and the unit defines it only when
 // that mark is there.
+// The name a `#define` or `#undef` line is about, or "" for any other
+// directive.
+fun _macro_name(str line) str {
+  str name = _directive_name(line);
+  flag is_macro = equals(name, "define") || equals(name, "undef");
+  free(name);
+  if !is_macro {
+    ret "";
+  }
+  num i = 0;
+  num n = len(line);
+  // Past the `#`, the directive's own name, and the blank space after it.
+  for i < n && (line[i] == '#' || line[i] == ' ' || line[i] == '\t') {
+    i += 1;
+  }
+  for i < n && _is_ident_char(line[i]) {
+    i += 1;
+  }
+  for i < n && (line[i] == ' ' || line[i] == '\t') {
+    i += 1;
+  }
+  num start = i;
+  for i < n && _is_ident_char(line[i]) {
+    i += 1;
+  }
+  ret substr(line, start, i - start);
+}
+
+// Where each macro is first and last defined or undefined, by piece.
+compound MacroEvents {
+  Map<str, num> first;
+  Map<str, num> last;
+}
+
+fun _macro_events(Vec<Piece>* pieces) MacroEvents {
+  MacroEvents e;
+  e.first.init(256);
+  e.last.init(256);
+  for k : 0..pieces.len() {
+    Piece p = pieces.get(k);
+    if p.kind != .Directive {
+      continue;
+    }
+    str name = _macro_name(p.text);
+    if len(name) == 0 {
+      continue;
+    }
+    if !e.first.has(name) {
+      e.first.put(name, k);
+    }
+    e.last.put(name, k);
+  }
+  ret e;
+}
+
+// Wraps the definition at piece `at` so macros the header only defines
+// after it can't reach it, as they couldn't where it stood: each such
+// name it uses is pushed, undefined and popped around it. Err when a name
+// it uses was a macro before it too and changes after, which no wrapping
+// can restore.
+fun _shield(str def, num at, MacroEvents* events) Result<str, str> {
+  Vec<str> later;
+  later.init(2);
+  defer later.free();
+  num i = 0;
+  num n = len(def);
+  for i < n {
+    chr c = def[i];
+    if c == '"' || c == '\'' {
+      i += 1;
+      for i < n && def[i] != c {
+        if def[i] == '\\' {
+          i += 1;
+        }
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if c == '/' && i + 1 < n && def[i + 1] == '*' {
+      i += 2;
+      for i + 1 < n && !(def[i] == '*' && def[i + 1] == '/') {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if c == '/' && i + 1 < n && def[i + 1] == '/' {
+      for i < n && def[i] != '\n' {
+        i += 1;
+      }
+      continue;
+    }
+    if _is_ident_char(c) && !(c >= '0' && c <= '9') {
+      num start = i;
+      for i < n && _is_ident_char(def[i]) {
+        i += 1;
+      }
+      str word = substr(def, start, i - start);
+      let last = events.last.at(word);
+      if last.is_some() && last.unwrap() > at {
+        if events.first.at(word).unwrap() < at {
+          ret .Err(format("the macro {str} changes after a definition that uses it", word));
+        }
+        flag seen = false;
+        for w : later {
+          if equals(w, word) {
+            seen = true;
+          }
+        }
+        if !seen {
+          later.push(word);
+        }
+      }
+      continue;
+    }
+    i += 1;
+  }
+  if later.len() == 0 {
+    ret .Ok(def);
+  }
+  StringBuilder b = string_builder_init(len(def) + 64 * later.len());
+  for w2 : later {
+    b.append(format("#pragma push_macro(\"{str}\")\n#undef {str}\n", w2, w2));
+  }
+  b.append(def);
+  b.append("\n");
+  for w3 : later {
+    b.append(format("#pragma pop_macro(\"{str}\")\n", w3));
+  }
+  ret .Ok(b.build());
+}
+
 fun _unit(str def, StringBuilder* header, num depth, num* markers) Unit {
   if depth == 0 {
     str text = format("{str}\n", def);
@@ -680,7 +814,10 @@ pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
   // conditions as they were there rather than after the whole header.
   num depth = 0;
   num markers = 0;
+  MacroEvents events = _macro_events(&s.pieces);
+  num at = -1;
   for p : s.pieces {
+    at += 1;
     fit p.kind {
       .CondOpen -> {
         depth += 1;
@@ -703,8 +840,15 @@ pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
         str proto = _prototype_of(p.text);
         header.append(proto);
         free(proto);
-        str def = _without_static(p.text, _top_level_index(p.text, '{'));
-        units.push(_unit(def, &header, depth, &markers));
+        let shielded = _shield(
+          _without_static(p.text, _top_level_index(p.text, '{')),
+          at,
+          &events
+        );
+        if shielded.is_err() {
+          ret .Err(shielded.unwrap_err());
+        }
+        units.push(_unit(shielded.unwrap(), &header, depth, &markers));
       }
       .Variable -> {
         let ext = _extern_of(p.text);
@@ -714,7 +858,11 @@ pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
           );
         }
         header.append(ext.unwrap());
-        units.push(_unit(_definition_of(p.text), &header, depth, &markers));
+        let shielded2 = _shield(_definition_of(p.text), at, &events);
+        if shielded2.is_err() {
+          ret .Err(shielded2.unwrap_err());
+        }
+        units.push(_unit(shielded2.unwrap(), &header, depth, &markers));
       }
       .Prototype -> {
         str plain = _without_static(p.text, len(p.text));
@@ -842,4 +990,28 @@ test "the splitter declines what it can't place" {
   ).is_err(), "expected a directive inside a declaration declined";
   assert split_c("int a, b = 2;\nint main(void) { return b; }\n", "b.h", 2).is_err(), "expected two declarators in one declaration declined";
   assert split_c("int main(void) { return 0; }\n", "c.h", 2).is_err(), "expected one definition declined";
+}
+
+test "a definition moved into a part can't see macros defined after it" {
+  str src = `int run_real(void);
+  `static int wrap(void) { return run_real() + 1; }
+  `#define run_real wrap
+  `int main(void) { return run_real(); }
+  ``;
+  let split = split_c(src, "w.h", 2);
+  assert split.is_ok(), "expected the file split";
+  CSplit s = split.unwrap();
+  str both = format("{str}{str}", s.parts.get(0), s.parts.get(1));
+  // `wrap` stood before the macro, so its call still names the real one.
+  num at = index_of_str(both, "int wrap(void)");
+  assert at >= 0, "expected wrap defined";
+  str before = substr(both, 0, at);
+  assert contains(before, "#pragma push_macro(\"run_real\")") &&
+    contains(before, "#undef run_real"), "expected wrap shielded from the later macro";
+  assert contains(both, "#pragma pop_macro(\"run_real\")"), "expected the macro restored after it";
+  assert split_c(
+    "#define F 1\nint a(void) { return F; }\n#undef F\nint main(void) { return a(); }\n",
+    "u.h",
+    2
+  ).is_err(), "expected a macro that changes after a use declined";
 }
