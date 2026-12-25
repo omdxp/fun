@@ -12309,3 +12309,216 @@ test "an embedded file's path hovers with its size and leads to the file" {
   assert contains(hover(&reads, doc, 0, 20), "A file's text"), "expected embed_str's own doc";
   assert contains(definition(&reads, doc, 1, 20), "builtins.fn"), "expected embed's declaration";
 }
+
+test "hover describes the float types, the discard and len of an array, which nothing declares" {
+  str src = `fun main() {
+  `  f32 a = 1;
+  `  f64 b = 2;
+  `  u8[3] bytes;
+  `  num n = len(bytes);
+  `  _ = n;
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///prims.fn";
+  doc.path = "prims.fn";
+  doc.text = src;
+  doc.version = 1;
+  assert contains(hover(&reads, doc, 1, 2), "32-bit floating-point"), "expected f32 described";
+  assert contains(hover(&reads, doc, 2, 2), "64-bit floating-point"), "expected f64 described";
+  assert contains(hover(&reads, doc, 4, 10), "fixed-size array"), "expected len of an array described";
+  assert contains(hover(&reads, doc, 5, 2), "Discards a value"), "expected the discard described";
+}
+
+test "hover on a parameter is the parameter, though a function or its own method shares its name" {
+  str src = `fun size(str path) num {
+  `  ret 0;
+  `}
+  `compound Box {
+  `  num n;
+  `}
+  `impl Box {
+  `  pub unused(num size) {}
+  `  pub buffer(num buffer) num {
+  `    ret buffer;
+  `  }
+  `}
+  `shape Pusher {
+  `  impulse(num body, num impulse);
+  `}
+  `fun main() {}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///params.fn";
+  doc.path = "params.fn";
+  doc.text = src;
+  doc.version = 1;
+  assert contains(hover(&reads, doc, 7, 17), "num size"), "expected an empty method's parameter, not the function";
+  assert contains(hover(&reads, doc, 8, 17), "num buffer") &&
+    !contains(hover(&reads, doc, 8, 17), "buffer(Box*"), "expected the parameter, not its method";
+  assert contains(hover(&reads, doc, 8, 6), "buffer(Box* self"), "expected the method's own name still the method";
+  assert contains(hover(&reads, doc, 13, 24), "num impulse"), "expected a shape method's parameter, not the method";
+}
+
+test "a shorthand variant passed to a closure or a function pointer reads against its parameter" {
+  str src = `enum Key {
+  `  A,
+  `  B,
+  `}
+  `enum Source {
+  `  Key(Key),
+  `  Pad(num),
+  `}
+  `fun main() {
+  `  Key k = .A;
+  `  let held = fun(Source s) flag {
+  `    ret true;
+  `  };
+  `  fun(Source) flag check = held;
+  `  flag a = held(.Key(k));
+  `  flag b = check(.Pad(2));
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///shorthand.fn";
+  doc.path = "shorthand.fn";
+  doc.text = src;
+  doc.version = 1;
+  assert contains(hover(&reads, doc, 14, 17), "Key(Key) = 0"), "expected the variant, not the enum it shares a name with";
+  assert contains(hover(&reads, doc, 15, 18), "Pad(num) = 1"), "expected the variant through a function pointer";
+  assert contains(hover(&reads, doc, 5, 6), "enum Key"), "expected a variant's payload type to be the type";
+}
+
+test "hover follows indexes into generic arrays, function casts, literal receivers and loop variables" {
+  str src = `use std.vec;
+  `use std.option;
+  `compound Graph {
+  `  Vec<num>[2] timed;
+  `}
+  `compound Point {
+  `  num x;
+  `}
+  `impl Point {
+  `  pub moved() Point {
+  `    ret Point{x = self.x + 1};
+  `  }
+  `}
+  `enum Look {
+  `  Sea,
+  `  Sky,
+  `}
+  `impl Look {
+  `  pub shade() num {
+  `    ret 0;
+  `  }
+  `}
+  `fun origin() Point {
+  `  ret Point{x = 0};
+  `}
+  `fun wrap() Option<Vec<Point>> {
+  `  ret .None;
+  `}
+  `fun main() {
+  `  Graph g;
+  `  g.timed[0].init(16);
+  `  raw* p = nil;
+  `  let f = p as fun(num) num;
+  `  num m = Point{x = 1} .moved().x;
+  `  Point a = origin();
+  `  for q : [&a] {
+  `    num n = q.x;
+  `  }
+  `  for o : [origin()] {
+  `    num e = o.x;
+  `  }
+  `  for look : [Look.Sea, Look.Sky] {
+  `    num s = look.shade();
+  `  }
+  `  let maybe = wrap();
+  `  for w : maybe.unwrap() {
+  `    num t = w.x;
+  `  }
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///chains.fn";
+  doc.path = "chains.fn";
+  doc.text = src;
+  doc.version = 1;
+  assert contains(hover(&reads, doc, 30, 13), "Initializes the vector"), "expected a method on an element of an array of a generic type";
+  assert contains(hover(&reads, doc, 32, 6), "fun(num) num f"), "expected a let cast to a function type to keep the whole type";
+  assert contains(hover(&reads, doc, 33, 24), "moved(Point* self) Point"), "expected a method on a compound literal";
+  assert contains(hover(&reads, doc, 36, 12), "Point"), "expected a loop over addresses to walk what they point at";
+  assert contains(hover(&reads, doc, 39, 12), "Point o"), "expected a loop over calls to walk what they return";
+  assert contains(hover(&reads, doc, 42, 17), "shade(Look* self)"), "expected a loop over enum variants to walk the enum";
+  assert contains(hover(&reads, doc, 46, 12), "Point w"), "expected a loop over a generic call to keep its type arguments";
+}
+
+// The semantic token type at 0-based `line`/`col` in an encoded semantic
+// tokens result, or -1 when no token starts there.
+fun _semantic_kind_at(str out, num line, num col) num {
+  num start = index_of_str(out, "[") + 1;
+  num end = last_index_of_char(out, ']');
+  Vec<str> parts = split(substr(out, start, end - start), ',');
+  defer parts.free();
+  num at_line = 0;
+  num at_col = 0;
+  num i = 0;
+  for i + 4 < parts.len {
+    num dl = parse_int(parts.get(i));
+    num dc = parse_int(parts.get(i + 1));
+    if dl > 0 {
+      at_line += dl;
+      at_col = dc;
+    } else {
+      at_col += dc;
+    }
+    if at_line == line && at_col == col {
+      ret parse_int(parts.get(i + 3));
+    }
+    i += 5;
+  }
+  ret -1;
+}
+
+test "semantic tokens read a loop condition, a field being set, a local named like a type and a function used as a value" {
+  str src = `compound tm {
+  `  num sec;
+  `}
+  `compound Copy {
+  `  num size;
+  `}
+  `fun size(str path) num {
+  `  ret 0;
+  `}
+  `fun by_x(num a, num b) num {
+  `  ret a - b;
+  `}
+  `fun main() {
+  `  num count = 0;
+  `  for count < 3 {
+  `    count += 1;
+  `  }
+  `  num tm = 0;
+  `  num* there = &tm;
+  `  Copy c = Copy{size = 4};
+  `  fun(num, num) num pick = by_x;
+  `}`;
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.uri = "file:///semvalues.fn";
+  doc.path = "semvalues.fn";
+  doc.text = src;
+  doc.version = 1;
+  str out = semantic_tokens(&reads, doc);
+  // Kinds: 5 function, 6 variable, 7 type.
+  assert _semantic_kind_at(out, 14, 6) == 6, "expected a loop condition's local a variable, not a generic call";
+  assert _semantic_kind_at(out, 19, 16) == 6, "expected a field set in a literal a variable, not the function it shares a name with";
+  assert _semantic_kind_at(out, 18, 16) == 6, "expected an address-of operand a variable, though a type shares its name";
+  assert _semantic_kind_at(out, 20, 27) == 5, "expected a function used as a value a function";
+}

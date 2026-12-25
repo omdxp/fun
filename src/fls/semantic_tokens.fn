@@ -69,11 +69,30 @@ pub fun semantic_tokens(AnalysisCache* cache, Document doc) str {
   Map<str, flag> type_names;
   type_names.init(16);
   defer type_names.free();
+  // Every top-level function, so one named without a call (`sort_by(by_x)`)
+  // can still read as a function once it resolves to one.
+  Map<str, flag> function_names;
+  function_names.init(64);
+  defer function_names.free();
   if read.parsed {
     _collect_const_names(&read.program.nodes, &const_names);
     _collect_type_names(&read.program.nodes, &type_names);
     _collect_type_names(&read.program.entry_nodes, &type_names);
+    for fn_node : read.program.nodes {
+      fit fn_node.kind {
+        .Function(f) -> { function_names.put(f.name, true); }
+        _ -> {}
+      }
+    }
   }
+  NameKinds names = NameKinds{
+    consts = &const_names,
+    types = &type_names,
+    functions = &function_names,
+    program = &read.program.nodes,
+    path = doc.path,
+    parsed = read.parsed
+  };
 
   // Every enum variant's own declaration-site name token (`Circle` in
   // `enum Shape { Circle(num), ... }`) - not the payload types inside
@@ -101,7 +120,7 @@ pub fun semantic_tokens(AnalysisCache* cache, Document doc) str {
     if length <= 0 {
       continue;
     }
-    num ttype = _token_type_of(&tokens, idx, t, &const_names, &type_names, &variant_decl);
+    num ttype = _token_type_of(&tokens, idx, t, &names, &variant_decl);
     if ttype < 0 {
       continue;
     }
@@ -168,6 +187,17 @@ fun _collect_const_names(Vec<Node>* nodes, Map<str, flag>* out) {
       _ -> {}
     }
   }
+}
+
+// What the program declares, which an identifier's highlight is read
+// against.
+compound NameKinds {
+  Map<str, flag>* consts;
+  Map<str, flag>* types;
+  Map<str, flag>* functions;
+  Vec<Node>* program;
+  str path;
+  flag parsed;
 }
 
 // Every compound, union, enum, shape and alias declared in `nodes`.
@@ -254,10 +284,7 @@ fun _token_type_of(
   Vec<Token>* tokens,
   num idx,
   Token t,
-  Map<str,
-  flag>* const_names,
-  Map<str,
-  flag>* type_names,
+  NameKinds* names,
   Vec<flag>* variant_decl
 ) num {
   fit t.type {
@@ -283,7 +310,7 @@ fun _token_type_of(
       if is_union_head_token(tokens, idx) || is_align_prefix_token(tokens, idx) {
         ret TokenKind.Keyword;
       }
-      ret _identifier_token_type(tokens, idx, t, const_names, type_names, variant_decl);
+      ret _identifier_token_type(tokens, idx, t, names, variant_decl);
     }
     _ -> { ret -1; }
   }
@@ -382,10 +409,7 @@ fun _identifier_token_type(
   Vec<Token>* tokens,
   num idx,
   Token t,
-  Map<str,
-  flag>* const_names,
-  Map<str,
-  flag>* type_names,
+  NameKinds* names,
   Vec<flag>* variant_decl
 ) num {
   let prev = token_before(tokens, idx);
@@ -399,7 +423,7 @@ fun _identifier_token_type(
   str word = token_word(t);
   flag after_dot = prev.is_some() && token_is_operator(prev.unwrap(), ".");
   if after_dot && looks_like_type_name(word) &&
-    _dot_reaches_type(tokens, prev.unwrap(), type_names) {
+    _dot_reaches_type(tokens, prev.unwrap(), names.types) {
     ret TokenKind.EnumMember;
   }
 
@@ -445,10 +469,20 @@ fun _identifier_token_type(
     ret TokenKind.Variable;
   }
 
-  if const_names.at(word).is_some() {
+  // A function named without a call, as a value, once it resolves to the
+  // function rather than a local of the same name.
+  flag assigned = next.is_some() && token_is_operator(next.unwrap(), "=");
+  if names.parsed && !assigned && names.functions.at(word).is_some() {
+    let d = lookup(tokens, names.program, word, names.path, t.pos.line);
+    if d.is_some() && d.unwrap().kind == .Function {
+      ret TokenKind.Function;
+    }
+  }
+  if names.consts.at(word).is_some() {
     ret TokenKind.Variable;
   }
-  if type_names.at(word).is_some() {
+  // A type never follows `&`, so a local named like one (`&tm`) is a value.
+  if names.types.at(word).is_some() && !(prev.is_some() && token_is_operator(prev.unwrap(), "&")) {
     ret TokenKind.Type;
   }
   if keyword_is_datatype(word) || looks_like_type_name(word) {

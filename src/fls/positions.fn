@@ -121,6 +121,23 @@ pub fun span_of_pos(Pos p, num name_length, str text) Span {
 // state of their own (fls's own semantic highlighting and inlay
 // hints), kept in lockstep with it: a `>>` closes two levels at once,
 // the same lexer convention `Vec<Vec<num>>` relies on.
+// Whether `t` can stand inside a call's explicit type arguments: names,
+// sizes, and the punctuation of pointer, array, generic and function types.
+fun _can_be_in_type_args(Token t) flag {
+  fit t.type {
+    .Identifier -> { ret true; }
+    .Keyword -> { ret true; }
+    .Number -> { ret true; }
+    _ -> {}
+  }
+  for mark : ["<", ">", ">>", ",", "*", "(", "[", "."] {
+    if token_is_operator(t, mark) {
+      ret true;
+    }
+  }
+  ret token_is_symbol(t, ')') || token_is_symbol(t, ']');
+}
+
 pub fun skip_generic_args_tokens(Vec<Token>* tokens, num idx) num {
   let first = token_after(tokens, idx);
   if first.is_none() || !token_is_operator(first.unwrap(), "<") {
@@ -135,6 +152,10 @@ pub fun skip_generic_args_tokens(Vec<Token>* tokens, num idx) num {
     }
     let tok = tok_opt.unwrap();
     num tok_idx = index_of_token(tokens, tok);
+    if !_can_be_in_type_args(tok) {
+      // A comparison (`for i < n {`), not type arguments.
+      ret idx;
+    }
     if token_is_operator(tok, "<") {
       depth = depth + 1;
       cur = tok_idx + 1;

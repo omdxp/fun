@@ -632,6 +632,22 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
       // expected, so it never resolves as a declared symbol and would
       // otherwise fall straight through to NO_HOVER like any other
       // undeclared name.
+      // The fixed-width floats and the discard are identifiers too, with
+      // nothing declaring them.
+      str float_doc = _float_type_doc(token_word(t));
+      if !equals(float_doc, "") {
+        ret _hover_result(float_doc, span_of(t, doc.text));
+      }
+      if equals(token_word(t), "_") {
+        ret _hover_result(
+          _doc(
+            `_ = value;
+            `_ -> { ... }`,
+            `Discards a value nothing needs, such as a call's result. As a fit arm, matches whatever no other arm does.`
+          ),
+          span_of(t, doc.text)
+        );
+      }
       let dynamic_int = parse_dynamic_int_datatype(token_word(t));
       if dynamic_int.is_some() {
         DynamicIntType dit = dynamic_int.unwrap();
@@ -670,6 +686,14 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
       );
       if !equals(alias_target, "") {
         ret _import_hover_result(alias_target, span_of(t, doc.text));
+      }
+    }
+    // `len` of an array is built into the language, so it resolves to
+    // nothing unless a string `len` is in scope.
+    if equals(token_word(t), "len") {
+      let len_decl = _builtins_doc_declaration(cache, doc.path, "len");
+      if len_decl.is_some() {
+        ret _builtins_doc_hover(len_decl.unwrap(), span_of(t, doc.text));
       }
     }
     // A bare generic type-parameter name (`T`) is never a real declared
@@ -1567,8 +1591,24 @@ pub fun resolve_at(
     }
   }
 
+  let declared_param = parameter_declared_at(&program.nodes, doc.path, t);
+  if declared_param.is_some() {
+    ret declared_param;
+  }
   let declared_field = lookup_field_at(&program.nodes, doc.path, source_line, name);
   if declared_field.is_some() {
+    // In a variant's payload (`Key(Key),`) the name is the payload's type,
+    // even where the variant shares it.
+    let before_name = token_before(tokens, index_of_token(tokens, t));
+    flag in_payload = before_name.is_some() &&
+      (token_is_operator(before_name.unwrap(), "(") ||
+      token_is_operator(before_name.unwrap(), ","));
+    if declared_field.unwrap().kind == .Variant && in_payload {
+      let payload_type = lookup_top_level(&program.nodes, name);
+      if payload_type.is_some() {
+        ret payload_type;
+      }
+    }
     ret declared_field;
   }
 
@@ -1668,6 +1708,16 @@ fun _preceded_by_dot(Vec<Token>* tokens, Token t) flag {
   // argument `!?` needs its own explicit check here, same as `?`/`!`.
   if token_is_symbol(bd, ')') || token_is_symbol(bd, ']') {
     ret true;
+  }
+  // A compound literal's closing brace: `Quat{v = x}.normalize()`.
+  if token_is_symbol(bd, '}') {
+    let lbrace = _matching_lbrace(tokens, index_of_token(tokens, bd));
+    if lbrace.is_some() {
+      let literal_type = token_before(tokens, lbrace.unwrap());
+      if literal_type.is_some() && literal_type.unwrap().type == .Identifier {
+        ret true;
+      }
+    }
   }
   // A propagation's `?` or `!` is written right against the dot it chains
   // into; a ternary's `?` before a shorthand (`ok ? .Box : .Prop`) isn't.
@@ -2114,6 +2164,29 @@ fun _call_arg_expected_type(
     signature = method.unwrap().detail;
     is_method = true;
   } else {
+    // A closure or function pointer held in a local or a parameter is
+    // called the same way, and its type names its parameters' types.
+    let local = lookup(tokens, program, callee_name, file, line);
+    if local.is_some() {
+      str value_type = local.unwrap().detail;
+      if detail_is_unresolved_let_infer(value_type) {
+        // A `let` names its type only through what it was given.
+        Declaration ld = local.unwrap();
+        let name_tok = token_at(tokens, ld.pos.line - 1, ld.pos.col - 1);
+        if name_tok.is_some() {
+          value_type = infer_let_local_type(
+            tokens,
+            index_of_token(tokens, name_tok.unwrap()),
+            program,
+            file,
+            ld.pos.line
+          );
+        }
+      }
+      if starts_with(value_type, "fun(") || starts_with(value_type, "closure(") {
+        ret _function_value_param_type(value_type, arg_index);
+      }
+    }
     let f = lookup_top_level(program, callee_name);
     if f.is_none() {
       ret "";
@@ -2132,6 +2205,58 @@ fun _call_arg_expected_type(
     ret "";
   }
   ret _param_type_from_piece(params.get(arg_index));
+}
+
+// A parameter written as a type alone (`Source`) or with its name
+// (`Source s`), as its type.
+fun _type_of_piece(str piece) str {
+  str t = trim(piece);
+  num depth = 0;
+  num i = 0;
+  for i < len(t) {
+    chr c = t[i];
+    if c == '<' || c == '(' || c == '[' {
+      depth += 1;
+    } elif c == '>' || c == ')' || c == ']' {
+      depth -= 1;
+    } elif c == ' ' && depth == 0 {
+      ret _param_type_from_piece(t);
+    }
+    i += 1;
+  }
+  ret t;
+}
+
+// The type of parameter `index` of the function value type written first
+// in `detail` (`fun(Source, num) flag held`), or "".
+fun _function_value_param_type(str detail, num index) str {
+  num open = index_of_char(detail, '(');
+  if open < 0 {
+    ret "";
+  }
+  num depth = 0;
+  num piece_start = open + 1;
+  num piece = 0;
+  num i = open;
+  for i < len(detail) {
+    chr c = detail[i];
+    if c == '(' || c == '<' || c == '[' {
+      depth += 1;
+    } elif c == ')' || c == '>' || c == ']' {
+      depth -= 1;
+      if depth == 0 {
+        ret piece == index ? _type_of_piece(substr(detail, piece_start, i - piece_start)) : "";
+      }
+    } elif c == ',' && depth == 1 {
+      if piece == index {
+        ret _type_of_piece(substr(detail, piece_start, i - piece_start));
+      }
+      piece += 1;
+      piece_start = i + 1;
+    }
+    i += 1;
+  }
+  ret "";
 }
 
 // `detail` with a const's own value shown the way the source writes it
@@ -2349,7 +2474,18 @@ fun _import_hover_result(str target, Span s) str {
 // available without an import, the same way a keyword is.
 fun _is_builtins_doc_name(str w) flag {
   ret equals(w, "sizeof") || equals(w, "nil") || equals(w, "true") || equals(w, "false") ||
-    equals(w, "panic") || is_embed_builtin(w);
+    equals(w, "panic") || equals(w, "len") || is_embed_builtin(w);
+}
+
+// Hover text for a fixed-width float type, or "" for any other word.
+fun _float_type_doc(str w) str {
+  if equals(w, "f32") {
+    ret _doc(`f32 x;`, `A 32-bit floating-point number.`);
+  }
+  if equals(w, "f64") {
+    ret _doc(`f64 x;`, `A 64-bit floating-point number.`);
+  }
+  ret "";
 }
 
 // `word`'s own real declaration in whichever file `import_path` names,
