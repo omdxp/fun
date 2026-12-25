@@ -30,6 +30,10 @@ pub fun embed(str path) u8[];
 // literal, relative to the source file that names it.
 pub fun embed_str(str path) str;
 
+// How many elements a fixed-size array holds, resolved at compile time,
+// or how many bytes a string holds before its terminator.
+pub fun len(raw* array_or_string) num;
+
 // The null pointer value. Valid wherever a pointer type is expected.
 pub const raw* nil = 0;
 
