@@ -4816,6 +4816,45 @@ test "len gives an array's size, and refuses an array with none" {
   ), "expected an unsized array parameter refused";
 }
 
+test "a for walks an array of known size, and refuses one with none" {
+  str src = `use std.c.io;
+  `fun total(num[3] a) num {
+  `  num t = 0;
+  `  for x : a {
+  `    t += x;
+  `  }
+  `  ret t;
+  `}
+  `fun main() num {
+  `  num[3] lit = [1, 2, 3];
+  `  num[] bare = [10, 20];
+  `  num more = 0;
+  `  for y : bare {
+  `    more += y;
+  `  }
+  `  for z : [100, 200] {
+  `    more += z;
+  `  }
+  `  printf("walked %lld %lld\n", total(lit), more);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "for_over_arrays", "a for walks an array of known size");
+  assert contains(out, "walked 6 330"), "expected every element of each array walked";
+  assert contains(
+    _embed_error(
+      `fun walk(str[] names) num {
+      `  num n = 0;
+      `  for name : names {
+      `    n += 1;
+      `  }
+      `  ret n;
+      `}`,
+      "for_unsized"
+    ),
+    "a 'for' can't walk an array parameter of no size"
+  ), "expected a for over an array parameter of no size refused";
+}
+
 test "align(N) goes before a constant as it does a variable" {
   str src = `align(64) const u8[4] TABLE = [1, 2, 3, 4];
   `pub align(16) const u8[2] SHARED = [5, 6];

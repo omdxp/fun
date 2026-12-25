@@ -1531,6 +1531,8 @@ compound Checker {
   // local is already in scope inside its own initializer.
   str declaring_local;
   flag failed;
+  // The array parameters of no size of the function being checked.
+  Vec<str> open_array_params;
   TypeError error;
 }
 
@@ -6165,6 +6167,17 @@ impl Checker {
         // of pointers to vectors yields the pointers, not their items.
         Option<CheckedType> elem_opt = .None;
         flag walks_array = iterable_type.is_array;
+        flag open_param = false;
+        fit it.iterable.kind {
+          .Identifier(walked) -> { open_param = self.open_array_params.contains(walked); }
+          _ -> {}
+        }
+        if walks_array && open_param {
+          self.fail(
+            "a 'for' can't walk an array parameter of no size, its length isn't passed: give it one in brackets, or take a Vec",
+            stmt
+          );
+        }
         if walks_array {
           elem_opt = .Some(_array_element(iterable_type));
         } else {
@@ -7597,9 +7610,30 @@ impl Checker {
       );
     }
     self.check_signature_types(f);
+    // The function's array parameters of no size: each reaches it as a
+    // pointer, how many it holds not passed along.
+    Vec<str> previous_open = self.open_array_params;
+    Vec<str> open;
+    open.init(2);
+    for a : f.args {
+      fit a.kind {
+        .Variable(v) -> {
+          CheckedType at = checked_from_dtype(v.var_type);
+          if at.is_array && at.pointer_depth == 0 &&
+            (at.array_sizes.len == 0 || at.array_sizes.get(0) < 0) {
+            open.push(v.name);
+          }
+          _free_checked_type_contents(&at);
+        }
+        _ -> {}
+      }
+    }
+    self.open_array_params = open;
     if !self.failed {
       self.check_statement(f.body, &env);
     }
+    self.open_array_params.free();
+    self.open_array_params = previous_open;
     // The rtype just built above (owned outright, not an alias of
     // `previous`) is done being checked against now - freed before
     // it's overwritten, or every typed function body leaks its own
