@@ -1,0 +1,1017 @@
+// Splits one generated C file into a header and several files that each
+// define a share of its functions and globals, so a C compiler can build
+// them at once. Every function and global is still defined exactly once:
+// the header declares them all, keeps every type, macro and inline
+// function in its original order, and each part includes it. Anything the
+// splitter can't place with certainty makes it decline, and the file is
+// built whole.
+
+use std.string;
+use std.vec;
+use std.option;
+use std.map;
+use std.result;
+use std.ctype;
+use std.range;
+use std.io;
+use std.c.mem;
+
+// What a top-level piece of a C file is.
+enum PieceKind {
+  // `#if`, `#ifdef` or `#ifndef`, which opens a conditional group.
+  CondOpen,
+  // `#elif` or `#else`, which continues one.
+  CondNext,
+  // `#endif`.
+  CondClose,
+  // Any other directive.
+  Directive,
+  // A function with its body, inline ones excepted.
+  Function,
+  // A file-scope variable, with or without an initializer.
+  Variable,
+  // A function's prototype.
+  Prototype,
+  // Anything else: types, inline functions, comments and blank space.
+  Other,
+}
+
+compound Piece {
+  PieceKind kind;
+  str text;
+}
+
+// A generated C file split for building in parts: the header every part
+// includes, and the parts themselves.
+pub compound CSplit {
+  str header;
+  Vec<str> parts;
+}
+
+compound Scanner {
+  str src;
+  num n;
+  num i;
+  Vec<Piece> pieces;
+  flag failed;
+  str why;
+}
+
+fun _is_ident_char(chr c) flag {
+  ret is_alnum(c) || c == '_';
+}
+
+impl Scanner {
+  // Skips a string or character literal starting at `self.i`.
+  skip_literal() {
+    chr quote = self.src[self.i];
+    self.i += 1;
+    for self.i < self.n {
+      chr c = self.src[self.i];
+      if c == '\\' {
+        self.i += 2;
+        continue;
+      }
+      self.i += 1;
+      if c == quote || c == '\n' {
+        ret;
+      }
+    }
+  }
+
+  // Skips a comment starting at `self.i`, if one starts there; whether it
+  // did.
+  skip_comment() flag {
+    if self.i + 1 >= self.n || self.src[self.i] != '/' {
+      ret false;
+    }
+    chr next = self.src[self.i + 1];
+    if next == '/' {
+      for self.i < self.n && self.src[self.i] != '\n' {
+        self.i += 1;
+      }
+      ret true;
+    }
+    if next == '*' {
+      self.i += 2;
+      for self.i + 1 < self.n && !(self.src[self.i] == '*' && self.src[self.i + 1] == '/') {
+        self.i += 1;
+      }
+      self.i += 2;
+      if self.i > self.n {
+        self.i = self.n;
+      }
+      ret true;
+    }
+    ret false;
+  }
+
+  // Whether `self.i` is the first non-blank character of its line.
+  at_line_start() flag {
+    num j = self.i - 1;
+    for j >= 0 {
+      chr c = self.src[j];
+      if c == '\n' {
+        ret true;
+      }
+      if c != ' ' && c != '\t' && c != '\r' {
+        ret false;
+      }
+      j -= 1;
+    }
+    ret true;
+  }
+
+  // Reads a directive from `self.i` to the end of its line, following
+  // continuations and comments that run past it.
+  read_directive() str {
+    num start = self.i;
+    for self.i < self.n {
+      chr c = self.src[self.i];
+      if c == '\\' && self.i + 1 < self.n {
+        self.i += 2;
+        continue;
+      }
+      if c == '/' && self.skip_comment() {
+        continue;
+      }
+      if c == '\n' {
+        self.i += 1;
+        break;
+      }
+      self.i += 1;
+    }
+    ret substr(self.src, start, self.i - start);
+  }
+
+  // Reads one item from `self.i`: a declaration ending in `;`, or a
+  // function ending in its body's `}`.
+  read_item() {
+    num start = self.i;
+    num paren = 0;
+    num brace = 0;
+    // Where the body of a function starts, once one does.
+    flag function = false;
+    flag saw_assign = false;
+    num last_code = -1;
+    for self.i < self.n {
+      chr c = self.src[self.i];
+      if c == '"' || c == '\'' {
+        self.skip_literal();
+        last_code = self.i - 1;
+        continue;
+      }
+      if c == '/' && self.skip_comment() {
+        continue;
+      }
+      if c == '#' && self.at_line_start() {
+        if paren == 0 && brace == 0 {
+          // A directive in the middle of a declaration.
+          self.failed = true;
+          self.why = format("a directive inside a declaration at byte {num}", self.i);
+          ret;
+        }
+        _ = self.read_directive();
+        continue;
+      }
+      if c == '(' {
+        paren += 1;
+      } elif c == ')' {
+        paren -= 1;
+      } elif c == '=' && paren == 0 && brace == 0 {
+        saw_assign = true;
+      } elif c == '{' {
+        if paren == 0 && brace == 0 && !saw_assign && last_code >= 0 && self.src[last_code] == ')' {
+          function = true;
+        }
+        brace += 1;
+      } elif c == '}' {
+        brace -= 1;
+        if brace == 0 && paren == 0 && function {
+          self.i += 1;
+          str text = substr(self.src, start, self.i - start);
+          self.pieces.push(Piece{kind = _function_kind(text), text = text});
+          ret;
+        }
+      } elif c == ';' && paren == 0 && brace == 0 {
+        self.i += 1;
+        str text = substr(self.src, start, self.i - start);
+        self.pieces.push(Piece{kind = _declaration_kind(text), text = text});
+        ret;
+      }
+      if !is_space(c) {
+        last_code = self.i;
+      }
+      self.i += 1;
+    }
+    // The file ended in the middle of an item.
+    self.failed = true;
+    self.why = "the file ends inside a declaration";
+  }
+
+  scan() {
+    num blank_start = self.i;
+    for self.i < self.n && !self.failed {
+      chr c = self.src[self.i];
+      if is_space(c) {
+        self.i += 1;
+        continue;
+      }
+      if c == '/' && self.skip_comment() {
+        continue;
+      }
+      if self.i > blank_start {
+        self.pieces.push(
+          Piece{kind = .Other, text = substr(self.src, blank_start, self.i - blank_start)}
+        );
+      }
+      if c == '#' {
+        str line = self.read_directive();
+        self.pieces.push(Piece{kind = _directive_kind(line), text = line});
+      } else {
+        self.read_item();
+      }
+      blank_start = self.i;
+    }
+    if !self.failed && self.n > blank_start {
+      self.pieces.push(
+        Piece{kind = .Other, text = substr(self.src, blank_start, self.n - blank_start)}
+      );
+    }
+  }
+}
+
+// The directive's name, the word after its `#`.
+fun _directive_name(str line) str {
+  num i = 0;
+  num n = len(line);
+  for i < n && (line[i] == '#' || line[i] == ' ' || line[i] == '\t') {
+    i += 1;
+  }
+  num start = i;
+  for i < n && _is_ident_char(line[i]) {
+    i += 1;
+  }
+  ret substr(line, start, i - start);
+}
+
+fun _directive_kind(str line) PieceKind {
+  str name = _directive_name(line);
+  defer free(name);
+  if equals(name, "if") || equals(name, "ifdef") || equals(name, "ifndef") {
+    ret .CondOpen;
+  }
+  if equals(name, "elif") || equals(name, "else") || equals(name, "elifdef") ||
+    equals(name, "elifndef") {
+    ret .CondNext;
+  }
+  if equals(name, "endif") {
+    ret .CondClose;
+  }
+  ret .Directive;
+}
+
+// Whether `text` has the whole word `word` before position `end`.
+fun _has_word_before(str text, str word, num end) flag {
+  num w = len(word);
+  num i = 0;
+  for i + w <= end {
+    if (i == 0 || !_is_ident_char(text[i - 1])) &&
+      (i + w >= len(text) || !_is_ident_char(text[i + w])) {
+      num k = 0;
+      for k < w && text[i + k] == word[k] {
+        k += 1;
+      }
+      if k == w {
+        ret true;
+      }
+    }
+    i += 1;
+  }
+  ret false;
+}
+
+// Where the first `ch` outside parentheses, brackets and braces is in
+// `text`, skipping literals and comments, or -1.
+fun _top_level_index(str text, chr ch) num {
+  num depth = 0;
+  num i = 0;
+  num n = len(text);
+  for i < n {
+    chr c = text[i];
+    if c == '"' || c == '\'' {
+      i += 1;
+      for i < n && text[i] != c {
+        if text[i] == '\\' {
+          i += 1;
+        }
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if c == '/' && i + 1 < n && text[i + 1] == '*' {
+      i += 2;
+      for i + 1 < n && !(text[i] == '*' && text[i + 1] == '/') {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if c == '/' && i + 1 < n && text[i + 1] == '/' {
+      for i < n && text[i] != '\n' {
+        i += 1;
+      }
+      continue;
+    }
+    if depth == 0 && c == ch {
+      ret i;
+    }
+    if c == '(' || c == '[' || c == '{' {
+      depth += 1;
+    } elif c == ')' || c == ']' || c == '}' {
+      depth -= 1;
+    }
+    i += 1;
+  }
+  ret -1;
+}
+
+// The first word of `text`, past blank space and comments.
+fun _first_word(str text) str {
+  num i = 0;
+  num n = len(text);
+  for i < n {
+    if is_space(text[i]) {
+      i += 1;
+    } elif text[i] == '/' && i + 1 < n && text[i + 1] == '*' {
+      i += 2;
+      for i + 1 < n && !(text[i] == '*' && text[i + 1] == '/') {
+        i += 1;
+      }
+      i += 2;
+    } elif text[i] == '/' && i + 1 < n && text[i + 1] == '/' {
+      for i < n && text[i] != '\n' {
+        i += 1;
+      }
+    } else {
+      break;
+    }
+  }
+  num start = i;
+  for i < n && _is_ident_char(text[i]) {
+    i += 1;
+  }
+  ret substr(text, start, i - start);
+}
+
+// A function with a body is inline when its specifiers say so, and then
+// stays in the header for every part to see.
+fun _function_kind(str text) PieceKind {
+  num body = _top_level_index(text, '{');
+  if _has_word_before(text, "inline", body) || _has_word_before(text, "__inline", body) ||
+    _has_word_before(text, "__forceinline", body) {
+    ret .Other;
+  }
+  ret .Function;
+}
+
+// What a declaration ending in `;` declares.
+fun _declaration_kind(str text) PieceKind {
+  str first = _first_word(text);
+  defer free(first);
+  if equals(first, "typedef") || equals(first, "extern") || equals(first, "_Static_assert") ||
+    equals(first, "static_assert") {
+    ret .Other;
+  }
+  num assign = _top_level_index(text, '=');
+  if assign >= 0 {
+    ret .Variable;
+  }
+  if _top_level_index(text, '{') >= 0 {
+    // A struct, union or enum's definition.
+    ret .Other;
+  }
+  if equals(first, "struct") || equals(first, "union") || equals(first, "enum") {
+    // `struct Name;` declares the type; `struct Name x;` a variable.
+    num words = 0;
+    num i = 0;
+    num n = len(text);
+    for i < n {
+      if _is_ident_char(text[i]) && (i == 0 || !_is_ident_char(text[i - 1])) {
+        words += 1;
+      }
+      i += 1;
+    }
+    if words <= 2 {
+      ret .Other;
+    }
+  }
+  num open = _top_level_index(text, '(');
+  for open >= 0 {
+    num j = open + 1;
+    for j < len(text) && is_space(text[j]) {
+      j += 1;
+    }
+    if j < len(text) && (text[j] == '*' || text[j] == '^') {
+      // A pointer to a function.
+      ret .Variable;
+    }
+    num k = open - 1;
+    for k >= 0 && is_space(text[k]) {
+      k -= 1;
+    }
+    num end = k + 1;
+    for k >= 0 && _is_ident_char(text[k]) {
+      k -= 1;
+    }
+    str before = substr(text, k + 1, end - (k + 1));
+    flag attribute = equals(before, "__declspec") || equals(before, "__attribute__") ||
+      equals(before, "__attribute") || equals(before, "_Alignas") || equals(before, "alignas");
+    flag named = len(before) > 0;
+    free(before);
+    if !attribute {
+      if named {
+        ret .Prototype;
+      }
+      ret .Variable;
+    }
+    // Past the attribute's own parentheses, to the next.
+    num depth = 0;
+    num m = open;
+    for m < len(text) {
+      if text[m] == '(' {
+        depth += 1;
+      } elif text[m] == ')' {
+        depth -= 1;
+        if depth == 0 {
+          break;
+        }
+      }
+      m += 1;
+    }
+    str rest = substr(text, m + 1, len(text) - (m + 1));
+    num next = _top_level_index(rest, '(');
+    free(rest);
+    open = next < 0 ? -1 : m + 1 + next;
+  }
+  ret .Variable;
+}
+
+// `text` without the whole word `static` anywhere before `end`, so what it
+// declares can be reached from every part.
+fun _without_static(str text, num end) str {
+  StringBuilder b = string_builder_init(len(text));
+  num i = 0;
+  num n = len(text);
+  for i < n {
+    if i < end && i + 6 <= n && (i == 0 || !_is_ident_char(text[i - 1])) &&
+      (i + 6 == n || !_is_ident_char(text[i + 6])) && text[i] == 's' && text[i + 1] == 't' &&
+      text[i + 2] == 'a' && text[i + 3] == 't' && text[i + 4] == 'i' && text[i + 5] == 'c' {
+      i += 6;
+      for i < n && (text[i] == ' ' || text[i] == '\t') {
+        i += 1;
+      }
+      continue;
+    }
+    b.append_char(text[i]);
+    i += 1;
+  }
+  ret b.build();
+}
+
+// A function's prototype, from its definition.
+fun _prototype_of(str def) str {
+  num body = _top_level_index(def, '{');
+  str head = substr(def, 0, body);
+  str plain = _without_static(head, len(head));
+  free(head);
+  str out = format("{str};\n", trim_right(plain));
+  free(plain);
+  ret out;
+}
+
+// How many bytes a string literal initializer fills, its terminator
+// included, counting adjacent literals as one; -1 when `t` isn't one.
+fun _string_initializer_size(str t) num {
+  num n = len(t);
+  num i = 0;
+  num bytes = 0;
+  flag any = false;
+  for i < n {
+    if is_space(t[i]) {
+      i += 1;
+      continue;
+    }
+    if t[i] != '"' {
+      ret -1;
+    }
+    any = true;
+    i += 1;
+    for i < n && t[i] != '"' {
+      if t[i] == '\\' && i + 1 < n {
+        i += 1;
+        if t[i] == 'x' {
+          i += 1;
+          for i < n && is_xdigit(t[i]) {
+            i += 1;
+          }
+        } elif t[i] >= '0' && t[i] <= '7' {
+          num digits = 0;
+          for i < n && digits < 3 && t[i] >= '0' && t[i] <= '7' {
+            i += 1;
+            digits += 1;
+          }
+        } else {
+          i += 1;
+        }
+      } else {
+        i += 1;
+      }
+      bytes += 1;
+    }
+    i += 1;
+  }
+  ret any ? bytes + 1 : -1;
+}
+
+// How many elements an initializer holds, braced or a string, or -1.
+fun _initializer_count(str init) num {
+  str t = trim(init);
+  num n = len(t);
+  if n > 0 && t[0] == '"' {
+    ret _string_initializer_size(t);
+  }
+  if n < 2 || t[0] != '{' {
+    ret -1;
+  }
+  num depth = 0;
+  num count = 0;
+  flag any = false;
+  num i = 0;
+  for i < n {
+    chr c = t[i];
+    if c == '"' || c == '\'' {
+      i += 1;
+      for i < n && t[i] != c {
+        if t[i] == '\\' {
+          i += 1;
+        }
+        i += 1;
+      }
+      if depth == 1 {
+        any = true;
+      }
+      i += 1;
+      continue;
+    }
+    if c == '{' || c == '(' || c == '[' {
+      depth += 1;
+      if depth > 1 {
+        any = true;
+      }
+    } elif c == '}' || c == ')' || c == ']' {
+      depth -= 1;
+      if depth == 0 {
+        break;
+      }
+    } elif c == ',' && depth == 1 {
+      if any {
+        count += 1;
+      }
+      any = false;
+    } elif depth == 1 && !is_space(c) {
+      any = true;
+    }
+    i += 1;
+  }
+  if any {
+    count += 1;
+  }
+  ret count;
+}
+
+// The `extern` declaration of a file-scope variable, or None when its
+// type can't be written without its initializer.
+fun _extern_of(str def) Option<str> {
+  num assign = _top_level_index(def, '=');
+  num end = assign >= 0 ? assign : _top_level_index(def, ';');
+  if end < 0 || _top_level_index(substr(def, 0, end), ',') >= 0 {
+    ret .None;
+  }
+  str decl = trim_right(substr(def, 0, end));
+  str plain = _without_static(decl, len(decl));
+  num open = index_of_str(plain, "[]");
+  if open >= 0 {
+    if assign < 0 {
+      ret .None;
+    }
+    num count = _initializer_count(
+      substr(def, assign + 1, _top_level_index(def, ';') - assign - 1)
+    );
+    if count < 0 {
+      ret .None;
+    }
+    str sized = format(
+      "{str}[{num}]{str}",
+      substr(plain, 0, open),
+      count,
+      substr(plain, open + 2, len(plain) - open - 2)
+    );
+    plain = sized;
+  }
+  ret .Some(format("extern {str};\n", trim(plain)));
+}
+
+// A file-scope variable's definition, reachable from every part.
+fun _definition_of(str def) str {
+  num assign = _top_level_index(def, '=');
+  ret _without_static(def, assign >= 0 ? assign : len(def));
+}
+
+// One thing a part defines, with the text that defines it.
+compound Unit {
+  str text;
+  num weight;
+}
+
+// A part's unit defining `def`. Inside a conditional group, the header
+// marks the definition where it stood and the unit defines it only when
+// that mark is there.
+// The name a `#define` or `#undef` line is about, or "" for any other
+// directive.
+fun _macro_name(str line) str {
+  str name = _directive_name(line);
+  flag is_macro = equals(name, "define") || equals(name, "undef");
+  free(name);
+  if !is_macro {
+    ret "";
+  }
+  num i = 0;
+  num n = len(line);
+  // Past the `#`, the directive's own name, and the blank space after it.
+  for i < n && (line[i] == '#' || line[i] == ' ' || line[i] == '\t') {
+    i += 1;
+  }
+  for i < n && _is_ident_char(line[i]) {
+    i += 1;
+  }
+  for i < n && (line[i] == ' ' || line[i] == '\t') {
+    i += 1;
+  }
+  num start = i;
+  for i < n && _is_ident_char(line[i]) {
+    i += 1;
+  }
+  ret substr(line, start, i - start);
+}
+
+// Where each macro is first and last defined or undefined, by piece.
+compound MacroEvents {
+  Map<str, num> first;
+  Map<str, num> last;
+}
+
+fun _macro_events(Vec<Piece>* pieces) MacroEvents {
+  MacroEvents e;
+  e.first.init(256);
+  e.last.init(256);
+  for k : 0..pieces.len() {
+    Piece p = pieces.get(k);
+    if p.kind != .Directive {
+      continue;
+    }
+    str name = _macro_name(p.text);
+    if len(name) == 0 {
+      continue;
+    }
+    if !e.first.has(name) {
+      e.first.put(name, k);
+    }
+    e.last.put(name, k);
+  }
+  ret e;
+}
+
+// Wraps the definition at piece `at` so macros the header only defines
+// after it can't reach it, as they couldn't where it stood: each such
+// name it uses is pushed, undefined and popped around it. Err when a name
+// it uses was a macro before it too and changes after, which no wrapping
+// can restore.
+fun _shield(str def, num at, MacroEvents* events) Result<str, str> {
+  Vec<str> later;
+  later.init(2);
+  defer later.free();
+  num i = 0;
+  num n = len(def);
+  for i < n {
+    chr c = def[i];
+    if c == '"' || c == '\'' {
+      i += 1;
+      for i < n && def[i] != c {
+        if def[i] == '\\' {
+          i += 1;
+        }
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if c == '/' && i + 1 < n && def[i + 1] == '*' {
+      i += 2;
+      for i + 1 < n && !(def[i] == '*' && def[i + 1] == '/') {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+    if c == '/' && i + 1 < n && def[i + 1] == '/' {
+      for i < n && def[i] != '\n' {
+        i += 1;
+      }
+      continue;
+    }
+    if _is_ident_char(c) && !(c >= '0' && c <= '9') {
+      num start = i;
+      for i < n && _is_ident_char(def[i]) {
+        i += 1;
+      }
+      str word = substr(def, start, i - start);
+      let last = events.last.at(word);
+      if last.is_some() && last.unwrap() > at {
+        if events.first.at(word).unwrap() < at {
+          ret .Err(format("the macro {str} changes after a definition that uses it", word));
+        }
+        flag seen = false;
+        for w : later {
+          if equals(w, word) {
+            seen = true;
+          }
+        }
+        if !seen {
+          later.push(word);
+        }
+      }
+      continue;
+    }
+    i += 1;
+  }
+  if later.len() == 0 {
+    ret .Ok(def);
+  }
+  StringBuilder b = string_builder_init(len(def) + 64 * later.len());
+  for w2 : later {
+    b.append(format("#pragma push_macro(\"{str}\")\n#undef {str}\n", w2, w2));
+  }
+  b.append(def);
+  b.append("\n");
+  for w3 : later {
+    b.append(format("#pragma pop_macro(\"{str}\")\n", w3));
+  }
+  ret .Ok(b.build());
+}
+
+fun _unit(str def, StringBuilder* header, num depth, num* markers) Unit {
+  if depth == 0 {
+    str text = format("{str}\n", def);
+    ret Unit{text = text, weight = len(text)};
+  }
+  *markers += 1;
+  header.append(format("#define __fun_part_def_{num}\n", *markers));
+  str wrapped = format("#ifdef __fun_part_def_{num}\n{str}\n#endif\n", *markers, def);
+  ret Unit{text = wrapped, weight = len(wrapped)};
+}
+
+// The first line of `text`, to name it in a reason.
+fun _first_line(str text) str {
+  str t = trim(text);
+  num nl = index_of_char(t, '\n');
+  ret nl < 0 ? t : substr(t, 0, nl);
+}
+
+// Splits the generated C `src` into a header named `header_name` and up to
+// `max_parts` parts, or why it can't be split with certainty.
+pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
+  Scanner s;
+  s.src = src;
+  s.n = len(src);
+  s.i = 0;
+  s.pieces.init(4096);
+  s.failed = false;
+  s.why = "";
+  s.scan();
+  defer s.pieces.free();
+  if s.failed {
+    ret .Err(s.why);
+  }
+
+  StringBuilder header = string_builder_init(len(src) / 2);
+  Vec<Unit> units;
+  units.init(1024);
+  defer units.free();
+  // How deep in conditional groups the piece is. A definition inside one is
+  // marked in the header where it stood, so the part defining it reads the
+  // conditions as they were there rather than after the whole header.
+  num depth = 0;
+  num markers = 0;
+  MacroEvents events = _macro_events(&s.pieces);
+  num at = -1;
+  for p : s.pieces {
+    at += 1;
+    fit p.kind {
+      .CondOpen -> {
+        depth += 1;
+        header.append(p.text);
+      }
+      .CondNext -> {
+        if depth == 0 {
+          ret .Err("an #elif or #else outside any #if");
+        }
+        header.append(p.text);
+      }
+      .CondClose -> {
+        if depth == 0 {
+          ret .Err("an #endif outside any #if");
+        }
+        depth -= 1;
+        header.append(p.text);
+      }
+      .Function -> {
+        str proto = _prototype_of(p.text);
+        header.append(proto);
+        free(proto);
+        let shielded = _shield(
+          _without_static(p.text, _top_level_index(p.text, '{')),
+          at,
+          &events
+        );
+        if shielded.is_err() {
+          ret .Err(shielded.unwrap_err());
+        }
+        units.push(_unit(shielded.unwrap(), &header, depth, &markers));
+      }
+      .Variable -> {
+        let ext = _extern_of(p.text);
+        if ext.is_none() {
+          ret .Err(
+            format("a variable whose type needs its initializer: {str}", _first_line(p.text))
+          );
+        }
+        header.append(ext.unwrap());
+        let shielded2 = _shield(_definition_of(p.text), at, &events);
+        if shielded2.is_err() {
+          ret .Err(shielded2.unwrap_err());
+        }
+        units.push(_unit(shielded2.unwrap(), &header, depth, &markers));
+      }
+      .Prototype -> {
+        str plain = _without_static(p.text, len(p.text));
+        header.append(plain);
+        free(plain);
+      }
+      _ -> { header.append(p.text); }
+    }
+  }
+  if depth != 0 {
+    ret .Err("an #if without its #endif");
+  }
+
+  num count = max_parts;
+  if count > units.len() {
+    count = units.len();
+  }
+  if count < 2 {
+    ret .Err("too little to split");
+  }
+  // The heaviest units first, each to the lightest part so far.
+  Vec<num> order;
+  order.init(units.len());
+  defer order.free();
+  for u : 0..units.len() {
+    order.push(u);
+  }
+  order.sort_by(fun[&units](num a, num b) num {
+    ret units.get(b).weight - units.get(a).weight;
+  });
+  Vec<StringBuilder> builders;
+  builders.init(count);
+  Vec<num> loads;
+  loads.init(count);
+  defer loads.free();
+  for b : 0..count {
+    StringBuilder part = string_builder_init(len(src) / count);
+    part.append(format("#include \"{str}\"\n", header_name));
+    builders.push(part);
+    loads.push(0);
+  }
+  for u2 : order {
+    num lightest = 0;
+    for k : 1..count {
+      if loads.get(k) < loads.get(lightest) {
+        lightest = k;
+      }
+    }
+    builders.get_ptr(lightest).append(units.get(u2).text);
+    loads.set(lightest, loads.get(lightest) + units.get(u2).weight);
+  }
+  CSplit out;
+  out.header = header.build();
+  out.parts.init(count);
+  for b2 : 0..count {
+    out.parts.push(builders.get_ptr(b2).build());
+  }
+  builders.free();
+  ret .Ok(out);
+}
+
+test "a split declares every definition in the header and defines it in one part" {
+  str src = `#include <stdio.h>
+  `typedef struct Point { int x; int y; } Point;
+  `static int counter = 0;
+  `static const int table[] = {1, 2, 3,};
+  `static char hex[] = "ab\x41";
+  `static void (*hook)(int) = NULL;
+  `static int bump(void);
+  `static inline int twice(int v) { return v * 2; }
+  `static int bump(void) {
+  `  counter += 1;
+  `  return counter;
+  `}
+  `int main(void) {
+  `  printf("%d\n", twice(bump()) + table[2]);
+  `  return 0;
+  `}
+  ``;
+  let split = split_c(src, "prog.h", 2);
+  assert split.is_ok(), "expected the file split";
+  CSplit s = split.unwrap();
+  assert s.parts.len() == 2, "expected two parts";
+  assert contains(s.header, "extern int counter;"), "expected the counter declared";
+  assert contains(s.header, "extern const int table[3];"), "expected the table's size kept";
+  assert contains(s.header, "extern char hex[4];"), "expected the string's size kept";
+  assert contains(s.header, "extern void (*hook)(int);"), "expected the hook declared";
+  assert contains(s.header, "int bump(void);") && !contains(s.header, "static int bump"), "expected bump declared for every part";
+  assert contains(s.header, "static inline int twice"), "expected the inline function kept whole";
+  str both = format("{str}{str}", s.parts.get(0), s.parts.get(1));
+  for def : ["int counter = 0;", "int bump(void) {", "int main(void) {"] {
+    num at = index_of_str(both, def);
+    assert at >= 0, format("expected `{str}` defined", def);
+    assert index_of_str(substr(both, at + 1, len(both) - at - 1), def) < 0, format(
+      "expected `{str}` defined once",
+      def
+    );
+  }
+  assert contains(s.parts.get(0), "#include \"prog.h\""), "expected each part to include the header";
+}
+
+test "a definition in a conditional group is defined where the group allowed it" {
+  str src = `#ifndef GUARD
+  `#define GUARD
+  `static int guarded(void) { return 1; }
+  `#endif
+  `int main(void) { return guarded(); }
+  ``;
+  let split = split_c(src, "g.h", 2);
+  assert split.is_ok(), "expected the file split";
+  CSplit s = split.unwrap();
+  // The header marks the definition inside the group, so a part reading
+  // the header first still defines it, though GUARD is defined by then.
+  assert contains(s.header, "#define __fun_part_def_1"), "expected the definition marked";
+  str both = format("{str}{str}", s.parts.get(0), s.parts.get(1));
+  assert contains(both, "#ifdef __fun_part_def_1"), "expected the definition kept behind its mark";
+  assert !contains(both, "#ifndef GUARD"), "expected the group's own condition left in the header";
+}
+
+test "the splitter declines what it can't place" {
+  assert split_c(
+    "int x = \n#ifdef A\n1\n#else\n2\n#endif\n;\nint main(void) { return x; }\n",
+    "a.h",
+    2
+  ).is_err(), "expected a directive inside a declaration declined";
+  assert split_c("int a, b = 2;\nint main(void) { return b; }\n", "b.h", 2).is_err(), "expected two declarators in one declaration declined";
+  assert split_c("int main(void) { return 0; }\n", "c.h", 2).is_err(), "expected one definition declined";
+}
+
+test "a definition moved into a part can't see macros defined after it" {
+  str src = `int run_real(void);
+  `static int wrap(void) { return run_real() + 1; }
+  `#define run_real wrap
+  `int main(void) { return run_real(); }
+  ``;
+  let split = split_c(src, "w.h", 2);
+  assert split.is_ok(), "expected the file split";
+  CSplit s = split.unwrap();
+  str both = format("{str}{str}", s.parts.get(0), s.parts.get(1));
+  // `wrap` stood before the macro, so its call still names the real one.
+  num at = index_of_str(both, "int wrap(void)");
+  assert at >= 0, "expected wrap defined";
+  str before = substr(both, 0, at);
+  assert contains(before, "#pragma push_macro(\"run_real\")") &&
+    contains(before, "#undef run_real"), "expected wrap shielded from the later macro";
+  assert contains(both, "#pragma pop_macro(\"run_real\")"), "expected the macro restored after it";
+  assert split_c(
+    "#define F 1\nint a(void) { return F; }\n#undef F\nint main(void) { return a(); }\n",
+    "u.h",
+    2
+  ).is_err(), "expected a macro that changes after a use declined";
+}

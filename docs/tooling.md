@@ -638,6 +638,7 @@ and points at `fun upgrade`.
 | `FUN_DEPS_CACHE` | `$HOME/.local/share/fun/deps` | Where fetched `[deps]` checkouts are cached, keyed by repo and resolved commit; shared across every project on the machine. |
 | `FUN_CC` | `cc` (`cl` on Windows) | Overrides the host C compiler used to build the generated C. |
 | `FUN_CC_ARGS` | (none) | Extra space-separated flags appended to every C compiler invocation. `fun build` adds `-O2` (`/O2` for MSVC) itself unless `-g` is given or these flags already set an optimization level, so `FUN_CC_ARGS=-O0` gives an unoptimized build. `fun -in` and `fun test` compile unoptimized. |
+| `FUN_SPLIT_C` | on | `fun build` splits a program whose C is over 1 MB into a header and a part for every 512 KB, as many as it has CPU cores up to 16, compiles the parts at once and links them, which on a large program builds several times faster. Each function and global is still defined once, so the program is the same. `0` builds the C as one file. |
 | `FUN_FUZZ_CC` | `clang` (searched on `PATH` and common package-manager install paths) | Overrides the compiler used for `-fsanitize=fuzzer` builds under `fun fuzz`. |
 | `FUN_FUZZ_DEFAULT_SECONDS` | `30` | Per-target wall-clock budget for `fun fuzz [dir]`'s directory-wide form. |
 | `FUN_FUZZ_NO_ASAN` | off | Drops AddressSanitizer from fuzz builds (keeps just `-fsanitize=fuzzer`), for sandboxes where ASan's startup hangs. |
