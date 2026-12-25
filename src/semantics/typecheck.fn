@@ -6131,12 +6131,14 @@ impl Checker {
         // directly implement `Iterator<Elem>`? Covers `Range`, `Vec`,
         // `Map` (yielding `(K, V)` pairs), `Set`, and any user-defined
         // type with its own `impl X as Iterator<T>`.
-        Option<CheckedType> elem_opt = self.shape_arg_of(iterable_type, "Iterator");
-        // A raw array has no shape impls; it walks its own elements.
-        flag walks_array = elem_opt.is_none() && iterable_type.is_array &&
-          iterable_type.pointer_depth == 0;
+        // A raw array walks its own elements, whatever they are: an array
+        // of pointers to vectors yields the pointers, not their items.
+        Option<CheckedType> elem_opt = .None;
+        flag walks_array = iterable_type.is_array;
         if walks_array {
           elem_opt = .Some(_array_element(iterable_type));
+        } else {
+          elem_opt = self.shape_arg_of(iterable_type, "Iterator");
         }
         if it.item_is_destructure {
           // `for (a, b) : pairs`: the loop item is a tuple, destructured

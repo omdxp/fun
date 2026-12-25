@@ -4596,6 +4596,32 @@ test "a for loop walks an array literal, tuples included" {
   );
 }
 
+test "a for loop over an array of pointers to vectors walks the pointers" {
+  str src = `use std.io;
+  `use std.vec;
+  `
+  `fun main() num {
+  `  Vec<str> a;
+  `  a.init(1);
+  `  a.push("x");
+  `  Vec<str> b;
+  `  b.init(1);
+  `  for v : [&a, &b] {
+  `    v.push("y");
+  `  }
+  `  Vec<str>*[2] both = [&a, &b];
+  `  num seen = 0;
+  `  for w : both {
+  `    seen = seen + w.len();
+  `  }
+  `  println(format("{num} {num} {num}", a.len(), b.len(), seen));
+  `  ret 0;
+  `}`;
+  str want = "2 1 3";
+  str out = run_source(src, "for_over_vec_pointers", "for over pointers to vectors");
+  assert contains(out, want), format("expected the pointers walked, got: {str}", out);
+}
+
 test "spawn_value from its module joins each thread's result" {
   str src = `use std.io;
   `use std.thread_spawn;

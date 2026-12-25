@@ -15415,7 +15415,11 @@ impl Codegen {
         arr_text = format("(*{str})", arr_text);
       }
     }
-    if arr_dtype.is_some() {
+    // A raw array walks its own elements even when they're pointers to an
+    // iterable, as `for v : [&a, &b]` with two `Vec`s is.
+    flag iterable_is_array = arr_dtype.is_some() &&
+      (arr_dtype.unwrap().is_array || arr_dtype.unwrap().array_depth > 0);
+    if arr_dtype.is_some() && !iterable_is_array {
       let arr_dt = arr_dtype.unwrap();
       for base : direct_iter_base_names {
         num want_args = arr_dt.generic_args.len;
@@ -15450,7 +15454,7 @@ impl Codegen {
         }
       }
     }
-    if !is_direct_iter_coll && arr_type_name.is_some() {
+    if !is_direct_iter_coll && !iterable_is_array && arr_type_name.is_some() {
       let found_name = arr_type_name.unwrap();
       for base : direct_iter_base_names {
         StringBuilder base_pfx2_sb = string_builder_init(8);
