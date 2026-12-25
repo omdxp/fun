@@ -4334,12 +4334,21 @@ impl Checker {
         }
         CheckedType receiver = self.infer(callee.left, env);
         // A method call through a single pointer reaches the pointee, so
-        // that is what must have the method. A deeper pointer or an
-        // array is not a receiver at all.
-        if receiver.pointer_depth == 1 && !receiver.is_array && receiver.base != .Str {
+        // that is what must have the method. A deeper pointer is left
+        // alone; an array has no methods at all, whatever its elements do.
+        if receiver.is_array {
+          self.fail(
+            equals(method, "len")
+            ? "an array has no method 'len'; `len(...)` gives its size"
+            : format("an array has no method '{str}'", method),
+            node
+          );
+          ret;
+        }
+        if receiver.pointer_depth == 1 && receiver.base != .Str {
           receiver.pointer_depth = 0;
         }
-        if receiver.pointer_depth > 0 || receiver.is_array {
+        if receiver.pointer_depth > 0 {
           ret;
         }
         if self.receiver_method(receiver, method).is_some() {
