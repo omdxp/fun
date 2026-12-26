@@ -4507,6 +4507,43 @@ test "a closure held in a local isn't passed where a plain function is taken" {
   );
 }
 
+test "a closure written in place isn't passed where a plain function is taken" {
+  assert contains(
+    check(
+      `fun apply(fun() num f) num { ret f(); }
+      `fun main() {
+      `  _ = apply(fun() num { ret 40; });
+      `}`
+    ),
+    "argument 1 of 'apply' expects fun() num, found closure() num"
+  ), "expected the closure literal refused for the function parameter";
+  rejects(
+    `fun apply(fun() num f) num { ret f(); }
+    `fun main() {
+    `  _ = apply(5);
+    `}`,
+    "expected a number refused for the function parameter"
+  );
+  rejects(
+    `fun main() {
+    `  fun() num f = 5;
+    `  _ = f;
+    `}`,
+    "expected a number refused for a function variable"
+  );
+  accepts(
+    `compound Holder { fun() num f; }
+    `fun forty() num { ret 40; }
+    `fun pick() fun() num { ret forty; }
+    `fun apply(fun() num f) num { ret f(); }
+    `fun main() {
+    `  Holder h = Holder{f = forty};
+    `  _ = apply(forty) + apply(h.f) + apply(pick());
+    `}`,
+    "expected a named function, a field and a returned function value to fit"
+  );
+}
+
 test "an array has no methods, whatever its elements have" {
   assert contains(
     check(`fun main() { str[2] names = ["a", "b"]; _ = names.len(); }`),
