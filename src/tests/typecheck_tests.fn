@@ -2677,7 +2677,7 @@ test "a name that only resembles a C keyword or header name is accepted, includi
   accepts(
     `compound Box { num doer; num Int; num size; }
     `enum Mode { Do, While }
-    `fun f(num[] v) num {
+    `fun f(num[3] v) num {
     `  num va_arg = 1;
     `  for item : v { va_arg = va_arg + item; }
     `  ret va_arg;
