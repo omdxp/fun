@@ -2096,6 +2096,31 @@ test "'&' on a call result hoists an addressable temp instead of emitting invali
   assert contains(out, "7"), "expected the hoisted temp's address to reach 'takes' correctly";
 }
 
+test "'&' on an element of an array literal points into the whole array" {
+  str src = `use std.c.io;
+  `fun sum(num* p, num n) num {
+  `  num s = 0;
+  `  num i = 0;
+  `  for i < n { s = s * 100 + p[i]; i += 1; }
+  `  ret s;
+  `}
+  `fun main() num {
+  `  num a = 1;
+  `  printf("%lld\n", sum(&[a, a + 1, a + 22][0], 3));
+  `  printf("%lld\n", sum(&[a, a + 1, a + 22][1], 2));
+  `  printf("%lld\n", sum(&[4, 5, 6][0], 3));
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "address_into_array_literal",
+    "'&' on an array literal's element"
+  );
+  assert contains(out, "10223"), "expected every element after the first in place";
+  assert contains(out, "223"), "expected a pointer to the second to reach the third";
+  assert contains(out, "40506"), "expected plain numbers in place too";
+}
+
 test "'&' on a bare or qualified enum-variant shorthand hoists an addressable, correctly-typed temp" {
   // Regression: even once hoisted, a plain C enum constant like
   // 'Sink_Stdout' has type 'int' per the C standard, not 'enum Sink' -

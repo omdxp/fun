@@ -36,6 +36,23 @@ compound MultidimInfo {
   num depth;
 }
 
+// Whether `node` is an element of an array literal, as `[a, b, c][0]` or,
+// nested, `[[a, b], [c, d]][1][0]`.
+fun _indexes_array_literal(Node* node) flag {
+  fit node.kind {
+    .Expression(e) -> {
+      if !equals(e.op, "[]") || !e.has_left {
+        ret false;
+      }
+      fit e.left.kind {
+        .Bracket(_) -> { ret true; }
+        _ -> { ret _indexes_array_literal(e.left); }
+      }
+    }
+    _ -> { ret false; }
+  }
+}
+
 // An array literal's element type and nesting depth; see
 // `infer_array_literal_elem_type_and_depth`.
 compound ArrayLiteralElemInfo {
@@ -9973,6 +9990,14 @@ impl Codegen {
       ret operand_err;
     }
     str operand_text = addr_scratch.out.build();
+    // An element of an array literal already has a place, beside the rest
+    // of its array: a copy of it alone would leave the pointer with
+    // nothing after it.
+    if _indexes_array_literal(operand) {
+      self.state.write("&");
+      self.state.write(operand_text);
+      ret .None;
+    }
     str tmp_name2 = self.hoist_call_result_operand(
       operand_text,
       self.expected_enum_type,
