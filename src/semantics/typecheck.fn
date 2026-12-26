@@ -1756,6 +1756,12 @@ impl Checker {
       if from.has_fn_sig && from.fn_sig != nil {
         ret self._fn_types_match(to.fn_sig, from.fn_sig);
       }
+      // Nothing else is a function but `nil`, and a raw pointer, as a
+      // symbol looked up in a shared library is: not a number, a string
+      // or a compound.
+      if !from.is_null_literal && !from.is_panic_literal && !is_unknown(from) && from.base != .Raw {
+        ret false;
+      }
     }
     if can_assign(to, from) {
       // Two instantiations of one generic type are the same type only
@@ -4612,25 +4618,52 @@ impl Checker {
       }
       if want.has_fn_sig {
         // Functions named directly are matched by `_check_fn_args`; a
-        // local holding a closure never fits a plain function slot.
+        // local holding a closure never fits a plain function slot, and
+        // neither does a closure written in place, whose body is checked
+        // here like any other argument.
+        CheckedType offered = checked_unknown();
+        flag named = false;
         fit args.get(i).kind {
           .Identifier(held) -> {
+            named = true;
             let local = env.lookup(held);
-            if local.is_some() && local.unwrap().has_closure_sig {
-              self.fail(
-                format(
-                  "argument {num} of '{str}' expects {str}, found {str}; take a `closure(...)` parameter to pass a closure",
-                  i + 1,
-                  name,
-                  type_name(want),
-                  type_name(local.unwrap())
-                ),
-                args.get(i)
-              );
-              ret;
+            if local.is_some() {
+              offered = local.unwrap();
             }
           }
           _ -> {}
+        }
+        if !named {
+          offered = self.infer(args.get(i), env);
+          if self.failed {
+            ret;
+          }
+        }
+        if offered.has_closure_sig {
+          self.fail(
+            format(
+              "argument {num} of '{str}' expects {str}, found {str}; take a `closure(...)` parameter to pass a closure",
+              i + 1,
+              name,
+              type_name(want),
+              type_name(offered)
+            ),
+            args.get(i)
+          );
+          ret;
+        }
+        if !named && !self.assignable(want, offered) {
+          self.fail(
+            format(
+              "argument {num} of '{str}' expects {str}, found {str}",
+              i + 1,
+              name,
+              type_name(want),
+              type_name(offered)
+            ),
+            args.get(i)
+          );
+          ret;
         }
         i = i + 1;
         continue;
