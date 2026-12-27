@@ -5600,3 +5600,13 @@ test "self is a pointer to the receiver: compared or computed with as one, and r
     "'*' is not defined between V* and num"
   ), "expected a pointer scaled rejected";
 }
+
+test "a compound literal naming a field twice is rejected" {
+  assert contains(
+    check(
+      `compound V { num x; num y; }
+      `fun main() { V v = V{ x = 1, y = 2, x = 3 }; }`
+    ),
+    "a 'V' literal sets 'x' twice"
+  ), "expected the second value for one field rejected";
+}
