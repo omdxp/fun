@@ -17,6 +17,7 @@ use std.vec;
 use std.map;
 use std.set;
 use std.option;
+use std.range;
 use std.result;
 
 // What a value is, as far as the checker can tell.
@@ -2913,6 +2914,18 @@ impl Checker {
         node
       );
       ret checked_unknown();
+    }
+    // Naming a field twice would silently keep only the last value.
+    for i : 1..init.fields.len {
+      for k : 0..i {
+        if equals(init.fields.get(i).name, init.fields.get(k).name) {
+          self.fail(
+            format("a '{str}' literal sets '{str}' twice", built.name, init.fields.get(i).name),
+            init.fields.get(i).value
+          );
+          ret checked_unknown();
+        }
+      }
     }
     for f : init.fields {
       let field_type = holder.fields.at(f.name);

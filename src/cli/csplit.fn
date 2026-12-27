@@ -629,6 +629,153 @@ fun _definition_of(str def) str {
   ret _without_static(def, assign >= 0 ? assign : len(def));
 }
 
+// The most bytes a function's definition takes and still goes whole into
+// every part, for the C compiler to inline: a getter, a vector's sum. In
+// one part alone, each call to it from another would stay a call.
+const num SMALL_FUNCTION_BYTES = 400;
+
+// The name a function's definition or prototype `text` declares, past any
+// attributes' own parentheses, or "".
+fun _function_name(str text) str {
+  num from = 0;
+  for {
+    str rest = substr(text, from, len(text) - from);
+    num open = _top_level_index(rest, '(');
+    free(rest);
+    if open < 0 {
+      ret "";
+    }
+    open += from;
+    num end = open;
+    for end > 0 && is_space(text[end - 1]) {
+      end -= 1;
+    }
+    num start = end;
+    for start > 0 && _is_ident_char(text[start - 1]) {
+      start -= 1;
+    }
+    str name = substr(text, start, end - start);
+    if !equals(name, "__declspec") && !equals(name, "__attribute__") &&
+      !equals(name, "__attribute") {
+      ret name;
+    }
+    free(name);
+    num depth = 0;
+    from = open;
+    for from < len(text) {
+      if text[from] == '(' {
+        depth += 1;
+      } elif text[from] == ')' {
+        depth -= 1;
+        if depth == 0 {
+          from += 1;
+          break;
+        }
+      }
+      from += 1;
+    }
+  }
+}
+
+// Every name `text` uses other than to call or declare it, as passing a
+// function on does.
+fun _note_uncalled(str text, Map<str, flag>* out) {
+  num i = 0;
+  num n = len(text);
+  for i < n {
+    chr c = text[i];
+    if c == '"' || c == '\'' {
+      i += 1;
+      for i < n && text[i] != c {
+        if text[i] == '\\' {
+          i += 1;
+        }
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if !_is_ident_char(c) {
+      i += 1;
+      continue;
+    }
+    num start = i;
+    for i < n && _is_ident_char(text[i]) {
+      i += 1;
+    }
+    num next = i;
+    for next < n && is_space(text[next]) {
+      next += 1;
+    }
+    if next >= n || text[next] != '(' {
+      str word = substr(text, start, i - start);
+      if out.has(word) {
+        free(word);
+      } else {
+        out.put(word, true);
+      }
+    }
+  }
+}
+
+// The functions small enough to go whole into every part. One whose
+// address is taken stays in one part, as every pointer to it has to be the
+// same; so does one with a variable of its own that outlasts its calls,
+// one something outside the file may call, and one with a longer
+// definition too, in another branch of an `#if`.
+fun _small_functions(Vec<Piece>* pieces, num most_bytes) Map<str, flag> {
+  Map<str, flag> uncalled;
+  uncalled.init(4096);
+  Map<str, flag> small;
+  small.init(1024);
+  for p : *pieces {
+    _note_uncalled(p.text, &uncalled);
+  }
+  for p2 : *pieces {
+    if p2.kind != .Function {
+      continue;
+    }
+    str name = _function_name(p2.text);
+    if len(name) == 0 {
+      continue;
+    }
+    num body = _top_level_index(p2.text, '{');
+    str head = substr(p2.text, 0, body);
+    str inside = substr(p2.text, body, len(p2.text) - body);
+    flag fits = len(p2.text) <= most_bytes && !equals(name, "main") &&
+      !uncalled.has(name) && !contains(head, "__declspec") && !contains(head, "__attribute") &&
+      !_has_word_before(inside, "static", len(inside)) &&
+      !_has_word_before(inside, "__attribute__", len(inside));
+    free(head);
+    free(inside);
+    if small.has(name) && !fits {
+      small.put(name, false);
+    } elif !small.has(name) {
+      small.put(name, fits);
+    }
+  }
+  // What's declared `extern` is for others to call.
+  for p3 : *pieces {
+    if p3.kind == .Other || p3.kind == .Prototype {
+      str first = _first_word(p3.text);
+      if equals(first, "extern") || contains(p3.text, "__declspec") {
+        str name2 = _function_name(p3.text);
+        if small.has(name2) {
+          small.put(name2, false);
+        }
+      }
+      free(first);
+    }
+  }
+  uncalled.free();
+  ret small;
+}
+
+fun _is_small(Map<str, flag>* small, str text) flag {
+  str name = _function_name(text);
+  ret small.at(name).unwrap_or(false);
+}
+
 // One thing a part defines, with the text that defines it.
 compound Unit {
   str text;
@@ -790,8 +937,14 @@ fun _first_line(str text) str {
 }
 
 // Splits the generated C `src` into a header named `header_name` and up to
-// `max_parts` parts, or why it can't be split with certainty.
-pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
+// `max_parts` parts, or why it can't be split with certainty. Functions of
+// at most `small_bytes` go whole into every part.
+pub fun split_c(
+  str src,
+  str header_name,
+  num max_parts,
+  num small_bytes = SMALL_FUNCTION_BYTES
+) Result<CSplit, str> {
   Scanner s;
   s.src = src;
   s.n = len(src);
@@ -815,6 +968,7 @@ pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
   num depth = 0;
   num markers = 0;
   MacroEvents events = _macro_events(&s.pieces);
+  Map<str, flag> small = _small_functions(&s.pieces, small_bytes);
   num at = -1;
   for p : s.pieces {
     at += 1;
@@ -837,6 +991,13 @@ pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
         header.append(p.text);
       }
       .Function -> {
+        if _is_small(&small, p.text) {
+          // Where it stood, for every part to have its own.
+          header.append("static inline ");
+          header.append(_without_static(p.text, _top_level_index(p.text, '{')));
+          header.append("\n");
+          continue;
+        }
         str proto = _prototype_of(p.text);
         header.append(proto);
         free(proto);
@@ -866,6 +1027,9 @@ pub fun split_c(str src, str header_name, num max_parts) Result<CSplit, str> {
       }
       .Prototype -> {
         str plain = _without_static(p.text, len(p.text));
+        if _is_small(&small, p.text) {
+          header.append("static inline ");
+        }
         header.append(plain);
         free(plain);
       }
@@ -942,7 +1106,7 @@ test "a split declares every definition in the header and defines it in one part
   `  return 0;
   `}
   ``;
-  let split = split_c(src, "prog.h", 2);
+  let split = split_c(src, "prog.h", 2, 0);
   assert split.is_ok(), "expected the file split";
   CSplit s = split.unwrap();
   assert s.parts.len() == 2, "expected two parts";
@@ -964,6 +1128,32 @@ test "a split declares every definition in the header and defines it in one part
   assert contains(s.parts.get(0), "#include \"prog.h\""), "expected each part to include the header";
 }
 
+test "small functions go into every part to be inlined, but for those needing one address" {
+  str src = `typedef struct V { float x, y; } V;
+  `static V add(V a, V b);
+  `static int next(void);
+  `static int by_name(int v);
+  `static V add(V a, V b) { return (V){a.x + b.x, a.y + b.y}; }
+  `static int next(void) { static int n = 0; return ++n; }
+  `static int by_name(int v) { return v + 1; }
+  `static int apply(int (*f)(int), int v) { return f(v); }
+  `int main(void) {
+  `  V v = add((V){1, 2}, (V){3, 4});
+  `  return apply(by_name, next()) + (int)v.x;
+  `}
+  `static int big(int v) { return v * 2; }
+  ``;
+  let split = split_c(src, "i.h", 2);
+  assert split.is_ok(), split.is_err() ? split.unwrap_err() : "";
+  CSplit s = split.unwrap();
+  str both = format("{str}{str}", s.parts.get(0), s.parts.get(1));
+  assert contains(s.header, "static inline V add(V a, V b);"), "expected its prototype to match";
+  assert contains(s.header, "return (V){a.x + b.x, a.y + b.y};"), "expected its body for every part";
+  assert !contains(both, "a.x + b.x"), "expected it defined in no part alone";
+  assert contains(both, "static int n = 0;"), "expected one count for the whole program";
+  assert contains(both, "return v + 1;"), "expected one address for what's passed on";
+}
+
 test "a definition in a conditional group is defined where the group allowed it" {
   str src = `#ifndef GUARD
   `#define GUARD
@@ -971,7 +1161,7 @@ test "a definition in a conditional group is defined where the group allowed it"
   `#endif
   `int main(void) { return guarded(); }
   ``;
-  let split = split_c(src, "g.h", 2);
+  let split = split_c(src, "g.h", 2, 0);
   assert split.is_ok(), "expected the file split";
   CSplit s = split.unwrap();
   // The header marks the definition inside the group, so a part reading
@@ -998,7 +1188,7 @@ test "a definition moved into a part can't see macros defined after it" {
   `#define run_real wrap
   `int main(void) { return run_real(); }
   ``;
-  let split = split_c(src, "w.h", 2);
+  let split = split_c(src, "w.h", 2, 0);
   assert split.is_ok(), "expected the file split";
   CSplit s = split.unwrap();
   str both = format("{str}{str}", s.parts.get(0), s.parts.get(1));

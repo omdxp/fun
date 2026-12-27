@@ -358,3 +358,35 @@ test "a for loop over a plain iterator type iterates a copy, leaving the variabl
   str out = run_source(src, "for_plain_iterator_copy", "for over a plain iterator copies it");
   assert equals(out, "6 6 16 0\n24 24 0 6\n"), "expected every loop to see the full sequence and both variables to keep their own cursor, for both an inlined and a call-based next()";
 }
+
+test "for walks a list held in an array, a grid's row and a conditional's list" {
+  str src = `use std.io;
+  `use std.vec;
+  `compound Shelf { Vec<num>[2] lists; num[2][3] grid; }
+  `impl Shelf {
+  `  total(num k) num {
+  `    num sum = 0;
+  `    for x : self.lists[k] { sum += x; }
+  `    for y : self.grid[k] { sum += y; }
+  `    ret sum;
+  `  }
+  `}
+  `fun main() {
+  `  Shelf s = Shelf{};
+  `  for k : 0..2 { s.lists[k].init(2); }
+  `  s.lists[1].push(3);
+  `  s.lists[1].push(4);
+  `  s.grid[1][2] = 100;
+  `  num first = 0;
+  `  for x : s.lists[1] { first = first * 10 + x; }
+  `  num picked = 0;
+  `  for y : first > 0 ? s.lists[1] : s.lists[0] { picked += y; }
+  `  let bound = s.lists[1];
+  `  num again = 0;
+  `  for z : bound { again += z; }
+  `  printf("%lld %lld %lld %lld\n", first, picked, again, s.total(1));
+  `}`;
+  src = format("use std.range;\n{str}", src);
+  str out = run_source(src, "for_indexed_iterable", "for over an array's element");
+  assert equals(out, "34 7 7 107\n"), out;
+}

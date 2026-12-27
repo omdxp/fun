@@ -15418,15 +15418,18 @@ impl Codegen {
         // A chained field access, or a call such as
         // `for k : squares.keys() { ... }`. `resolve_field_chain` handles
         // a call node passed directly, not only one nested as a receiver.
-        if !equals(e.op, ".") && !equals(e.op, "()") {
-          ret .Some(.UnsupportedNode);
+        // An array's element (`for p : self.lists[k]`) resolves the same
+        // way, and anything else that has a value is walked from a hidden
+        // local too.
+        if !equals(e.op, ".") && !equals(e.op, "()") && !equals(e.op, "[]") {
+          ret self._emit_for_over_temp(fi);
         }
         let r = self.resolve_field_chain(fi.iterable)?!(.UnsupportedNode);
         arr_text = r.text;
         arr_type_name = .Some(r.type_name);
         arr_dtype = r.dtype;
       }
-      _ -> { ret .Some(.UnsupportedNode); }
+      _ -> { ret self._emit_for_over_temp(fi); }
     }
 
     // Any generic type implementing `Iterator<Elem>` directly on itself
@@ -20797,7 +20800,11 @@ impl Codegen {
                   ret .Some(dt);
                 }
                 if cr.dtype.is_some() {
-                  ret .Some(cr.dtype.unwrap());
+                  // Its element, one level in from what's indexed.
+                  let held = cr.dtype.unwrap();
+                  ret .Some(
+                    held.is_array ? _one_level_array_decay(held) : _one_level_pointer_decay(held)
+                  );
                 }
                 DataType dt = dtype_new();
                 dt.type_str = cr.type_name;
