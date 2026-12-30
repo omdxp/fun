@@ -16,52 +16,27 @@ use std.io;
 use std.string;
 use std.sys;
 
-// A terminal's own sixteen colors, shown as its theme has them.
+// A terminal's own sixteen colors, shown as its theme has them. Each is the
+// number that sets it for text; ten more sets it behind.
 pub enum Color {
   // The terminal's usual color.
-  Default,
-  Black,
-  Red,
-  Green,
-  Yellow,
-  Blue,
-  Magenta,
-  Cyan,
-  White,
-  Gray,
-  BrightRed,
-  BrightGreen,
-  BrightYellow,
-  BrightBlue,
-  BrightMagenta,
-  BrightCyan,
-  BrightWhite
-}
-
-impl Color {
-  // The number that sets this color for text; ten more sets it behind.
-  code() num {
-    fit *self {
-      .Default -> { ret 39; }
-      .Black -> { ret 30; }
-      .Red -> { ret 31; }
-      .Green -> { ret 32; }
-      .Yellow -> { ret 33; }
-      .Blue -> { ret 34; }
-      .Magenta -> { ret 35; }
-      .Cyan -> { ret 36; }
-      .White -> { ret 37; }
-      .Gray -> { ret 90; }
-      .BrightRed -> { ret 91; }
-      .BrightGreen -> { ret 92; }
-      .BrightYellow -> { ret 93; }
-      .BrightBlue -> { ret 94; }
-      .BrightMagenta -> { ret 95; }
-      .BrightCyan -> { ret 96; }
-      .BrightWhite -> { ret 97; }
-    }
-    ret 39;
-  }
+  Default = 39,
+  Black = 30,
+  Red = 31,
+  Green = 32,
+  Yellow = 33,
+  Blue = 34,
+  Magenta = 35,
+  Cyan = 36,
+  White = 37,
+  Gray = 90,
+  BrightRed = 91,
+  BrightGreen = 92,
+  BrightYellow = 93,
+  BrightBlue = 94,
+  BrightMagenta = 95,
+  BrightCyan = 96,
+  BrightWhite = 97
 }
 
 // How text looks: a color, one behind it, and weight. Made with `style` and
@@ -148,11 +123,11 @@ impl Style {
     }
     if self.color != .Default {
       b.append_char(';');
-      b.append_num(self.color.code());
+      b.append_num(self.color as num);
     }
     if self.behind != .Default {
       b.append_char(';');
-      b.append_num(self.behind.code() + 10);
+      b.append_num(self.behind as num + 10);
     }
     b.append_char('m');
     b.append(text);
