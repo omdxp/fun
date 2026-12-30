@@ -4991,7 +4991,7 @@ impl Codegen {
       _ -> {}
     }
     let dt = self.infer_let_expr_type(arg)?;
-    DataType * dtp = &dt;
+    DataType* dtp = &dt;
     FnTypeSig* sig = dtype_signature(dtp);
     if sig == nil || sig.rtype == nil {
       ret .None;
@@ -8396,7 +8396,7 @@ impl Codegen {
   // or a closure. Such a local hides a function of the same name.
   _held_function_rtype(str name) Option<DataType*> {
     DataType held = self.lookup_local_dtype(name)?;
-    FnTypeSig * sig = dtype_signature(&held);
+    FnTypeSig* sig = dtype_signature(&held);
     if sig == nil {
       ret .None;
     }

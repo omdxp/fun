@@ -1260,6 +1260,17 @@ test "a star after a cast or a ternary's colon multiplies when an operand follow
   assert equals(got, src), got;
 }
 
+test "a pointer declared on the line after a propagation stays a pointer" {
+  str src = `fun f(Map* m) Option<Node*> {
+  `  Node n = m.get("a")?;
+  `  Node* p = &n;
+  `  ret Some(p);
+  `}
+  ``;
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, src), got;
+}
+
 test "a constant's generic type keeps its angle brackets tight" {
   str got = format_source("const Vec<num> A = b;\n", "t.fn").unwrap();
   assert equals(got, "const Vec<num> A = b;\n"), got;

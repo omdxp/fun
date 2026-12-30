@@ -915,7 +915,8 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
     num before_base = base_idx >= 0 ? _prev_significant(tokens, base_idx) : -1;
     if before_base >= 0 && _is_close_run(token_text(base)) == 0 {
       str bt = token_text(tokens.get(before_base));
-      if _expects_operand(bt) || equals(bt, "ret") || _is_ternary_colon(tokens, before_base) {
+      if _expects_operand(bt) || equals(bt, "ret") ||
+        (equals(bt, ":") && _is_ternary_colon(tokens, before_base)) {
         ret false;
       }
     }
