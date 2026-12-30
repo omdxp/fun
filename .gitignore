@@ -29,3 +29,7 @@ fun-out/
 *.pdb
 # MSVC object files.
 *.obj
+
+# The standard library reference is on the website, written from the same
+# comments when it is deployed.
+/docs/api/
