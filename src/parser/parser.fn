@@ -4,6 +4,7 @@
 // `asm`/inline-assembly is not parsed; the lexer defers raw asm-body
 // lexing to match.
 
+use notes;
 use parse_state;
 use macro_names;
 use datatype_defs;
@@ -59,47 +60,34 @@ impl ParseState {
     if !self.emit_stderr {
       ret;
     }
-    let out = stderr_stream();
-    fprintf(out, "%s", "\n[Error]\n");
-    fprintf(out, "%s", msg);
+    str place = "";
     if self.has_current_token {
       let ct = self.current_token;
       num end_line = ct.pos.end_line;
       if end_line == 0 {
         end_line = ct.pos.line;
       }
-      if end_line == ct.pos.line {
-        let loc = format(
-          "\nLocation: {str}:{num}:{num}-{num}\n",
-          ct.pos.filename,
-          ct.pos.line,
-          ct.pos.start_col,
-          ct.pos.end_col
-        );
-        defer free(loc);
-        fprintf(out, "%s", loc);
-      } else {
-        let loc = format(
-          "\nLocation: {str}:{num}:{num}-{num}:{num}\n",
-          ct.pos.filename,
-          ct.pos.line,
-          ct.pos.start_col,
-          end_line,
-          ct.pos.end_col
-        );
-        defer free(loc);
-        fprintf(out, "%s", loc);
-      }
-    } else {
-      let loc = format(
-        "\nLocation: {str}:{num}:{num}\n",
-        self.pos.filename,
-        self.pos.line,
-        self.pos.col
+      place = end_line == ct.pos.line ? format(
+        "{str}:{num}:{num}-{num}",
+        ct.pos.filename,
+        ct.pos.line,
+        ct.pos.start_col,
+        ct.pos.end_col
+      ) : format(
+        "{str}:{num}:{num}-{num}:{num}",
+        ct.pos.filename,
+        ct.pos.line,
+        ct.pos.start_col,
+        end_line,
+        ct.pos.end_col
       );
-      defer free(loc);
-      fprintf(out, "%s", loc);
+    } else {
+      place = format("{str}:{num}:{num}", self.pos.filename, self.pos.line, self.pos.col);
     }
+    str text = format("\n[Error]\n{str}\nLocation: {str}", msg, place);
+    note(text);
+    free(text);
+    free(place);
   }
 
   // Returns the token at the cursor without advancing, or `.None` past the

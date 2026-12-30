@@ -15,6 +15,7 @@
 // an installed compiler) and passing the result in - this file itself
 // never calls that, so every existing caller's behavior is unchanged.
 use ..parser.import_resolver;
+use ..parser.notes;
 use ..semantics.typecheck;
 use ..semantics.warnings;
 use ..semantics.alias_expand;
@@ -54,7 +55,7 @@ pub fun print_warning(Warning w) {
       )
     );
   }
-  writeln_to(.Stderr, line.build());
+  note(line.build());
 }
 
 // Drops every `test` block that came from a file other than `entry`, so

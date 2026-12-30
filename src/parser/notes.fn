@@ -1,0 +1,31 @@
+// Where warnings and errors met while compiling are shown: standard error,
+// unless something drawing on the terminal takes them in hand.
+
+use std.io;
+
+compound _NotesTo {
+  fun(str) void show;
+  flag taken;
+}
+
+_NotesTo _notes_to;
+
+// Has `show` print every note from here on.
+pub fun take_notes(fun(str) void show) {
+  _notes_to.show = show;
+  _notes_to.taken = true;
+}
+
+// Sends notes to standard error again.
+pub fun leave_notes() {
+  _notes_to.taken = false;
+}
+
+// Shows `text`, a warning or an error.
+pub fun note(str text) {
+  if _notes_to.taken {
+    _notes_to.show(text);
+    ret;
+  }
+  writeln_to(.Stderr, text);
+}
