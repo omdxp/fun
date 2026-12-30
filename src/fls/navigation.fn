@@ -3170,8 +3170,8 @@ pub fun keyword_doc(str word) str {
     ret _doc(
       `pub fun name(...) Type { ... }`,
       `Marks a declaration visible outside the file it is written in.
-      `Without it, a function, type, or method is private to its own
-      `file.`
+      `Without it, a function, type, method, constant or variable is
+      `private to its own file.`
     );
   }
   if equals(word, "fun") {

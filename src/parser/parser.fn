@@ -8373,7 +8373,7 @@ impl Parser {
     for !self.state.next_token_is_symbol('}') {
       let vtok = self.state.token_next();
       if vtok.is_none() || vtok.unwrap().type != .Identifier {
-        self.state.err("expected enum variant name");
+        report_expected_identifier(self.state, vtok, "expected enum variant name");
         ret .Some(.InvalidIdentifier);
       }
       str vname = "";
@@ -8679,7 +8679,7 @@ impl Parser {
 
       let mname_tok = self.state.token_next();
       if mname_tok.is_none() || mname_tok.unwrap().type != .Identifier {
-        self.state.err("expected method name");
+        report_expected_identifier(self.state, mname_tok, "expected method name");
         ret .Some(.InvalidIdentifier);
       }
       str mname = "";
@@ -8711,7 +8711,7 @@ impl Parser {
 
         let aname_tok = self.state.token_next();
         if aname_tok.is_none() || aname_tok.unwrap().type != .Identifier {
-          self.state.err("expected argument name");
+          report_expected_identifier(self.state, aname_tok, "expected argument name");
           ret .Some(.InvalidIdentifier);
         }
         str aname = "";
@@ -9055,7 +9055,7 @@ impl Parser {
 
     let mname_tok = self.state.token_next();
     if mname_tok.is_none() || mname_tok.unwrap().type != .Identifier {
-      self.state.err("expected method name in impl");
+      report_expected_identifier(self.state, mname_tok, "expected method name in impl");
       ret .Some(.InvalidIdentifier);
     }
     str mname = "";
@@ -14274,6 +14274,24 @@ test "parse_function names the reserved word when a parameter collides with a ke
   let err = p.parse_function(false, false);
   assert err.is_some(), "expected an error for a reserved-word parameter name";
   assert contains(st.error_message, "'raw' is a reserved word"), "expected the diagnostic to name the reserved word, not a bare 'expected identifier'";
+}
+
+test "a keyword where a method, a shape's method or an enum's variant is named says so" {
+  str[4] sources = [
+    "impl N { pub fit(num size) num { ret size; } }",
+    "shape S { fit(num size) num; }",
+    "shape S { size(num for) num; }",
+    "enum E { One, fit }"
+  ];
+  str[4] words = ["fit", "fit", "for", "fit"];
+  for i, source :: sources {
+    ParseState st = _state_from(source);
+    st.emit_stderr = false;
+    Parser p = parser_new(&st);
+    _ = p.parse_top_level_declaration();
+    str wanted = format("'{str}' is a reserved word", words[i]);
+    assert contains(st.error_message, wanted), st.error_message;
+  }
 }
 
 test "parse_function rejects a function named after a C reserved word" {

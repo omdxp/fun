@@ -680,6 +680,20 @@ impl TypeEnv {
     ret .None;
   }
 
+  // True when `name` is bound by the function being checked, over any
+  // global of the same name. The globals are `base`, or the outermost
+  // scope while they're themselves being checked.
+  pub names_a_local(str name) flag {
+    num i = self.base == nil ? 1 : 0;
+    for i < self.scopes.len {
+      if self.scopes.data[i].has(name) {
+        ret true;
+      }
+      i = i + 1;
+    }
+    ret false;
+  }
+
   // The type bound to `name`, searching inner scopes first.
   pub lookup(str name) Option<CheckedType> {
     ret .Some(self.binding(name)?.type);
@@ -1833,6 +1847,18 @@ impl Checker {
     ret true;
   }
 
+  // Reports a constant or variable another file declares only for itself,
+  // read or written by its plain name.
+  check_global_visibility(str name, TypeEnv* env, Node* at) {
+    let known = self.globals.at(name);
+    if known.is_none() || env.names_a_local(name) {
+      ret;
+    }
+    GlobalInfo info = known.unwrap();
+    str what = env.binding(name).unwrap().is_const ? "constant" : "variable";
+    self.check_visibility(name, info.file, info.is_public, what, at);
+  }
+
   // Reports a field another module has no business reading. A field
   // whose name begins with `_` belongs to the file that declares the
   // type: the type itself may be offered publicly while some of what it
@@ -2812,6 +2838,7 @@ impl Checker {
       .Identifier(name) -> {
         let found = env.lookup(name);
         if found.is_some() {
+          self.check_global_visibility(name, env, node);
           ret found.unwrap();
         }
         CheckedType out = checked_unknown();
@@ -3192,10 +3219,10 @@ impl Checker {
         // The other propagation operator is the one that fits.
         self.fail(
           format(
-            "'{str}' unwraps an {str}, but this is a {str}; use '{str}'",
+            "'{str}' unwraps {str}, but this is {str}; use '{str}'",
             u.op,
-            want_name,
-            other_name,
+            is_option ? "an Option" : "a Result",
+            is_option ? "a Result" : "an Option",
             is_option ? "!" : "?"
           ),
           node
@@ -6475,6 +6502,10 @@ impl Checker {
           if e.has_right {
             _ = self.infer(e.right, env);
           }
+          ret;
+        }
+        self.check_global_visibility(name, env, node);
+        if self.failed {
           ret;
         }
         Binding b = bound.unwrap();

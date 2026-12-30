@@ -1916,7 +1916,7 @@ fun _compile_in_parts(
   ThreadPool pool = thread_pool_new(jobs.len());
   defer pool.destroy();
   raw* args_mem = malloc(sizeof(raw*) * jobs.len());
-  raw * [] args = args_mem;
+  raw*[] args = args_mem;
   for k2 : 0..jobs.len() {
     args[k2] = jobs.get_ptr(k2);
   }
@@ -5064,7 +5064,7 @@ pub fun run_test_suite(
   defer pool.destroy();
 
   raw* args_mem = malloc(sizeof(raw*) * workers);
-  raw * [] args = args_mem;
+  raw*[] args = args_mem;
   num k = 0;
   for k < workers {
     args[k] = &ctx;
@@ -7066,7 +7066,7 @@ test "a shared library exports its entry file's pub functions and initializes it
   _ = remove_file(lib_path);
   // A Windows linker also writes the library's import library beside it,
   // and MSVC an exports file and its debug information.
-  for extra : ["game_test.lib", "game_test.exp", "game_test.pdb"] {
+  for extra : ["game_test.lib", "game_test.exp", "game_test.pdb", "game.test-out.obj"] {
     str beside = path_join("src/cli/shared_lib_fixtures", extra);
     _ = remove_file(beside);
     free(beside);

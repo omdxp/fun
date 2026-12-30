@@ -357,6 +357,9 @@ jobs:
           # -ag makes heat emit Component Guid="*" (stable, deterministic GUIDs based on keypath)
           heat dir $src -cg FunFiles -dr INSTALLFOLDER -ag -srd -sreg -sfrag -var var.SourceDir -out $harvest
 
+          $pages = "dist\pages"
+          .\installer\windows\pages.ps1 -Out $pages
+
           $product = "installer\windows\Product.wxs"
           $objDir = "dist\wixobj"
           New-Item -ItemType Directory -Force $objDir | Out-Null
@@ -366,12 +369,14 @@ jobs:
             '-ext', 'WixUtilExtension',
             '-ext', 'WixUIExtension',
             ("-dSourceDir=$src"),
+            ("-dPagesDir=$pages"),
             ("-dProductVersion=$wixVersion"),
             '-out', ("$objDir\\"),
             $product,
             $harvest
           )
           & candle @candleArgs
+          if ($LASTEXITCODE -ne 0) { throw 'candle failed to compile the installer' }
 
           $msi = "artifacts\fun-${{ matrix.target }}-$tag.msi"
           $lightArgs = @(
@@ -383,6 +388,8 @@ jobs:
             ("$objDir\\Harvest.wixobj")
           )
           & light @lightArgs
+          if ($LASTEXITCODE -ne 0) { throw 'light failed to link the installer' }
+          .\installer\windows\check-licence.ps1 -Msi $msi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
