@@ -7,7 +7,7 @@ compound VgaCell {
   u8 color;
 }
 
-const u32 VGA = 0xB8000;
+const u32 VGA  = 0xB8000;
 const u16 COM1 = 0x3F8;
 
 num cursor = 0;

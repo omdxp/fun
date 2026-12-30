@@ -18,14 +18,14 @@ fun checked_double(num n) Result<num, Error> {
 fun main() num {
   Result<num, Error> n = checked_double(21);
   fit n {
-    Result.Ok(v) -> { printf("n ok val=%lld\n", v); }
+    Result.Ok(v)  -> { printf("n ok val=%lld\n", v); }
     Result.Err(e) -> { printf("n err %lld %s\n", e.code, e.message); }
   }
 
   Result<num, Error> n2 = checked_double(-5);
   printf("n2 ok=%d def=%lld\n", n2.is_ok(), n2.unwrap_or(99));
   fit n2 {
-    Result.Ok(v) -> { printf("n2 ok val=%lld\n", v); }
+    Result.Ok(v)  -> { printf("n2 ok val=%lld\n", v); }
     Result.Err(e) -> { printf("n2 err=%lld %s\n", e.code, e.message); }
   }
 

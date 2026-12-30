@@ -26,8 +26,8 @@ compound InterruptFrame {
 packed compound IdtEntry {
   u16 offset_low;
   u16 selector;
-  u8 zero;
-  u8 type_attr;
+  u8  zero;
+  u8  type_attr;
   u16 offset_high;
 }
 
@@ -39,7 +39,7 @@ packed compound IdtPointer {
 // Vectors 0 to 31 are CPU exceptions, 32 to 47 the remapped hardware
 // lines, and 48 the one software interrupt this kernel takes calls on.
 pub const num SYSCALL_VECTOR = 48;
-pub const num STUB_COUNT = 49;
+pub const num STUB_COUNT     = 49;
 
 align(8) IdtEntry[256] idt;
 IdtPointer idt_ptr;
@@ -99,10 +99,10 @@ fun stub_table() u32* {
 
 fun idt_set_gate(num vector, u32 handler) {
   idt[vector] = IdtEntry{
-    offset_low = (handler & 0xFFFF) as u16,
-    selector = KERNEL_CODE,
-    zero = 0,
-    type_attr = 0x8E,
+    offset_low  = (handler & 0xFFFF) as u16,
+    selector    = KERNEL_CODE,
+    zero        = 0,
+    type_attr   = 0x8E,
     offset_high = ((handler >> 16) & 0xFFFF) as u16
   };
 }

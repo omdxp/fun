@@ -58,19 +58,19 @@ pub enum DepRef {
 // subpackage in its own manifest file. With no `git`, it is a directory
 // on this machine instead, `path` relative to the manifest naming it.
 pub compound Dependency {
-  str name;
-  str git;
-  str path;
+  str    name;
+  str    git;
+  str    path;
   DepRef spec;
   // Name of an environment variable whose value is used as a git
   // credential for this remote only ("" means none). Never written into
   // a checkout's own .git/config or interpolated into a URL - see
   // `src/cli/deps.fn`.
-  str token_env;
+  str    token_env;
   // Whether a dependency fetched from git may add raw compiler and linker
   // flags of its own `[build]` to this project's: a flag can make the
   // compiler load and run code, so it takes the project's say-so.
-  flag raw_flags;
+  flag   raw_flags;
 }
 
 // A source file compiled as a library: checked and compiled to an
@@ -93,35 +93,35 @@ pub enum PackageKind {
 }
 
 pub compound Manifest {
-  str package_name;
-  str version;
+  str                     package_name;
+  str                     version;
   // The rest of `[package]`: all optional, "" (or an empty `authors`)
   // when not given. Informational only - nothing in this codebase
   // reads `description`/`license`/`authors`/`repository` back, except
   // `min_fun_version`, which `fun build` enforces against the running
   // compiler's own version (see `semver_cmp`).
-  str description;
-  str license;
-  str repository;
-  Vec<str> authors;
-  str min_fun_version;
-  flag has_lib;
-  LibTarget lib;
-  Vec<ExeTarget> exes;
+  str                     description;
+  str                     license;
+  str                     repository;
+  Vec<str>                authors;
+  str                     min_fun_version;
+  flag                    has_lib;
+  LibTarget               lib;
+  Vec<ExeTarget>          exes;
   // `[[shared]]`: shared libraries a program loads while it runs, such as
   // gameplay code reloaded without restarting.
-  Vec<ExeTarget> shared;
+  Vec<ExeTarget>          shared;
   // `[[wasm]]`: WebAssembly modules a host program loads and runs, such as
   // sandboxed mods.
-  Vec<ExeTarget> wasm;
-  Vec<Dependency> deps;
+  Vec<ExeTarget>          wasm;
+  Vec<Dependency>         deps;
   // `[coverage]`: the minimum total coverage `fun test -cover` enforces, in
   // tenths of a percent, and the paths left out of its report.
-  flag has_cover_min;
-  num cover_min_tenths;
-  Vec<str> cover_exclude;
+  flag                    has_cover_min;
+  num                     cover_min_tenths;
+  Vec<str>                cover_exclude;
   // `[build]`: what the C compiler and linker get beyond the generated C.
-  BuildSettings build;
+  BuildSettings           build;
   // `[build.macos]`, `[build.linux]` and `[build.windows]`, keyed by that
   // name: added to `build` when building on that OS.
   Map<str, BuildSettings> build_for_os;
@@ -144,20 +144,20 @@ pub compound BuildSettings {
   Vec<str> ldflags;
   // A freestanding build: no C library and no runtime (see
   // `is_freestanding_build`).
-  flag freestanding;
+  flag     freestanding;
   // Runs `main` on the process's own first thread instead of a worker
   // thread with its own stack (see `is_os_main_thread_build`).
-  flag os_main_thread;
+  flag     os_main_thread;
   // Which C runtime an MSVC-ABI build links: "" or "static" for the
   // static one, "dll" for the DLL one most prebuilt Windows libraries use.
-  str c_runtime;
+  str      c_runtime;
   // The CPU the program is built for (`x86_64`, `aarch64`, ...), when it
   // isn't this machine's own: what `asm arch` blocks are checked against.
-  str target_arch;
+  str      target_arch;
   // What `fun build` produces: "" (or "exe") for linked executables, or
   // "object" for object files under `fun-out/obj` a separate link step
   // combines.
-  str output;
+  str      output;
 }
 
 // No `[build]` settings at all.

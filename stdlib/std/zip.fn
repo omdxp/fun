@@ -14,56 +14,56 @@ use std.string;
 use std.c.mem;
 use std.math;
 
-const num ZIP_LOCAL = 0x04034b50;
-const num ZIP_CENTRAL = 0x02014b50;
-const num ZIP_END = 0x06054b50;
-const num ZIP64_END = 0x06064b50;
-const num ZIP64_LOCATOR = 0x07064b50;
+const num     ZIP_LOCAL     = 0x04034b50;
+const num     ZIP_CENTRAL   = 0x02014b50;
+const num     ZIP_END       = 0x06054b50;
+const num     ZIP64_END     = 0x06064b50;
+const num     ZIP64_LOCATOR = 0x07064b50;
 // Names are UTF-8.
-const num ZIP_FLAG_UTF8 = 0x0800;
+const num     ZIP_FLAG_UTF8 = 0x0800;
 // Made by Unix, under version 6.3 of the format, so the permission bits
 // sit in the external attributes.
-const num ZIP_MADE_BY = 0x033F;
-const num ZIP_MAX16 = 0xFFFF;
-const num ZIP_MAX32 = 0xFFFFFFFF;
+const num     ZIP_MADE_BY   = 0x033F;
+const num     ZIP_MAX16     = 0xFFFF;
+const num     ZIP_MAX32     = 0xFFFFFFFF;
 // The kind of file a Unix mode says: a regular file or a directory.
-const num ZIP_MODE_FILE = 0x8000;
-const num ZIP_MODE_DIR = 0x4000;
+const num     ZIP_MODE_FILE = 0x8000;
+const num     ZIP_MODE_DIR  = 0x4000;
 // `rw-r--r--` and `rwxr-xr-x`, the usual modes for a file and a directory.
 pub const num ZIP_FILE_MODE = 0x1A4;
-pub const num ZIP_DIR_MODE = 0x1ED;
+pub const num ZIP_DIR_MODE  = 0x1ED;
 
 // One file or directory in an archive.
 pub compound ZipEntry {
-  str name;
+  str  name;
   // Its length once read, its length as stored, and how it is stored: 0
   // as it is, 8 deflated.
-  num size;
-  num compressed;
-  num method;
-  u32 crc;
+  num  size;
+  num  compressed;
+  num  method;
+  u32  crc;
   // Its permission bits, or 0 when the archive came from a system that
   // keeps none, and when it last changed, in seconds since 1970.
-  num mode;
-  num modified;
+  num  mode;
+  num  modified;
   flag is_dir;
-  num header_offset;
+  num  header_offset;
 }
 
 // An archive being written. `finish` writes its directory and closes it.
 pub compound ZipWriter {
-  File file;
-  num offset;
+  File          file;
+  num           offset;
   Vec<ZipEntry> entries;
   // Sizes and offsets from here up are written as ZIP64; lowered by the
   // tests so they can reach it.
-  num _zip64_from;
+  num           _zip64_from;
 }
 
 // An archive being read.
 pub compound ZipReader {
-  File file;
-  num file_size;
+  File          file;
+  num           file_size;
   Vec<ZipEntry> entries;
 }
 
@@ -248,9 +248,9 @@ impl ZipWriter {
     str name,
     u8* data,
     num len,
-    num mode = ZIP_FILE_MODE,
+    num mode     = ZIP_FILE_MODE,
     num modified = 0,
-    num level = 6
+    num level    = 6
   ) Result<flag, Error> {
     ZipEntry e;
     e.name = name;

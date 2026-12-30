@@ -71,7 +71,7 @@ pub fun incoming_calls(AnalysisCache* cache, Documents* docs, str name) str {
   Vec<Occurrence> found;
   found.init();
   defer found.free();
-  _collect_occurrences(cache, docs, name, .None, &found);
+  _collect_occurrences(cache, docs, name, .None, false, &found);
 
   Vec<_CallerGroup> groups;
   groups.init(4);
@@ -266,19 +266,19 @@ pub fun outgoing_calls(AnalysisCache* cache, Document doc, str name) str {
 // far - incomingCalls/outgoingCalls each build one of these per
 // distinct function, not one per occurrence.
 compound _CallerGroup {
-  str name;
-  Pos pos;
-  str uri;
-  str text;
+  str       name;
+  Pos       pos;
+  str       uri;
+  str       text;
   Vec<Span> call_sites;
 }
 
 fun _group_call(
   Vec<_CallerGroup>* groups,
-  str uri,
-  Declaration d,
-  Span site,
-  str site_text
+  str                uri,
+  Declaration        d,
+  Span               site,
+  str                site_text
 ) {
   num i = 0;
   for i < groups.len {

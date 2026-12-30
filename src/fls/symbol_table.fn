@@ -27,7 +27,7 @@ use std.option;
 // path, not a URI; storing both here avoids re-deriving one from the
 // other at every query.
 pub compound IndexedDeclaration {
-  str uri;
+  str         uri;
   Declaration decl;
 }
 

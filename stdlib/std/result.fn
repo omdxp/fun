@@ -38,7 +38,7 @@ impl Result<T, E> {
   // Return true when the result is Ok.
   pub is_ok() flag {
     fit *self {
-      .Ok(v) -> { ret true; }
+      .Ok(v)  -> { ret true; }
       .Err(e) -> { ret false; }
     }
     ret false;
@@ -47,7 +47,7 @@ impl Result<T, E> {
   // Return true when the result is Err.
   pub is_err() flag {
     fit *self {
-      .Ok(v) -> { ret false; }
+      .Ok(v)  -> { ret false; }
       .Err(e) -> { ret true; }
     }
     ret true;
@@ -56,7 +56,7 @@ impl Result<T, E> {
   // Return the Ok value, or `fallback` when Err.
   pub unwrap_or(T fallback) T {
     fit *self {
-      .Ok(v) -> { ret v; }
+      .Ok(v)  -> { ret v; }
       .Err(e) -> { ret fallback; }
     }
     ret fallback;
@@ -68,7 +68,7 @@ impl Result<T, E> {
   // `is_ok()` or matched the variant.
   pub unwrap() T {
     fit *self {
-      .Ok(v) -> { ret v; }
+      .Ok(v)  -> { ret v; }
       .Err(e) -> { ret panic("called unwrap() on an Err value"); }
     }
   }
@@ -77,7 +77,7 @@ impl Result<T, E> {
   // aborted) on Ok - the mirror of `unwrap()`.
   pub unwrap_err() E {
     fit *self {
-      .Ok(v) -> { ret panic("called unwrap_err() on an Ok value"); }
+      .Ok(v)  -> { ret panic("called unwrap_err() on an Ok value"); }
       .Err(e) -> { ret e; }
     }
   }
@@ -85,7 +85,7 @@ impl Result<T, E> {
   // Return `other` when this result is Ok; otherwise keep this Err.
   pub and(Result<T, E> other) Result<T, E> {
     fit *self {
-      .Ok(v) -> { ret other; }
+      .Ok(v)  -> { ret other; }
       .Err(e) -> { ret .Err(e); }
     }
     ret other;
@@ -94,7 +94,7 @@ impl Result<T, E> {
   // Return this result when it is Ok; otherwise return `other`.
   pub or(Result<T, E> other) Result<T, E> {
     fit *self {
-      .Ok(v) -> { ret .Ok(v); }
+      .Ok(v)  -> { ret .Ok(v); }
       .Err(e) -> { ret other; }
     }
     ret other;

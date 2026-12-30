@@ -20,7 +20,7 @@ use std.c.mem;
 
 // One place a name is written.
 pub compound Occurrence {
-  str document_uri;
+  str  document_uri;
   Span span;
 }
 
@@ -39,7 +39,8 @@ pub fun document_highlights(AnalysisCache* cache, Document doc, num line, num ch
   found.init(8);
   defer found.free();
   let target = _target_at(cache, doc, line, character);
-  _occurrences_in_doc(cache, doc, doc.uri, name, target, &found);
+  flag modules = _names_a_module(cache, doc, line, character);
+  _occurrences_in_doc(cache, doc, doc.uri, name, target, modules, &found);
 
   StringBuilder b = string_builder_init(128);
   b.append("[");
@@ -68,10 +69,10 @@ pub fun document_highlights(AnalysisCache* cache, Document doc, num line, num ch
 // client is sent.
 pub fun references(
   AnalysisCache* cache,
-  Documents* docs,
-  Document doc,
-  num line,
-  num character
+  Documents*     docs,
+  Document       doc,
+  num            line,
+  num            character
 ) str {
   str name = name_at(cache, doc, line, character);
   if equals(name, "") {
@@ -86,6 +87,7 @@ pub fun references(
     docs,
     name,
     _target_at(cache, doc, line, character),
+    _names_a_module(cache, doc, line, character),
     &found
   );
 
@@ -113,10 +115,10 @@ pub fun references(
 // same program doesn't just shadow it, it breaks the build the moment
 // both declarations sit in one merged program together.
 fun _collides_with_existing(
-  AnalysisCache* cache,
-  Documents* docs,
+  AnalysisCache*   cache,
+  Documents*       docs,
   Vec<Occurrence>* found,
-  str new_name
+  str              new_name
 ) flag {
   Vec<str> checked;
   checked.init(4);
@@ -150,17 +152,17 @@ fun _collides_with_existing(
 // is refused rather than applied.
 pub fun rename_symbol(
   AnalysisCache* cache,
-  Documents* docs,
-  Document doc,
-  num line,
-  num character,
-  str new_name
+  Documents*     docs,
+  Document       doc,
+  num            line,
+  num            character,
+  str            new_name
 ) str {
   if !is_identifier(new_name) {
     ret "null";
   }
   str name = name_at(cache, doc, line, character);
-  if equals(name, "") || equals(name, new_name) {
+  if equals(name, "") || equals(name, new_name) || _names_a_module(cache, doc, line, character) {
     ret "null";
   }
 
@@ -172,6 +174,7 @@ pub fun rename_symbol(
     docs,
     name,
     _target_at(cache, doc, line, character),
+    false,
     &found
   );
   if found.len == 0 {
@@ -247,7 +250,7 @@ pub fun name_at(AnalysisCache* cache, Document doc, num line, num character) str
   Token t = found.unwrap();
   fit t.type {
     .Identifier -> { ret token_word(t); }
-    _ -> {}
+    _           -> {}
   }
   ret "";
 }
@@ -276,13 +279,15 @@ pub fun is_identifier(str s) flag {
   ret true;
 }
 
-// Every place `name` is written, across the documents a client holds.
+// Every place `name` is written, across the documents a client holds: as
+// a module in imports for `modules`, else everywhere but there.
 pub fun _collect_occurrences(
-  AnalysisCache* cache,
-  Documents* docs,
-  str name,
+  AnalysisCache*      cache,
+  Documents*          docs,
+  str                 name,
   Option<Declaration> target,
-  Vec<Occurrence>* out
+  flag                modules,
+  Vec<Occurrence>*    out
 ) {
   Vec<str> uris = docs.all_uris();
   defer uris.free();
@@ -294,7 +299,7 @@ pub fun _collect_occurrences(
     if held.is_none() {
       continue;
     }
-    _occurrences_in_doc(cache, held.unwrap(), document_uri, name, target, out);
+    _occurrences_in_doc(cache, held.unwrap(), document_uri, name, target, modules, out);
   }
 }
 
@@ -313,6 +318,15 @@ fun _target_at(AnalysisCache* cache, Document doc, num line, num character) Opti
   ret resolve_at(cache, doc, &tokens, found.unwrap(), line);
 }
 
+// Whether the name at `line`/`character` is part of an import's path,
+// which only moving the file can change.
+fun _names_a_module(AnalysisCache* cache, Document doc, num line, num character) flag {
+  Analyzed read = cache.of(doc);
+  let found = token_at(&read.tokens, line, character);
+  ret found.is_some() &&
+    in_import_path(&read.tokens, index_of_token(&read.tokens, found.unwrap()));
+}
+
 // True when `a` and `b` are the same declaration.
 fun _same_declaration(Declaration a, Declaration b) flag {
   ret a.kind == b.kind && equals(a.name, b.name) && equals(a.container, b.container) &&
@@ -326,10 +340,10 @@ fun _same_declaration(Declaration a, Declaration b) flag {
 // nothing resolves, since a file that doesn't parse right now still
 // spells the name.
 fun _occurrence_matches(
-  AnalysisCache* cache,
-  Document d,
-  Vec<Token>* tokens,
-  Token tok,
+  AnalysisCache*      cache,
+  Document            d,
+  Vec<Token>*         tokens,
+  Token               tok,
   Option<Declaration> target
 ) flag {
   if target.is_none() {
@@ -346,14 +360,17 @@ fun _occurrence_matches(
   }
 }
 
-// Every place `name` is written in `d` alone that belongs with `target`.
+// Every place `name` is written in `d` alone that belongs with `target`,
+// in imports for `modules`, else everywhere but there: a module isn't
+// what's declared in it, though they're often spelled alike.
 fun _occurrences_in_doc(
-  AnalysisCache* cache,
-  Document d,
-  str document_uri,
-  str name,
+  AnalysisCache*      cache,
+  Document            d,
+  str                 document_uri,
+  str                 name,
   Option<Declaration> target,
-  Vec<Occurrence>* out
+  flag                modules,
+  Vec<Occurrence>*    out
 ) {
   Analyzed read = cache.of(d);
   if !read.lexed {
@@ -366,7 +383,7 @@ fun _occurrences_in_doc(
     t = t + 1;
     fit tok.type {
       .Identifier -> {
-        if equals(token_word(tok), name) &&
+        if equals(token_word(tok), name) && in_import_path(&tokens, t - 1) == modules &&
           _occurrence_matches(cache, d, &tokens, tok, target) {
           Occurrence o;
           o.document_uri = document_uri;

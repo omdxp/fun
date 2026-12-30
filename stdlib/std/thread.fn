@@ -14,7 +14,7 @@ pub compound Thread {
   // Underlying pthread handle.
   pthread_t handle;
   // True once started and not yet joined/detached.
-  flag started;
+  flag      started;
 }
 
 // Creates a thread handle in stopped state.

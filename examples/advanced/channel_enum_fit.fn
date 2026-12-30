@@ -34,7 +34,7 @@ async fun worker(Channel<Job>* inbox, Channel<Reply>* outbox) {
   fit <- inbox {
     Job.Square(v) -> { outbox <- Reply.Done(v * v); }
     Job.Negate(v) -> { outbox <- Reply.Done(0 - v); }
-    Job.Quit -> { outbox <- Reply.Bye; }
+    Job.Quit      -> { outbox <- Reply.Bye; }
   }
 }
 
@@ -61,7 +61,7 @@ fun main() num {
   for got < 3 {
     fit <- outbox {
       Reply.Done(r) -> { sum = sum + r; }
-      Reply.Bye -> { byes = byes + 1; }
+      Reply.Bye     -> { byes = byes + 1; }
     }
     got = got + 1;
   }

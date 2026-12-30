@@ -21,9 +21,9 @@ use std.c.mem;
 // The quick fixes available for `diags`, as the result a client is
 // sent.
 pub fun code_actions(
-  AnalysisCache* cache,
-  Document doc,
-  str document_uri,
+  AnalysisCache*   cache,
+  Document         doc,
+  str              document_uri,
   Vec<Diagnostic>* diags
 ) str {
   Vec<str> lines = split(doc.text, '\n');

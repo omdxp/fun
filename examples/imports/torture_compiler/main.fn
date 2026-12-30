@@ -68,7 +68,7 @@ fun main() num {
   // this instead of silently ignoring the leftover tokens.
   Result<Expr *, Error> bad_r = parse("2 + 3 4");
   fit bad_r {
-    Result.Ok(v) -> { printf("bad parse (unexpected success)\n"); }
+    Result.Ok(v)  -> { printf("bad parse (unexpected success)\n"); }
     Result.Err(e) -> { println_fmt("rejected      = {}", e.message); }
   }
 

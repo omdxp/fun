@@ -24,7 +24,7 @@ use std.option;
 // One declaration's own parameter names and defaults, borrowed from its
 // AST node (never freed here).
 compound _DefaultsEntry {
-  Vec<str> params;
+  Vec<str>       params;
   Vec<DataType*> defaults;
 }
 
@@ -110,8 +110,8 @@ fun _declares_defaults(Vec<DataType*>* defaults) flag {
 // Registers `decl`'s defaults when it declares any, returning the first
 // problem found ("" when none).
 fun _register(
-  str decl,
-  Vec<str>* params,
+  str             decl,
+  Vec<str>*       params,
   Vec<DataType*>* defaults,
   Map<str,
   _DefaultsEntry>* table
@@ -221,12 +221,12 @@ fun _fill_node(Node* node, Map<str, _DefaultsEntry>* table, str* err) {
       _fill_dtype_vec(&e.generic_args, table, err);
     }
     .ExpressionParenthesis(inner) -> { _fill_node(inner, table, err); }
-    .Panic(inner) -> { _fill_node(inner, table, err); }
-    .Bracket(inner) -> { _fill_node(inner, table, err); }
-    .StatementReturn(inner) -> { _fill_node(inner, table, err); }
-    .StatementDefer(inner) -> { _fill_node(inner, table, err); }
-    .StatementElse(inner) -> { _fill_node(inner, table, err); }
-    .StatementFork(inner) -> { _fill_node(inner, table, err); }
+    .Panic(inner)                 -> { _fill_node(inner, table, err); }
+    .Bracket(inner)               -> { _fill_node(inner, table, err); }
+    .StatementReturn(inner)       -> { _fill_node(inner, table, err); }
+    .StatementDefer(inner)        -> { _fill_node(inner, table, err); }
+    .StatementElse(inner)         -> { _fill_node(inner, table, err); }
+    .StatementFork(inner)         -> { _fill_node(inner, table, err); }
     .Variable(v) -> {
       _fill_dtype(v.var_type, table, 0, err);
       if v.has_val {

@@ -13,12 +13,12 @@ use std.fs;
 
 // One document a client has open.
 pub compound Document {
-  str uri;
-  str path;
-  str text;
+  str  uri;
+  str  path;
+  str  text;
   // The revision the client last sent, which a stale reply can be
   // checked against.
-  num version;
+  num  version;
   // Set only by `edited()` for a single ranged edit - `opened()`,
   // `replaced()`, and more than one content change landing in the
   // same `didChange` all leave it false. `AnalysisCache.of()` reads
@@ -27,12 +27,12 @@ pub compound Document {
   // which is always correct. 0-indexed, the same as the LSP range it
   // came from - the OLD span being replaced, not the new one.
   flag has_edit_range;
-  num edit_start_line;
-  num edit_end_line;
+  num  edit_start_line;
+  num  edit_end_line;
   // Lines in the replacement text (its own '\n' count) - together
   // with the two fields above, enough to compute the line delta a
   // fast-path splice shifts the replacement subtree's own Pos by.
-  num edit_replacement_lines;
+  num  edit_replacement_lines;
   // `version` as of just before this edit was applied. `has_edit_range`
   // alone isn't enough to prove the recorded range describes the WHOLE
   // diff since the last analysis: it is never cleared on a successful
@@ -49,7 +49,7 @@ pub compound Document {
   // since last analysis" (safe) from "more than one, only the latest
   // recorded" (unsafe) without `AnalysisCache` needing to reach back
   // into `Documents` at all.
-  num edit_base_version;
+  num  edit_base_version;
 }
 
 // Every document a client has open, by URI, plus a second store for a

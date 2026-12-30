@@ -22,7 +22,7 @@ use std.io;
 pub compound Library {
   raw* handle;
   // The path it was opened from.
-  str path;
+  str  path;
 }
 
 // Opens the shared library at `path`: a full path, or a bare file name the

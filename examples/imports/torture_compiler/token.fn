@@ -20,16 +20,16 @@ pub enum Token {
 impl Token as Display {
   pub to_string() str {
     fit *self {
-      Token.Num(n) -> { ret format("Num({})", n); }
+      Token.Num(n)      -> { ret format("Num({})", n); }
       Token.Ident(name) -> { ret format("Ident({})", name); }
-      Token.Plus -> { ret "Plus"; }
-      Token.Minus -> { ret "Minus"; }
-      Token.Star -> { ret "Star"; }
-      Token.Slash -> { ret "Slash"; }
-      Token.LParen -> { ret "LParen"; }
-      Token.RParen -> { ret "RParen"; }
-      Token.Comma -> { ret "Comma"; }
-      Token.Eof -> { ret "Eof"; }
+      Token.Plus        -> { ret "Plus"; }
+      Token.Minus       -> { ret "Minus"; }
+      Token.Star        -> { ret "Star"; }
+      Token.Slash       -> { ret "Slash"; }
+      Token.LParen      -> { ret "LParen"; }
+      Token.RParen      -> { ret "RParen"; }
+      Token.Comma       -> { ret "Comma"; }
+      Token.Eof         -> { ret "Eof"; }
     }
   }
 }

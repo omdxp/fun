@@ -42,7 +42,7 @@ pub compound Diagnostic {
 // `diagnose`'s own result for one document revision, kept until a
 // newer one arrives.
 compound DiagnosedEntry {
-  num version;
+  num             version;
   Vec<Diagnostic> diagnostics;
 }
 

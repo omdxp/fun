@@ -10,24 +10,24 @@ use std.option;
 // Generic open-addressing hash map.
 pub compound Map<K, V> {
   // Key storage array.
-  K* key_slots;
+  K*    key_slots;
   // Value storage array.
-  V* value_slots;
+  V*    value_slots;
   // Occupied-slot flags.
   flag* used;
   // Tombstone flags for deleted slots.
   flag* tomb;
   // Number of live entries.
-  num len;
+  num   len;
   // Allocated slot capacity.
-  num cap;
+  num   cap;
   // Cursor for `impl Map<K, V> as Iterator<(K, V)>`'s own `next()`. A
   // `for` loop always drives iteration through a fresh copy of the value
   // it started from (never the caller's own variable), so this cursor
   // never observably leaks across two independent loops over "the same"
   // Map, or a loop nested inside another over the same Map.
   // Compiler-internal, not meant to be read or written directly.
-  num __iter_pos;
+  num   __iter_pos;
 }
 
 impl Map<K, V> as Sized {

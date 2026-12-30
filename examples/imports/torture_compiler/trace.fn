@@ -8,7 +8,7 @@ use std.io;
 use std.shapes;
 
 pub compound Trace<T: num | dec> {
-  T value;
+  T         value;
   Trace<T>* next;
 }
 

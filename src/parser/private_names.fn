@@ -18,8 +18,8 @@ use std.io;
 // whether that's a type, whether it's public, and whether it binds an
 // existing C symbol, which keeps its spelling.
 compound TopDecl {
-  str name;
-  str file;
+  str  name;
+  str  file;
   flag is_type;
   flag is_public;
   flag binding;
@@ -113,11 +113,11 @@ pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
     }
     decls.push(
       TopDecl{
-        name = name.unwrap(),
-        file = n.pos.filename,
-        is_type = is_type,
+        name      = name.unwrap(),
+        file      = n.pos.filename,
+        is_type   = is_type,
         is_public = n.flags.is_public,
-        binding = binding
+        binding   = binding
       }
     );
   }
@@ -245,8 +245,8 @@ fun declares_local(Node* n, str name) flag {
         }
       }
     }
-    .StatementIf(s) -> { ret declares_local(s.body, name); }
-    .StatementElseIf(s) -> { ret declares_local(s.body, name); }
+    .StatementIf(s)       -> { ret declares_local(s.body, name); }
+    .StatementElseIf(s)   -> { ret declares_local(s.body, name); }
     .StatementElse(inner) -> { ret declares_local(inner, name); }
     .StatementFor(fk) -> {
       fit fk {
@@ -363,12 +363,12 @@ fun rename_node(Node* n, str old, str new, flag is_type) {
       } elif e.has_right {
         fit e.right.kind {
           .Identifier(_) -> {}
-          _ -> { rename_node(e.right, old, new, is_type); }
+          _              -> { rename_node(e.right, old, new, is_type); }
         }
       }
     }
     .ExpressionParenthesis(inner) -> { rename_node(inner, old, new, is_type); }
-    .Panic(inner) -> { rename_node(inner, old, new, is_type); }
+    .Panic(inner)                 -> { rename_node(inner, old, new, is_type); }
     .Variable(v) -> {
       // Only reached for a top-level declaration or one in a body with no
       // local of this spelling, so a match is the declaration itself.
@@ -398,9 +398,9 @@ fun rename_node(Node* n, str old, str new, flag is_type) {
       }
     }
     .StatementReturn(inner) -> { rename_node(inner, old, new, is_type); }
-    .StatementDefer(inner) -> { rename_node(inner, old, new, is_type); }
-    .StatementFork(inner) -> { rename_node(inner, old, new, is_type); }
-    .StatementElse(inner) -> { rename_node(inner, old, new, is_type); }
+    .StatementDefer(inner)  -> { rename_node(inner, old, new, is_type); }
+    .StatementFork(inner)   -> { rename_node(inner, old, new, is_type); }
+    .StatementElse(inner)   -> { rename_node(inner, old, new, is_type); }
     .StatementIf(s) -> {
       rename_node(s.condition, old, new, is_type);
       rename_node(s.body, old, new, is_type);

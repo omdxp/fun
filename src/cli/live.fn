@@ -1,0 +1,418 @@
+// The live view of `fun test` on a terminal: a line at the bottom that
+// says how far the run is and what it's on, with each file's result left
+// above it as it ends. Off a terminal and in CI there's no such line, only
+// the results.
+
+use ..parser.notes;
+use std.dynlib;
+use std.io;
+use std.option;
+use std.result;
+use std.string;
+use std.sync;
+use std.sys;
+use std.thread_spawn;
+use std.time;
+use std.vec;
+
+const num FRAME_MS       = 80;
+const num BAR_CELLS      = 24;
+// Room at the end of a file's line for its count and time.
+const num RESULT_COLUMNS = 26;
+// How wide a file's name is given, at most.
+const num NAME_COLUMNS   = 64;
+const num UTF8_CODE_PAGE = 65001;
+
+pub enum Tint {
+  Good  = 32,
+  Bad   = 31,
+  Busy  = 36,
+  Faint = 90
+}
+
+compound LiveView {
+  flag             live;
+  flag             colored;
+  num              columns;
+  // The Windows console's code page before the view, put back after it.
+  num              code_page;
+  Mutex            lock;
+  RuntimeAsyncTask ticker;
+  num              started_ns;
+  num              frame;
+  // What the run counts, and how many of them have ended and failed. A
+  // total of 0 shows no bar.
+  num              total;
+  num              done;
+  num              failed;
+  // What is running now, oldest first.
+  Vec<str>         running;
+}
+
+LiveView view;
+
+// Terminal facts are asked of the system here rather than through
+// `std.term`, whose runtime is newer than the release `fun` is built with.
+
+// The Windows console on standard output: its width, or 0 without one,
+// once it's set to act on escape sequences and show UTF-8.
+fun windows_columns() num {
+  let kernel = library_open("kernel32.dll");
+  if kernel.is_err() {
+    ret 0;
+  }
+  Library lib = kernel.unwrap();
+  let get_handle = lib.symbol("GetStdHandle").unwrap() as fun(u32) raw*;
+  let get_mode = lib.symbol("GetConsoleMode").unwrap() as fun(raw*, u32*) i32;
+  let set_mode = lib.symbol("SetConsoleMode").unwrap() as fun(raw*, u32) i32;
+  let get_page = lib.symbol("GetConsoleOutputCP").unwrap() as fun() u32;
+  let set_page = lib.symbol("SetConsoleOutputCP").unwrap() as fun(u32) i32;
+  let get_info = lib.symbol("GetConsoleScreenBufferInfo").unwrap() as fun(raw*, i16*) i32;
+  raw* output = get_handle(4294967285);
+  u32 mode = 0;
+  if get_mode(output, &mode) == 0 || set_mode(output, mode | 4) == 0 {
+    ret 0;
+  }
+  view.code_page = get_page() as num;
+  if set_page(UTF8_CODE_PAGE as u32) == 0 {
+    ret 0;
+  }
+  // The window's left and right columns are the sixth and eighth numbers.
+  i16[11] info;
+  if get_info(output, info) == 0 {
+    ret 80;
+  }
+  ret (info[7] as num) - (info[5] as num) + 1;
+}
+
+fun restore_code_page() {
+  if view.code_page == 0 || view.code_page == UTF8_CODE_PAGE {
+    ret;
+  }
+  let kernel = library_open("kernel32.dll");
+  if kernel.is_ok() {
+    let set_page = kernel.unwrap().symbol("SetConsoleOutputCP").unwrap() as fun(u32) i32;
+    _ = set_page(view.code_page as u32);
+  }
+}
+
+// The terminal on standard output's width, or 0 without one.
+fun posix_columns() num {
+  let program = library_open(nil);
+  if program.is_err() {
+    ret 0;
+  }
+  Library lib = program.unwrap();
+  let is_terminal = lib.symbol("isatty");
+  if is_terminal.is_none() || (is_terminal.unwrap() as fun(i32) i32) (1) == 0 {
+    ret 0;
+  }
+  // Rows, then columns.
+  u16[4] size;
+  size[1] = 0;
+  let get_size = lib.symbol("tcgetwinsize");
+  if get_size.is_some() {
+    _ = (get_size.unwrap() as fun(i32, u16*) i32) (1, size);
+  } elif equals(TARGET_OS, "linux") {
+    let control = lib.symbol("ioctl");
+    if control.is_some() {
+      _ = (control.unwrap() as fun(i32, u64, u16*) i32) (1, 21523, size);
+    }
+  }
+  ret size[1] > 0 ? size[1] as num : 80;
+}
+
+// Starts the view if standard output is a terminal it can be drawn on,
+// counting to `total`; false when it isn't, and results only print then.
+pub fun live_open(num total) flag {
+  if !equals(env_or("CI", ""), "") || equals(env_or("TERM", ""), "dumb") {
+    ret false;
+  }
+  num wide = equals(TARGET_OS, "windows") ? windows_columns() : posix_columns();
+  if wide < 40 {
+    ret false;
+  }
+  start_view(total, wide);
+  ret true;
+}
+
+// Starts the view, `wide` columns across, whatever it's drawn on.
+fun start_view(num total, num wide) {
+  view.live = true;
+  view.colored = equals(env_or("NO_COLOR", ""), "");
+  view.columns = wide;
+  view.lock = mutex_new();
+  view.started_ns = monotonic_ns();
+  view.frame = 0;
+  view.total = total;
+  view.done = 0;
+  view.failed = 0;
+  view.running.init(8);
+  take_notes(live_say);
+  view.ticker = spawn(fun() {
+    flag drawing = true;
+    for drawing {
+      view.lock.lock();
+      drawing = view.live;
+      if drawing {
+        view.frame += 1;
+        draw_view();
+      }
+      view.lock.unlock();
+      sleep_ms(FRAME_MS);
+    }
+  });
+}
+
+// How long the view has been up, in milliseconds.
+pub fun live_ms() num {
+  ret (monotonic_ns() - view.started_ns) / 1000000;
+}
+
+// Ends the view, leaving `closing` where its line was; "" leaves nothing.
+pub fun live_close(str closing = "") {
+  view.lock.lock();
+  view.live = false;
+  clear_view();
+  if !equals(closing, "") {
+    println(closing);
+  }
+  _ = Sink.Stdout.flush();
+  view.lock.unlock();
+  _ = view.ticker.join(nil);
+  leave_notes();
+  restore_code_page();
+}
+
+// Prints `text`, above the view's line when it's up.
+pub fun live_say(str text) {
+  if !view.live {
+    println(text);
+    ret;
+  }
+  view.lock.lock();
+  clear_view();
+  println(text);
+  draw_view();
+  view.lock.unlock();
+}
+
+// Says `name` is running.
+pub fun live_begin(str name) {
+  if !view.live {
+    ret;
+  }
+  view.lock.lock();
+  view.running.push(name);
+  view.lock.unlock();
+}
+
+// Says `name` has ended, and whether it failed.
+pub fun live_end(str name, flag failed) {
+  if !view.live {
+    ret;
+  }
+  view.lock.lock();
+  num at = view.running.index_of(name);
+  if at >= 0 {
+    _ = view.running.remove_at(at);
+  }
+  view.done += 1;
+  if failed {
+    view.failed += 1;
+  }
+  view.lock.unlock();
+}
+
+// Shows what's going on in place of a count, until `live_count`.
+pub fun live_doing(str what) {
+  view.lock.lock();
+  view.running.clear();
+  view.running.push(what);
+  view.total = 0;
+  view.lock.unlock();
+}
+
+// Counts to `total` from here on.
+pub fun live_count(num total) {
+  view.lock.lock();
+  view.running.clear();
+  view.total = total;
+  view.lock.unlock();
+}
+
+fun clear_view() {
+  print("\r\x1b[2K");
+}
+
+fun draw_view() {
+  str line = status_line(&view, live_ms());
+  // The cursor goes back to the line's start, where what prints next goes.
+  print("\r\x1b[2K");
+  print(line);
+  print("\r");
+  _ = Sink.Stdout.flush();
+  free(line);
+}
+
+// `text` in `tint`, where colors show.
+pub fun tinted(Tint tint, str text) str {
+  ret tinted_if(view.live ? view.colored : log_has_color(), tint, text);
+}
+
+// Whether output that isn't on a terminal is shown in color all the same,
+// as GitHub's and GitLab's logs are.
+fun log_has_color() flag {
+  for name : ["FORCE_COLOR", "GITHUB_ACTIONS", "GITLAB_CI"] {
+    if !equals(env_or(name, ""), "") {
+      ret equals(env_or("NO_COLOR", ""), "");
+    }
+  }
+  ret false;
+}
+
+fun tinted_if(flag colored, Tint tint, str text) str {
+  ret colored ? format("\x1b[{num}m{str}\x1b[0m", tint as num, text) : format("{str}", text);
+}
+
+// The view's line `ms` into the run: a turning mark, a bar with the count,
+// the time, and what's running, as much of it as fits.
+fun status_line(LiveView* v, num ms) str {
+  str[10] turning = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+  StringBuilder b = string_builder_init(256);
+  b.append("  ");
+  b.append(tinted_if(v.colored, .Busy, turning[v.frame % 10]));
+  b.append(" ");
+  num used = 4;
+  if v.total > 0 {
+    num filled = v.done * BAR_CELLS / v.total;
+    if filled > BAR_CELLS {
+      filled = BAR_CELLS;
+    }
+    b.append(tinted_if(v.colored, v.failed > 0 ? .Bad : .Good, repeat("━", filled)));
+    b.append(tinted_if(v.colored, .Faint, repeat("─", BAR_CELLS - filled)));
+    str count = format("  {num}/{num}", v.done, v.total);
+    b.append(count);
+    used += BAR_CELLS + len(count);
+  }
+  str took = format("  {str}  ", short_time(ms / 1000 * 1000));
+  if v.total == 0 {
+    took = "";
+  }
+  b.append(took);
+  used += len(took);
+  // One column is left free, since a full line may wrap.
+  num left = v.columns - used - 1;
+  StringBuilder names = string_builder_init(96);
+  num i = 0;
+  for i < v.running.len {
+    str name = v.running.get(i);
+    str piece = i == 0 ? name : format(", {str}", name);
+    if names.len() + len(piece) > left {
+      break;
+    }
+    names.append(piece);
+    i += 1;
+  }
+  b.append(tinted_if(v.colored, .Faint, names.build()));
+  if v.total == 0 {
+    b.append(format("  {str}", short_time(ms / 1000 * 1000)));
+  }
+  ret b.build();
+}
+
+// `ms` as a person says it: `640ms`, `2.9s`, `1m 18s`.
+pub fun short_time(num ms) str {
+  if ms > 0 && ms < 1000 {
+    ret format("{num}ms", ms);
+  }
+  if ms % 1000 == 0 && ms < 60000 {
+    ret format("{num}s", ms / 1000);
+  }
+  if ms < 60000 {
+    ret format("{num}.{num}s", ms / 1000, ms % 1000 / 100);
+  }
+  ret format("{num}m {num}s", ms / 60000, ms % 60000 / 1000);
+}
+
+// A result's line: a check mark, or a cross when `failed`, beside `name`,
+// then `detail` and how long it took, in columns `longest` names wide.
+pub fun result_line(str name, str detail, num ms, flag failed, num longest) str {
+  num wide = longest < NAME_COLUMNS ? longest : NAME_COLUMNS;
+  num most = view.columns - RESULT_COLUMNS;
+  if view.live && wide > most {
+    wide = most;
+  }
+  num gap = wide - len(name);
+  str mark = failed ? tinted(.Bad, "✗") : tinted(.Good, "✓");
+  ret format(
+    "  {str} {str}{str}  {str}",
+    mark,
+    name,
+    repeat(" ", gap > 0 ? gap : 0),
+    tinted(failed ? .Bad : .Faint, format("{str}  {str}", detail, short_time(ms)))
+  );
+}
+
+sequential test "the view counts what ends, says what's told it, and gives notes back when it closes" {
+  start_view(3, 80);
+  live_begin("vec.fn");
+  live_begin("map.fn");
+  live_say("said above it");
+  note("a note while it's up");
+  live_end("vec.fn", false);
+  live_end("map.fn", true);
+  sleep_ms(FRAME_MS * 2);
+  view.lock.lock();
+  num done = view.done;
+  num failed = view.failed;
+  num running = view.running.len;
+  num frames = view.frame;
+  view.lock.unlock();
+  assert done == 2 && failed == 1 && running == 0, "expected two ended, one of them failed";
+  assert frames > 0, "expected it to have been drawn";
+  live_doing("compiling");
+  assert view.total == 0 && view.running.len == 1, "expected no count while something's going on";
+  live_count(5);
+  assert view.total == 5 && view.running.len == 0, "expected a count again";
+  assert live_ms() >= FRAME_MS, "expected the time it's been up";
+  live_close("done");
+  assert !view.live, "expected it closed";
+  live_begin("late.fn");
+  live_end("late.fn", false);
+  assert view.done == 2, "expected nothing counted once it's closed";
+}
+
+test "a result names the file, how it went and how long it took, lined up with the longest" {
+  str line = result_line("a.fn", "2 tests", 640, false, 8);
+  assert contains(line, "a.fn      ") && contains(line, "2 tests  640ms"), line;
+  assert contains(line, "✓") && contains(result_line("a.fn", "x", 1, true, 0), "✗"), line;
+}
+
+test "times read as a person says them" {
+  assert equals(short_time(640), "640ms"), "expected milliseconds under a second";
+  assert equals(short_time(2940), "2.9s"), "expected tenths under a minute";
+  assert equals(short_time(78123), "1m 18s"), "expected minutes and seconds";
+  assert equals(short_time(4000), "4s"), "expected whole seconds plain";
+}
+
+test "the status line shows the count, a bar as far along, and what fits of what's running" {
+  LiveView v;
+  v.colored = false;
+  v.columns = 64;
+  v.frame = 0;
+  v.total = 4;
+  v.done = 2;
+  v.failed = 0;
+  v.running.init(4);
+  v.running.push("vec.fn");
+  v.running.push("map.fn");
+  v.running.push("a_name_far_too_long_for_the_room_left.fn");
+  str line = status_line(&v, 3200);
+  str bar = format("{str}{str}", repeat("━", 12), repeat("─", 12));
+  assert equals(line, format("  ⠋ {str}  2/4  3s  vec.fn, map.fn", bar)), "expected half a bar and two names";
+  v.total = 0;
+  v.running.clear();
+  v.running.push("compiling vec.fn");
+  assert equals(status_line(&v, 1000), "  ⠋ compiling vec.fn  1s"), "expected what's going on in place of a bar";
+}

@@ -29,19 +29,19 @@ use std.set;
 // own body/alternatives - only then is it safe for another alias (or the
 // program at large) to substitute it in.
 compound _ResolvedAlias {
-  flag is_resolved;
-  Vec<str> type_params;
+  flag      is_resolved;
+  Vec<str>  type_params;
   // Parallel to `type_params`: true at a position declared `(Name)`
   // rather than bare `Name` - see `TypeAliasNode.type_param_is_spread`.
   Vec<flag> type_param_is_spread;
-  flag is_bound_list;
+  flag      is_bound_list;
   DataType* body;
-  Vec<str> bound_alternatives;
+  Vec<str>  bound_alternatives;
   // Set the moment any reference to this alias is seen, whether that
   // reference resolves cleanly or not - used to drive the
   // `unused_type_alias` warning, which needs to know about a real
   // reference before this pass erases it by substituting the alias away.
-  flag is_used;
+  flag      is_used;
 }
 
 fun _unresolved_marker() _ResolvedAlias {
@@ -52,13 +52,13 @@ fun _unresolved_marker() _ResolvedAlias {
   Vec<str> empty_alts;
   empty_alts.init(0);
   ret _ResolvedAlias{
-    is_resolved = false,
-    type_params = empty_params,
+    is_resolved          = false,
+    type_params          = empty_params,
     type_param_is_spread = empty_spread,
-    is_bound_list = false,
-    body = nil,
-    bound_alternatives = empty_alts,
-    is_used = false
+    is_bound_list        = false,
+    body                 = nil,
+    bound_alternatives   = empty_alts,
+    is_used              = false
   };
 }
 
@@ -126,10 +126,10 @@ fun _cloned_value(DataType* src) DataType {
 // `spread_flags` (parallel to `params`) marks a param declared `(Name)`
 // rather than bare `Name` - see `TypeAliasNode.type_param_is_spread`.
 fun _substitute_params(
-  DataType* dt,
-  Vec<str>* params,
+  DataType*       dt,
+  Vec<str>*       params,
   Vec<DataType*>* args,
-  Vec<flag>* spread_flags
+  Vec<flag>*      spread_flags
 ) {
   if dt == nil {
     ret;
@@ -213,9 +213,9 @@ fun _substitute_params(
 // during the alias table's own self-resolution rounds to know when
 // another round is still needed.
 fun _expand_dtype(
-  DataType* dt,
+  DataType*                 dt,
   Map<str, _ResolvedAlias>* resolved,
-  flag* saw_unresolved
+  flag*                     saw_unresolved
 ) {
   if dt == nil {
     ret;
@@ -415,17 +415,17 @@ fun _expand_program(Vec<Node>* nodes, Map<str, _ResolvedAlias>* resolved) {
           }
         }
       }
-      .Test(t) -> { _expand_body(t.body, resolved, &unused); }
+      .Test(t)  -> { _expand_body(t.body, resolved, &unused); }
       .Fuzz(fz) -> { _expand_body(fz.body, resolved, &unused); }
-      _ -> {}
+      _         -> {}
     }
   }
 }
 
 fun _expand_function_shaped(
-  FunctionNode* f,
+  FunctionNode*             f,
   Map<str, _ResolvedAlias>* resolved,
-  flag* unused
+  flag*                     unused
 ) {
   if f.has_rtype {
     _expand_dtype(f.rtype, resolved, unused);
@@ -440,7 +440,7 @@ fun _expand_function_shaped(
       }
       fit arg.kind {
         .Variable(v) -> { _expand_dtype(v.var_type, resolved, unused); }
-        _ -> {}
+        _            -> {}
       }
     }
   }
@@ -491,7 +491,7 @@ fun _expand_body(Node* stmt, Map<str, _ResolvedAlias>* resolved, flag* unused) {
       _expand_body(ein.condition, resolved, unused);
       _expand_body(ein.body, resolved, unused);
     }
-    .StatementElse(b) -> { _expand_body(b, resolved, unused); }
+    .StatementElse(b)      -> { _expand_body(b, resolved, unused); }
     .StatementDefer(inner) -> { _expand_body(inner, resolved, unused); }
     .StatementFor(kind) -> {
       fit kind {
@@ -514,7 +514,7 @@ fun _expand_body(Node* stmt, Map<str, _ResolvedAlias>* resolved, flag* unused) {
         _expand_body(b.body, resolved, unused);
       }
     }
-    .StatementFork(inner) -> { _expand_body(inner, resolved, unused); }
+    .StatementFork(inner)   -> { _expand_body(inner, resolved, unused); }
     .StatementReturn(inner) -> { _expand_body(inner, resolved, unused); }
     .StatementAssert(a) -> {
       _expand_body(a.condition, resolved, unused);
@@ -585,7 +585,7 @@ fun _expand_sizeof_operand(Node* operand, Map<str, _ResolvedAlias>* resolved) {
   str named = "";
   fit operand.kind {
     .Identifier(text) -> { named = text; }
-    _ -> { ret; }
+    _                 -> { ret; }
   }
   str bare = named;
   num stars = 0;
@@ -655,7 +655,7 @@ fun _expand_combo_into(
   Vec<str>* combo,
   Map<str,
   _ResolvedAlias>* resolved,
-  flag* unused,
+  flag*          unused,
   Vec<Vec<str>>* out
 ) {
   Vec<Vec<str>> per_position;
@@ -775,9 +775,9 @@ pub fun expand_type_aliases(Vec<Node>* nodes) Option<str> {
         }
       }
       .Compound(c) -> { other_name = c.name; }
-      .Enum(e) -> { other_name = e.name; }
+      .Enum(e)     -> { other_name = e.name; }
       .Variable(v) -> { other_name = v.name; }
-      _ -> {}
+      _            -> {}
     }
     if equals(other_name, "") {
       continue;
@@ -829,13 +829,13 @@ pub fun expand_type_aliases(Vec<Node>* nodes) Option<str> {
       resolved.put(
         name,
         _ResolvedAlias{
-          is_resolved = !saw_unresolved,
-          type_params = a.type_params,
+          is_resolved          = !saw_unresolved,
+          type_params          = a.type_params,
           type_param_is_spread = a.type_param_is_spread,
-          is_bound_list = a.is_bound_list,
-          body = a.body,
-          bound_alternatives = a.bound_alternatives,
-          is_used = prev_used
+          is_bound_list        = a.is_bound_list,
+          body                 = a.body,
+          bound_alternatives   = a.bound_alternatives,
+          is_used              = prev_used
         }
       );
       if saw_unresolved {

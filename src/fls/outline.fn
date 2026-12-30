@@ -33,15 +33,15 @@ use std.c.mem;
 // numbering, which is why they are written out rather than counted from
 // zero; only the kinds this file reports are listed.
 enum OutlineKind {
-  Method = 6,
-  Field = 8,
+  Method      = 6,
+  Field       = 8,
   Enumeration = 10,
-  Interface = 11,
-  Function = 12,
-  Variable = 13,
-  Constant = 14,
-  EnumMember = 22,
-  Struct = 23,
+  Interface   = 11,
+  Function    = 12,
+  Variable    = 13,
+  Constant    = 14,
+  EnumMember  = 22,
+  Struct      = 23,
 }
 
 // One entry in the outline: a `DocumentSymbol`. `range` and
@@ -51,9 +51,9 @@ enum OutlineKind {
 // `range` to contain `selectionRange`, which a single span trivially
 // does.
 compound OutlineEntry {
-  str name;
-  OutlineKind kind;
-  Pos pos;
+  str               name;
+  OutlineKind       kind;
+  Pos               pos;
   Vec<OutlineEntry> children;
 }
 
@@ -134,10 +134,10 @@ fun _outline_kind_for(Declaration d) OutlineKind {
       ret .Function;
     }
     .Compound -> { ret .Struct; }
-    .Enum -> { ret .Enumeration; }
-    .Shape -> { ret .Interface; }
-    .Field -> { ret .Field; }
-    .Variant -> { ret .EnumMember; }
+    .Enum     -> { ret .Enumeration; }
+    .Shape    -> { ret .Interface; }
+    .Field    -> { ret .Field; }
+    .Variant  -> { ret .EnumMember; }
     .Global -> {
       if starts_with(d.detail, "const ") {
         ret .Constant;
@@ -154,10 +154,10 @@ fun _outline_kind_for(Declaration d) OutlineKind {
 // table (kept current by `WorkspaceSymbolTable.ensure_all`) rather than
 // re-walking every document's own AST on every request.
 pub fun workspace_symbols(
-  Documents* docs,
-  AnalysisCache* cache,
+  Documents*            docs,
+  AnalysisCache*        cache,
   WorkspaceSymbolTable* symbols,
-  str query
+  str                   query
 ) str {
   symbols.ensure_all(cache, docs);
   str lower_query = to_lower(query);

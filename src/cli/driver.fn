@@ -8,6 +8,7 @@
 
 use ..parser.import_resolver;
 use ..parser.macro_names;
+use ..parser.notes;
 use cc_output;
 use msvc_env;
 use ..semantics.typecheck;
@@ -20,6 +21,7 @@ use ..ast.ast;
 use ..ast.ast_print;
 use manifest;
 use lower;
+use live;
 use coverage;
 use ..ast.coverage_lines;
 use deps;
@@ -55,100 +57,102 @@ str _cc_cached_value = "";
 pub compound Options {
   // `build`, `test`, `fuzz`, `init`, `add`, `deps`, `lint`, `bindgen`, `doc`,
   // or "" for a plain compile.
-  str subcommand;
+  str          subcommand;
   // `-test`/`-fuzz` given directly (alongside `-in`) rather than via a
   // `test`/`fuzz` subcommand. Only meaningful when `subcommand` is "".
-  flag test_flag;
-  flag fuzz_flag;
-  str input;
-  str output;
+  flag         test_flag;
+  flag         fuzz_flag;
+  str          input;
+  str          output;
   // The `fuzz` target's name, from `fun fuzz <input> <target>`'s optional
   // second positional. Empty when not given (only valid when the file
   // declares exactly one target).
-  str fuzz_target;
+  str          fuzz_target;
   // Compile only, leaving the executable unrun.
-  flag no_exec;
+  flag         no_exec;
   // `-obj`: compile to an object file (`name.o`) and stop, for a program
   // linked in its own separate step.
-  flag obj;
+  flag         obj;
   // Keep the generated C instead of removing it after the build.
-  flag keep_c;
+  flag         keep_c;
   // Build with debug information.
-  flag debug_info;
-  flag show_help;
-  flag show_version;
+  flag         debug_info;
+  flag         show_help;
+  flag         show_version;
   // Report declarations nothing reads.
-  flag warn_unused;
+  flag         warn_unused;
   // Like `warn_unused`, but keeps reporting them even when the file has
   // an unrelated type error elsewhere. fls's own diagnose() implements
   // the identical idea separately, for the editor rather than the CLI.
-  flag warn_unused_lenient;
+  flag         warn_unused_lenient;
   // Redirect every allocation through `std.memcheck`'s own page-guarded
   // allocator, catching leaks, double-frees, and use-after-free.
-  flag memcheck;
+  flag         memcheck;
   // Keeps the leak sweep's own forced-nonzero-exit live under
   // `memcheck`, for a program meant to run long enough that "still
   // allocated when it exits" is a real bug - see
   // `Codegen.memcheck_leaks`'s own note on why that's not the default.
-  flag memcheck_leaks;
+  flag         memcheck_leaks;
   // Print the parsed AST before compiling.
-  flag show_ast;
+  flag         show_ast;
   // Rewrite the input in place, and with `fmt_all` its local imports too.
-  flag fmt;
-  flag fmt_all;
+  flag         fmt;
+  flag         fmt_all;
   // Rewrite the input in place, then still run diagnostics against it
   // (what fls shells out to, to combine formatting and diagnostics).
-  flag fmt_diag;
+  flag         fmt_diag;
   // Report whether the input, or everything under it, is formatted,
   // without rewriting anything.
-  flag fmt_check;
-  flag fmt_check_all;
+  flag         fmt_check;
+  flag         fmt_check_all;
   // `fun lint`'s `-summary`: print only the totals, not each warning.
-  flag lint_summary;
+  flag         lint_summary;
+  // `-verbose`: `fun test` names every test, not only the failed ones.
+  flag         verbose;
   // `-check`: `fun upgrade` only reports whether a newer release exists,
   // and `fun doc` only reports whether its pages are current.
-  flag check;
+  flag         check;
   // Arguments after `--`, passed to the compiled program.
-  Vec<str> program_args;
+  Vec<str>     program_args;
   // `fun build <name>...`: the targets to build, or every one when empty.
-  Vec<str> build_targets;
+  Vec<str>     build_targets;
   // Constants injected into the program, from `-D name=value`.
-  Vec<Define> defines;
+  Vec<Define>  defines;
   // `fun deps <action> [name]`'s own action word ("update", so far the
   // only one) - `input` carries the optional dependency `name` after
   // it, the same "subcommand's own positionals" shape `fuzz`'s target
   // name already uses.
-  str deps_action;
+  str          deps_action;
   // `fun add <name> -git <url> [-path <p>] [-tag <t> | -branch <b> |
   // -rev <r>] [-token-env <VAR>] [-raw-flags]`'s own flags. Only
   // meaningful when `subcommand` is `"add"`.
-  str dep_git;
-  str dep_path;
-  str dep_tag;
-  str dep_branch;
-  str dep_rev;
-  str dep_token_env;
-  flag dep_raw_flags;
+  str          dep_git;
+  str          dep_path;
+  str          dep_tag;
+  str          dep_branch;
+  str          dep_rev;
+  str          dep_token_env;
+  flag         dep_raw_flags;
   // `fun bindgen`'s `-name`, `-prefix` and `-allow-missing`.
-  str bindgen_name;
-  str bindgen_prefix;
-  flag bindgen_allow_missing;
+  str          bindgen_name;
+  str          bindgen_prefix;
+  flag         bindgen_allow_missing;
   // `-cover` and its companions (see `CoverOptions`).
   CoverOptions cover;
   // Set when parsing failed, with `error_text` explaining why.
-  flag has_error;
-  str error_text;
+  flag         has_error;
+  str          error_text;
 }
 
 // What a `-cover` run should measure and produce. `formats[i]` is written
 // to `paths[i]` (`-` meaning standard output); `min_tenths` is a floor, in
 // tenths of a percent, the run fails below when `has_min` is set.
 pub compound CoverOptions {
-  flag enabled;
+  flag     enabled;
   Vec<str> formats;
   Vec<str> paths;
-  flag has_min;
-  num min_tenths;
+  flag     has_min;
+  num      min_tenths;
   // Files and directories left out of the report.
   Vec<str> exclude;
 }
@@ -174,6 +178,7 @@ fun _options_new() Options {
   o.fuzz_target = "";
   o.no_exec = false;
   o.obj = false;
+  o.verbose = false;
   o.keep_c = false;
   o.debug_info = false;
   o.show_help = false;
@@ -223,11 +228,11 @@ impl Options {
 // The default file a coverage format is written to.
 fun _cover_default_path(str format_name) str {
   fit format_name {
-    "lcov" -> { ret "lcov.info"; }
+    "lcov"      -> { ret "lcov.info"; }
     "cobertura" -> { ret "cobertura.xml"; }
-    "json" -> { ret "coverage.json"; }
-    "html" -> { ret "coverage.html"; }
-    _ -> { ret "-"; }
+    "json"      -> { ret "coverage.json"; }
+    "html"      -> { ret "coverage.html"; }
+    _           -> { ret "-"; }
   }
 }
 
@@ -381,6 +386,7 @@ pub fun parse_args(str[] argv) Options {
   o.fmt_check = parsed.has("fmt-check");
   o.fmt_check_all = parsed.has("fmt-check-all");
   o.lint_summary = parsed.has("summary");
+  o.verbose = parsed.has("verbose");
   o.check = parsed.has("check");
   o.test_flag = parsed.has("test");
   o.fuzz_flag = parsed.has("fuzz");
@@ -594,12 +600,12 @@ pub fun compiler_is_emscripten(str cc) flag {
 // symbol nothing in this compilation calls itself may still be a real
 // external entry point.
 pub fun compile_to_c(
-  str input,
-  str out_path,
+  str          input,
+  str          out_path,
   Vec<Define>* defines,
-  flag debug_info,
-  flag prune_unreachable = true,
-  str shared_entry = ""
+  flag         debug_info,
+  flag         prune_unreachable = true,
+  str          shared_entry      = ""
 ) Result<flag, str> {
   ret compile_to_c_mode(
     input,
@@ -620,10 +626,10 @@ pub fun compile_to_c(
 
 // Lowers `input` to C, reporting declarations nothing reads.
 pub fun compile_to_c_warning_unused(
-  str input,
-  str out_path,
+  str          input,
+  str          out_path,
   Vec<Define>* defines,
-  flag debug_info
+  flag         debug_info
 ) Result<flag, str> {
   ret compile_to_c_mode(
     input,
@@ -645,19 +651,19 @@ pub fun compile_to_c_warning_unused(
 // declares more than one; empty is only valid when it declares exactly
 // one).
 pub fun compile_to_c_mode(
-  str input,
-  str out_path,
+  str          input,
+  str          out_path,
   Vec<Define>* defines,
-  flag test_mode,
-  flag warn_unused,
-  flag fuzz_mode,
-  str fuzz_target,
-  flag debug_info,
-  flag warn_unused_lenient,
-  flag prune_unreachable = true,
-  flag memcheck = false,
-  flag memcheck_leaks = false,
-  str shared_entry = ""
+  flag         test_mode,
+  flag         warn_unused,
+  flag         fuzz_mode,
+  str          fuzz_target,
+  flag         debug_info,
+  flag         warn_unused_lenient,
+  flag         prune_unreachable = true,
+  flag         memcheck          = false,
+  flag         memcheck_leaks    = false,
+  str          shared_entry      = ""
 ) Result<flag, str> {
   ret compile_to_c_cover(
     input,
@@ -775,20 +781,20 @@ fun _is_known_arch(str name) flag {
 // `uname -m`/`PROCESSOR_ARCHITECTURE` probe), neither available to
 // `lower.fn` by design.
 pub fun compile_to_c_cover(
-  str input,
-  str out_path,
+  str          input,
+  str          out_path,
   Vec<Define>* defines,
-  flag test_mode,
-  flag warn_unused,
-  flag fuzz_mode,
-  str fuzz_target,
-  flag debug_info,
-  flag warn_unused_lenient,
-  CoverPlan* cover,
-  flag prune_unreachable = true,
-  flag memcheck = false,
-  flag memcheck_leaks = false,
-  str shared_entry = ""
+  flag         test_mode,
+  flag         warn_unused,
+  flag         fuzz_mode,
+  str          fuzz_target,
+  flag         debug_info,
+  flag         warn_unused_lenient,
+  CoverPlan*   cover,
+  flag         prune_unreachable = true,
+  flag         memcheck          = false,
+  flag         memcheck_leaks    = false,
+  str          shared_entry      = ""
 ) Result<flag, str> {
   let cc = _resolve_c_compiler_cached();
   ret lower_to_c(
@@ -819,10 +825,10 @@ pub fun compile_to_c_cover(
 // `Codegen.memcheck`'s own note), auto-`use`d into the program so no
 // `.fn` source needs to change.
 pub fun compile_to_c_memcheck(
-  str input,
-  str out_path,
+  str          input,
+  str          out_path,
   Vec<Define>* defines,
-  flag debug_info
+  flag         debug_info
 ) Result<flag, str> {
   ret compile_to_c_cover(
     input,
@@ -977,16 +983,28 @@ fun _push_c_inputs(Vec<str>* argv_args, str c_path, Vec<str>* objects) {
   }
 }
 
+// The flag that puts the objects MSVC leaves behind in the folder of the
+// generated C, `c_path`, rather than the one the build runs in. Its slash
+// is a forward one, since a backslash would escape a closing quote.
+fun msvc_objects_flag(str c_path) str {
+  str dir = dirname(c_path);
+  // A bare file name has no folder of its own to give.
+  if equals(dir, "") || equals(dir, c_path) {
+    dir = ".";
+  }
+  ret format("/Fo:{str}/", dir);
+}
+
 fun _append_compile_args(
   Vec<str>* argv_args,
-  str cc,
-  str c_path,
-  str exe_path,
-  flag debug_info,
-  flag optimize,
-  flag shared = false,
-  str manifest = "",
-  Vec<str>* objects = nil
+  str       cc,
+  str       c_path,
+  str       exe_path,
+  flag      debug_info,
+  flag      optimize,
+  flag      shared   = false,
+  str       manifest = "",
+  Vec<str>* objects  = nil
 ) {
   if compiler_is_msvc(cc) {
     _push_msvc_base_flags(argv_args);
@@ -1009,6 +1027,7 @@ fun _append_compile_args(
       argv_args.push("/LD");
     }
     argv_args.push(format("/Fe:{str}", exe_path));
+    argv_args.push(msvc_objects_flag(c_path));
     // Windows defaults to a 1 MB stack reserve, which this compiler's own
     // recursive-descent parser and codegen can exhaust while self-compiling
     // its own large, deeply-nested source - not just under `fun test`'s
@@ -1411,7 +1430,7 @@ fun _report_undeclared_macros(str output) {
           pos.start_col,
           pos.end_col
         );
-        writeln_to(Sink.Stderr, msg);
+        note(msg);
         free(msg);
       }
       .None -> {}
@@ -1427,10 +1446,10 @@ fun _print_cc_failure(ProcessResult r) {
   _report_undeclared_macros(r.stderr_text);
   _report_undeclared_macros(r.stdout_text);
   if !equals(r.stderr_text, "") {
-    writeln_to(Sink.Stderr, r.stderr_text);
+    note(r.stderr_text);
   }
   if !equals(r.stdout_text, "") {
-    writeln_to(Sink.Stderr, r.stdout_text);
+    note(r.stdout_text);
   }
 }
 
@@ -1440,7 +1459,7 @@ fun _run_cc(str[] argv) num {
   let result = run(argv);
   if result.is_err() {
     str msg = format("could not run the C compiler '{str}'", argv[0]);
-    writeln_to(Sink.Stderr, msg);
+    note(msg);
     free(msg);
     ret 1;
   }
@@ -1449,7 +1468,7 @@ fun _run_cc(str[] argv) num {
     _print_cc_failure(r);
   } else {
     if !equals(r.stderr_text, "") {
-      writeln_to(Sink.Stderr, r.stderr_text);
+      note(r.stderr_text);
     }
     if !equals(r.stdout_text, "") {
       writeln_to(Sink.Stdout, r.stdout_text);
@@ -1462,13 +1481,13 @@ fun _run_cc(str[] argv) num {
 // that runs vcvarsall.bat for `_msvc_arch` first, so cl.exe sees the whole
 // MSVC environment even when `_ensure_msvc_env` could not pass it on.
 fun _compile_with_msvc_bat(
-  str vcvarsall,
-  str c_path,
-  str exe_path,
+  str  vcvarsall,
+  str  c_path,
+  str  exe_path,
   flag debug_info,
   flag optimize,
-  flag shared = false,
-  str manifest = ""
+  flag shared   = false,
+  str  manifest = ""
 ) num {
   str bat_path = _temp_bat_path("fun_cl");
   defer free(bat_path);
@@ -1505,7 +1524,7 @@ fun _compile_with_msvc_bat(
     format(
       `@echo off
       `call "{str}" {str} > NUL 2>&1
-      `cl.exe {str}{str}{str} "{str}"{str}{str} "/Fe:{str}" /link{str}{str}
+      `cl.exe {str}{str}{str} "{str}"{str}{str} "/Fe:{str}" "{str}" /link{str}{str}
       `exit /b %ERRORLEVEL%
       ``,
       vcvarsall,
@@ -1517,11 +1536,12 @@ fun _compile_with_msvc_bat(
       _quoted_args(&bat_sources),
       debug_flag,
       exe_path,
+      msvc_objects_flag(c_path),
       stack_flag,
       _quoted_args(&bat_link)
     )
   ) {
-    writeln_to(Sink.Stderr, "could not write MSVC build wrapper");
+    note("could not write MSVC build wrapper");
     ret 1;
   }
   Vec<str> bat_args;
@@ -1535,7 +1555,7 @@ fun _compile_with_msvc_bat(
   bat_args.free();
   remove_file(bat_path);
   if result.is_err() {
-    writeln_to(Sink.Stderr, "failed to spawn cmd.exe for MSVC build");
+    note("failed to spawn cmd.exe for MSVC build");
     ret 1;
   }
   ProcessResult r = result.unwrap();
@@ -1643,13 +1663,13 @@ fun _strip_cl_filename_echo(str text) str {
 // For MSVC, output is captured and filename-echo lines are filtered out
 // before printing, so only real diagnostics appear.
 fun _compile_with_cc(
-  str cc,
-  str c_path,
-  str exe_path,
+  str  cc,
+  str  c_path,
+  str  exe_path,
   flag debug_info,
   flag optimize,
-  flag shared = false,
-  str manifest = ""
+  flag shared   = false,
+  str  manifest = ""
 ) num {
   Vec<str> argv_args;
   argv_args.init(0);
@@ -1666,7 +1686,7 @@ fun _compile_with_cc(
   let result = run(argv);
   free_argv(argv);
   if result.is_err() {
-    writeln_to(Sink.Stderr, "could not spawn cl.exe");
+    note("could not spawn cl.exe");
     ret 1;
   }
   ProcessResult r = result.unwrap();
@@ -1675,10 +1695,10 @@ fun _compile_with_cc(
   }
   str filtered = _strip_cl_filename_echo(r.stdout_text);
   if !equals(filtered, "") {
-    writeln_to(Sink.Stderr, filtered);
+    note(filtered);
   }
   if !equals(r.stderr_text, "") {
-    writeln_to(Sink.Stderr, r.stderr_text);
+    note(r.stderr_text);
   }
   ret r.exit_code;
 }
@@ -1742,15 +1762,15 @@ fun _move_aside_previous_output(str path) {
 
 // The least generated C worth building in parts, in bytes, and how much
 // each part should hold.
-const num SPLIT_C_MIN_BYTES = 1048576;
+const num SPLIT_C_MIN_BYTES  = 1048576;
 const num SPLIT_C_PART_BYTES = 524288;
 
 // One part's compile, run on a worker thread of its own.
 compound _PartCompile {
-  Vec<str> argv;
-  num exit_code;
+  Vec<str>      argv;
+  num           exit_code;
   ProcessResult result;
-  flag spawned;
+  flag          spawned;
 }
 
 fun _part_compile_worker(raw* arg) raw* {
@@ -1770,13 +1790,13 @@ fun _part_compile_worker(raw* arg) raw* {
 // `object`, as the whole program's own compile would.
 fun _append_part_args(
   Vec<str>* argv_args,
-  str cc,
-  str c_path,
-  str part,
-  str object,
-  flag debug_info,
-  flag optimize,
-  flag shared
+  str       cc,
+  str       c_path,
+  str       part,
+  str       object,
+  flag      debug_info,
+  flag      optimize,
+  flag      shared
 ) {
   if compiler_is_msvc(cc) {
     _push_msvc_base_flags(argv_args);
@@ -1828,14 +1848,14 @@ fun _append_part_args(
 // instead: too small, a compiler or build kind this doesn't drive, or C the
 // splitter declines. `FUN_SPLIT_C=0` always builds whole.
 fun _compile_in_parts(
-  str c_path,
-  str exe_path,
+  str  c_path,
+  str  exe_path,
   flag debug_info,
   flag optimize,
   flag shared,
-  str manifest,
-  num min_bytes = SPLIT_C_MIN_BYTES,
-  num part_bytes = SPLIT_C_PART_BYTES
+  str  manifest,
+  num  min_bytes  = SPLIT_C_MIN_BYTES,
+  num  part_bytes = SPLIT_C_PART_BYTES
 ) num {
   if !optimize || is_freestanding_build() || is_wasi_module_build() ||
     equals(env_or("FUN_SPLIT_C", ""), "0") {
@@ -1960,8 +1980,8 @@ fun _compile_in_parts(
 // that stay unoptimized to keep the edit loop fast.
 // With `shared`, builds a shared library at `exe_path` instead.
 pub fun compile_c_to_exe_mode(
-  str c_path,
-  str exe_path,
+  str  c_path,
+  str  exe_path,
   flag debug_info,
   flag optimize,
   flag shared = false
@@ -2000,21 +2020,19 @@ fun _write_manifest_input(str c_path, flag shared) str {
 }
 
 fun _compile_c_to_exe_with(
-  str c_path,
-  str exe_path,
+  str  c_path,
+  str  exe_path,
   flag debug_info,
   flag optimize,
   flag shared,
-  str manifest
+  str  manifest
 ) num {
   _ensure_msvc_env();
   _move_aside_previous_output(exe_path);
   str override_cc = env_or("FUN_CC", "");
   if !equals(override_cc, "") {
     if is_freestanding_build() && compiler_is_msvc(override_cc) {
-      writeln_to(
-        Sink.Stderr,
-        "[Error]\na freestanding build needs gcc or clang; set FUN_CC to one"
+      note("[Error]\na freestanding build needs gcc or clang; set FUN_CC to one"
       );
       ret 1;
     }
@@ -2081,9 +2099,7 @@ fun _compile_c_to_exe_with(
   }
 
   str last = runtime_backend_is_windows() ? "cl" : "cc";
-  writeln_to(
-    Sink.Stderr,
-    format("no C compiler found (tried clang, gcc, {str}); set FUN_CC to override", last)
+  note(format("no C compiler found (tried clang, gcc, {str}); set FUN_CC to override", last)
   );
   ret 1;
 }
@@ -2266,9 +2282,18 @@ pub fun executable_path(str path) str {
 // Runs `exe_path` with `args`, inheriting this process's streams, and
 // returns its exit code.
 pub fun run_exe(str exe_path, Vec<str>* args) num {
+  Vec<str> argv_args = exe_command(exe_path, args);
+  defer argv_args.free();
+  str[] argv = argv_from(&argv_args);
+  let code = spawn_inherited(argv);
+  free_argv(argv);
+  ret code;
+}
+
+// The command that runs `exe_path` with `args`.
+fun exe_command(str exe_path, Vec<str>* args) Vec<str> {
   Vec<str> argv_args;
   argv_args.init(0);
-  defer argv_args.free();
   // Emscripten's own output (see `exe_suffix`) is a `.js` glue file, not
   // a native executable at all - it needs a JS runtime to run it, same
   // as any other `.js` file would.
@@ -2283,11 +2308,7 @@ pub fun run_exe(str exe_path, Vec<str>* args) num {
     argv_args.push(args.get(i));
     i = i + 1;
   }
-
-  str[] argv = argv_from(&argv_args);
-  let code = spawn_inherited(argv);
-  free_argv(argv);
-  ret code;
+  ret argv_args;
 }
 
 pub fun help_text() str {
@@ -2295,6 +2316,7 @@ pub fun help_text() str {
   `  fun -in <input.fn> [-fmt | -fmt-all | -fmt-diag | -fmt-check | -fmt-check-all] [-out <output>] [-no-exec] [-outf] [-ast] [-g] [-warn-unused] [-warn-unused-lenient] [-D name=value] [-help] [-- <program args>]
   `  fun test <input.fn>      compiles and runs just that file's own test blocks
   `  fun test [<dir>]         runs every test block found under <dir> (default '.')
+  `  fun test [<path>] -verbose    names every test, not only the failed ones
   `  fun test [<path>] -cover [-cover-report lcov|cobertura|json|html|text[=file],...] [-cover-min <pct>] [-cover-exclude <path,...>]
   `                           measures code coverage while running the tests
   `  fun test [<path>] -memcheck   runs the tests under the built-in memory checker (leaks, double-frees, use-after-free)
@@ -3134,7 +3156,6 @@ test "a coverage compile counts each measured statement once and leaves the test
   defer defines.free();
   CoverPlan plan;
   plan.out_path = "counts.cov";
-  plan.pwd = "";
   str out_path = "src/cli/coverage_samples/sample.cover.test.c";
   let lowered = compile_to_c_cover(
     "src/cli/coverage_samples/sample.fn",
@@ -3183,7 +3204,7 @@ test "a test binary keeps only its own file's test blocks, not the ones it impor
   for n : nodes {
     fit n.kind {
       .Test(_) -> { before = before + 1; }
-      _ -> {}
+      _        -> {}
     }
   }
   assert before == 2, "expected the entry's test and its import's test before filtering";
@@ -3269,10 +3290,10 @@ fun ensure_deps_resolved() Option<str> {
 // (`fun build -obj`) builds objects the way `[build] output = "object"`
 // does, whatever the manifest says.
 pub fun build_project(
-  flag debug_info,
+  flag         debug_info,
   Vec<Define>* extra_defines,
-  flag objects = false,
-  Vec<str>* only = nil
+  flag         objects = false,
+  Vec<str>*    only    = nil
 ) num {
   let loaded = load_manifest();
   if loaded.is_err() {
@@ -3595,13 +3616,13 @@ fun _unknown_build_target(Manifest* m, Vec<str>* only) str {
 // writer (`std.toml`'s own `stringify` only round-trips flat top-level
 // scalars, not sections - see `manifest.fn`'s module doc).
 pub fun add_dependency(
-  str name,
-  str git,
-  str path,
-  str tag,
-  str branch,
-  str rev,
-  str token_env,
+  str  name,
+  str  git,
+  str  path,
+  str  tag,
+  str  branch,
+  str  rev,
+  str  token_env,
   flag raw_flags = false
 ) num {
   if !exists("fun.toml") {
@@ -4035,9 +4056,9 @@ pub fun apply_manifest_coverage(CoverOptions* cover) {
 Once working_dir_found;
 str working_dir_path;
 
-// The directory absolute paths are shown relative to in a coverage report
-// (empty when it can't be found, leaving paths as they came).
-fun _cover_pwd() str {
+// The directory paths in reports and failures are shown relative to, empty
+// when it can't be found, leaving paths as they came.
+pub fun working_dir() str {
   if working_dir_found.begin() {
     str found = current_dir();
     working_dir_path = replace_char(found, '\\', '/');
@@ -4054,7 +4075,7 @@ fun _cover_counts_path(str input, str tag) str {
   str name = format("{str}{str}.cov", strip_ext(basename(input)), tag);
   make_dir_all(out_dir());
   str rel = path_join(out_dir(), name);
-  str pwd = _cover_pwd();
+  str pwd = working_dir();
   if equals(pwd, "") {
     ret rel;
   }
@@ -4117,11 +4138,11 @@ fun _cover_finish(CoverReport* full, CoverOptions* cover) num {
     i = i + 1;
     str body = "";
     fit kind {
-      "lcov" -> { body = cover_to_lcov(report); }
+      "lcov"      -> { body = cover_to_lcov(report); }
       "cobertura" -> { body = cover_to_cobertura(report); }
-      "json" -> { body = cover_to_json(report); }
-      "html" -> { body = cover_to_html(report); }
-      _ -> { body = cover_to_text(report); }
+      "json"      -> { body = cover_to_json(report); }
+      "html"      -> { body = cover_to_html(report); }
+      _           -> { body = cover_to_text(report); }
     }
     if equals(where, "-") {
       print(body);
@@ -4155,6 +4176,43 @@ fun _cover_finish(CoverReport* full, CoverOptions* cover) num {
   ret code;
 }
 
+// Runs `input`'s test program `exe` under the live view, which is open:
+// what failed and why stays on screen. Returns its exit code.
+fun run_tests_live(str input, str exe, Vec<str>* args) num {
+  live_count(args.len > 0 ? 1 : count_top_level_blocks(input, "test"));
+  TestOutput output = test_output_new();
+  defer output.free();
+  TestOutput* reading = &output;
+  Vec<str> command = exe_command(exe, args);
+  defer command.free();
+  str[] argv = argv_from(&command);
+  let ran = run_lines(argv, fun(str line) {
+    str name = "";
+    num failed = reading.failed;
+    if reading.take(line, &name) {
+      live_end(name, reading.failed > failed);
+    }
+  });
+  free_argv(argv);
+  num code = ran.is_ok() ? ran.unwrap() : 1;
+  if code != 0 && output.failed == 0 {
+    output.show_held();
+  }
+  live_close(
+    result_line(
+      shown_path(input),
+      run_summary(output.passed, output.failed, code),
+      live_ms(),
+      code != 0,
+      0
+    )
+  );
+  for line : output.slow {
+    println(tinted(.Faint, format("    slow  {str}", trim(line))));
+  }
+  ret code;
+}
+
 // Compiles `input` with its test blocks and runs them, passing `args` on
 // so a single test can be named. Returns the runner's exit code.
 // `no_exec` stops right after writing the C (to `out_override` when
@@ -4163,25 +4221,26 @@ fun _cover_finish(CoverReport* full, CoverOptions* cover) num {
 // extension's own Debug Test command does exactly this) - rather than
 // this function's own compile-run-delete cycle silently overriding it.
 pub fun run_tests(
-  str input,
-  Vec<str>* args,
-  flag debug_info,
-  flag no_exec,
-  str out_override,
-  flag warn_unused,
-  flag warn_unused_lenient,
-  flag keep_c,
-  Vec<Define>* extra_defines,
+  str           input,
+  Vec<str>*     args,
+  flag          debug_info,
+  flag          no_exec,
+  str           out_override,
+  flag          warn_unused,
+  flag          warn_unused_lenient,
+  flag          keep_c,
+  Vec<Define>*  extra_defines,
   CoverOptions* cover,
-  flag memcheck = false,
-  flag memcheck_leaks = false
+  flag          memcheck       = false,
+  flag          memcheck_leaks = false,
+  flag          verbose        = false
 ) num {
   Vec<Define> defines = resolved_defines(extra_defines);
   defer defines.free();
 
   let dep_check = ensure_deps_resolved();
   if dep_check.is_some() {
-    writeln_to(Sink.Stderr, format("[Error]\n{str}", dep_check.unwrap()));
+    note(format("[Error]\n{str}", dep_check.unwrap()));
     ret 1;
   }
 
@@ -4190,7 +4249,6 @@ pub fun run_tests(
     c_path = default_c_path(input, ".test.c");
   }
   CoverPlan plan;
-  plan.pwd = _cover_pwd();
   plan.out_path = _cover_counts_path(input, ".test");
   CoverPlan* plan_ptr = nil;
   if cover.enabled {
@@ -4208,6 +4266,10 @@ pub fun run_tests(
     mc_debug_info = true;
     prune_unreachable = false;
   }
+  flag live = !no_exec && !verbose && equals(env_or("FUN_TEST_TRACE", ""), "") && live_open(0);
+  if live {
+    live_doing(format("compiling {str}", basename(input)));
+  }
   let lowered = compile_to_c_cover(
     input,
     c_path,
@@ -4224,7 +4286,10 @@ pub fun run_tests(
     memcheck_leaks
   );
   if lowered.is_err() {
-    writeln_to(Sink.Stderr, format("[Error]\n{str}", lowered.unwrap_err()));
+    note(format("[Error]\n{str}", lowered.unwrap_err()));
+    if live {
+      live_close();
+    }
     ret 1;
   }
 
@@ -4238,10 +4303,13 @@ pub fun run_tests(
     remove_file(c_path);
   }
   if cc_code != 0 {
+    if live {
+      live_close();
+    }
     ret 1;
   }
 
-  let code = run_exe(exe, args);
+  let code = live ? run_tests_live(input, exe, args) : run_exe(exe, args);
   remove_file(exe);
   if cover.enabled {
     CoverReport report = cover_report_new();
@@ -4260,15 +4328,15 @@ pub fun run_tests(
 // `no_exec`/`out_override`: see `run_tests`'s own doc comment - the
 // same gap applied here identically.
 pub fun run_fuzz(
-  str input,
-  str target,
-  Vec<str>* args,
-  flag debug_info,
-  flag no_exec,
-  str out_override,
-  flag warn_unused,
-  flag warn_unused_lenient,
-  flag keep_c,
+  str          input,
+  str          target,
+  Vec<str>*    args,
+  flag         debug_info,
+  flag         no_exec,
+  str          out_override,
+  flag         warn_unused,
+  flag         warn_unused_lenient,
+  flag         keep_c,
   Vec<Define>* extra_defines
 ) num {
   Vec<Define> defines = resolved_defines(extra_defines);
@@ -4319,15 +4387,17 @@ pub fun run_fuzz(
 }
 
 compound SuiteTestResult {
-  num exit_code;
-  str captured;
+  num  exit_code;
+  // Whether it compiled and ran at all, rather than how it ended.
+  flag ran;
+  str  captured;
   // Wall-clock milliseconds spent lowering to C, in the C compiler, and
   // running the compiled test binary.
-  num lower_ms;
-  num cc_ms;
-  num run_ms;
+  num  lower_ms;
+  num  cc_ms;
+  num  run_ms;
   // The raw coverage counts the test binary wrote, empty without `-cover`.
-  str cover_text;
+  str  cover_text;
 }
 
 // Wall-clock milliseconds, only meaningful as a difference between two
@@ -4362,18 +4432,19 @@ fun _wall_ms() num {
 // ever reuses a path any other compile - on this worker or any other -
 // has ever touched.
 fun _run_tests_captured(
-  str input,
-  num compile_tag,
-  flag debug_info,
-  flag warn_unused,
-  flag warn_unused_lenient,
-  Vec<Define>* extra_defines,
+  str           input,
+  num           compile_tag,
+  flag          debug_info,
+  flag          warn_unused,
+  flag          warn_unused_lenient,
+  Vec<Define>*  extra_defines,
   CoverOptions* cover,
-  flag memcheck = false,
-  flag memcheck_leaks = false
+  flag          memcheck       = false,
+  flag          memcheck_leaks = false
 ) SuiteTestResult {
   SuiteTestResult bad;
   bad.exit_code = 1;
+  bad.ran = false;
   bad.captured = "";
   bad.cover_text = "";
   bad.lower_ms = 0;
@@ -4385,7 +4456,6 @@ fun _run_tests_captured(
 
   str c_path = default_c_path(input, format(".w{num}.test.c", compile_tag));
   CoverPlan plan;
-  plan.pwd = _cover_pwd();
   plan.out_path = _cover_counts_path(input, format(".w{num}", compile_tag));
   CoverPlan* plan_ptr = nil;
   if cover.enabled {
@@ -4438,7 +4508,13 @@ fun _run_tests_captured(
   argv_args.push(executable_path(exe));
   str[] argv = argv_from(&argv_args);
   let t_run = _wall_ms();
-  let result = run(argv);
+  StringBuilder captured = string_builder_init(4096);
+  defer captured.free();
+  StringBuilder* reading = &captured;
+  let result = run_lines(argv, fun(str line) {
+    reading.append(line);
+    reading.append_char('\n');
+  });
   let run_ms = _wall_ms() - t_run;
   free_argv(argv);
   remove_file(exe);
@@ -4447,9 +4523,9 @@ fun _run_tests_captured(
     bad.captured = "could not run test binary";
     ret bad;
   }
-  ProcessResult r = result.unwrap();
   SuiteTestResult ok;
-  ok.exit_code = r.exit_code;
+  ok.exit_code = result.unwrap();
+  ok.ran = true;
   ok.lower_ms = lower_ms;
   ok.cc_ms = cc_ms;
   ok.run_ms = run_ms;
@@ -4457,16 +4533,7 @@ fun _run_tests_captured(
   if cover.enabled {
     ok.cover_text = _cover_take_counts(plan.out_path);
   }
-  // A failed `assert`'s own "Assertion failed: ..." message goes to
-  // stderr (see StatementAssert's own codegen), so stdout alone never
-  // shows why a test actually failed - appended here rather than
-  // silently dropped, the same output a directly-run test binary would
-  // show in a real terminal, just not perfectly interleaved with it.
-  if !equals(r.stderr_text, "") {
-    ok.captured = format("{str}{str}", r.stdout_text, r.stderr_text);
-  } else {
-    ok.captured = r.stdout_text;
-  }
+  ok.captured = captured.build();
   ret ok;
 }
 
@@ -4476,24 +4543,256 @@ fun _run_tests_captured(
 // its result share the same critical section below); a Vec push or a
 // `println` isn't safe to run from more than one thread at once either.
 compound _TestSuiteWorkerCtx {
-  Vec<str>* files;
-  num next_index;
-  flag debug_info;
-  flag warn_unused;
-  flag warn_unused_lenient;
-  Vec<Define>* extra_defines;
-  Mutex lock;
-  num passed;
-  num failed;
-  Vec<str>* failed_files;
+  Vec<str>*     files;
+  num           next_index;
+  flag          debug_info;
+  flag          warn_unused;
+  flag          warn_unused_lenient;
+  Vec<Define>*  extra_defines;
+  Mutex         lock;
+  num           passed;
+  num           failed;
+  Vec<str>*     failed_files;
   CoverOptions* cover;
-  CoverReport* report;
-  flag timing;
-  num total_lower_ms;
-  num total_cc_ms;
-  num total_run_ms;
-  flag memcheck;
-  flag memcheck_leaks;
+  CoverReport*  report;
+  flag          timing;
+  num           total_lower_ms;
+  num           total_cc_ms;
+  num           total_run_ms;
+  flag          memcheck;
+  flag          memcheck_leaks;
+  // Naming every test, not just the failed ones.
+  flag          verbose;
+  num           tests;
+  num           longest_name;
+}
+
+// `path` as the live view names it.
+fun shown_path(str path) str {
+  ret starts_with(path, "./") ? substr(path, 2, len(path) - 2) : path;
+}
+
+// A test program's output, read a line at a time for the live view: what
+// passed, what failed and why. Whatever else the tests printed is held
+// back, and shown only when the program died without saying why.
+compound TestOutput {
+  num      passed;
+  num      failed;
+  // Within a failed assertion's message, which may run over several lines.
+  flag     in_message;
+  // Messages waiting for the line naming the test they're about.
+  Vec<str> why;
+  // The last lines held back.
+  Vec<str> held;
+  // The slowest tests, a line each, once they're slow enough to mind.
+  Vec<str> slow;
+}
+
+// How slow a test must be to be named after a run.
+const num SLOW_TEST_MS = 1000;
+// How much of a crashed program's output is shown.
+const num HELD_LINES   = 30;
+
+fun test_output_new() TestOutput {
+  TestOutput o;
+  o.passed = 0;
+  o.failed = 0;
+  o.in_message = false;
+  o.why.init(4);
+  o.held.init(HELD_LINES);
+  o.slow.init(4);
+  ret o;
+}
+
+// The time in a `  2603.0ms  name` line of the slowest tests, or -1.
+fun slow_line_ms(str line) num {
+  num at = index_of_str(line, "ms  ");
+  if at < 3 || !starts_with(line, "  ") {
+    ret -1;
+  }
+  str number = trim(substr(line, 0, at));
+  num i = 0;
+  for i < len(number) {
+    if (number[i] < '0' || number[i] > '9') && number[i] != '.' {
+      ret -1;
+    }
+    i += 1;
+  }
+  ret parse_int(number);
+}
+
+// Line `number` of the file at `path` without its indentation, or an empty
+// string when it can't be read.
+fun source_line(str path, num number) str {
+  str source = read_to_string(path);
+  defer free(source);
+  Vec<str> lines = split_lines(source);
+  defer free_strs(&lines);
+  ret number > 0 && number <= lines.len ? trim(lines.get(number - 1)) : format("");
+}
+
+impl TestOutput {
+  // Reads `line`: true when it ends a test, `*name` then being its name.
+  take(str line, str* name) flag {
+    flag passed = ends_with(line, " ... PASS");
+    if starts_with(line, "test: ") && (passed || ends_with(line, " ... FAIL")) {
+      self.in_message = false;
+      *name = substr(line, 6, len(line) - 15);
+      if passed {
+        self.passed += 1;
+      } else {
+        self.failed += 1;
+        live_say(format("      {str} {str}", tinted(.Bad, "✗"), *name));
+        self.show_why();
+      }
+      ret true;
+    }
+    if starts_with(line, "Assertion failed") || starts_with(line, "panic: ") {
+      self.in_message = true;
+      if starts_with(line, "Assertion failed: ") {
+        self.why.push(substr(line, 18, len(line) - 18));
+      } elif starts_with(line, "panic: ") {
+        self.why.push(format("{str}", line));
+      }
+      ret false;
+    }
+    if self.in_message && self.why_place(line) {
+      self.in_message = false;
+      ret false;
+    }
+    if equals(line, "") || starts_with(line, "[Error]") || equals(line, "Slowest tests:") ||
+      ends_with(line, " tests passed") {
+      self.in_message = false;
+      ret false;
+    }
+    if self.in_message {
+      self.why.push(format("{str}", line));
+      ret false;
+    }
+    if slow_line_ms(line) >= 0 {
+      if slow_line_ms(line) >= SLOW_TEST_MS {
+        self.slow.push(format("{str}", line));
+      }
+      ret false;
+    }
+    if self.held.len == HELD_LINES {
+      free(self.held.remove_at(0));
+    }
+    self.held.push(format("{str}", line));
+    ret false;
+  }
+
+  // Reads `line` as the `  at FILE:LINE:COLUMN` a failure ends with, and adds
+  // the place and the source line there to why the test failed.
+  why_place(str line) flag {
+    if !starts_with(line, "  at ") {
+      ret false;
+    }
+    str place = substr(line, 5, len(line) - 5);
+    num column_at = last_index_of_char(place, ':');
+    if column_at <= 0 {
+      free(place);
+      ret false;
+    }
+    str file_line = substr(place, 0, column_at);
+    defer free(file_line);
+    num line_at = last_index_of_char(file_line, ':');
+    if line_at <= 0 {
+      free(place);
+      ret false;
+    }
+    str path = substr(file_line, 0, line_at);
+    defer free(path);
+    str number = substr(file_line, line_at + 1, len(file_line) - line_at - 1);
+    defer free(number);
+    self.why.push(tinted(.Faint, place));
+    free(place);
+    str source = source_line(path, parse_int(number));
+    if !equals(source, "") {
+      self.why.push(format("{str} {str}", tinted(.Faint, format("  {str} |", number)), source));
+    }
+    free(source);
+    ret true;
+  }
+
+  show_why() {
+    for line : self.why {
+      live_say(format("        {str}", line));
+      free(line);
+    }
+    self.why.clear();
+  }
+
+  // Shows what a program that died without a failed test said last, or only
+  // why when it said.
+  show_held() {
+    if self.why.len > 0 {
+      self.show_why();
+      ret;
+    }
+    for line : self.held {
+      live_say(format("        {str}", line));
+    }
+  }
+
+  free() {
+    free_strs(&self.why);
+    free_strs(&self.held);
+    free_strs(&self.slow);
+  }
+}
+
+fun free_strs(Vec<str>* strs) {
+  for s : *strs {
+    free(s);
+  }
+  strs.free();
+}
+
+// What a run that ended with `code` comes to.
+fun run_summary(num passed, num failed, num code) str {
+  if failed > 0 {
+    ret format("{num} of {num} failed", failed, failed + passed);
+  }
+  str tests = _counted(passed, "test", "tests");
+  ret code == 0 ? tests : format("stopped after {str}, exit code {num}", tests, code);
+}
+
+// Leaves a finished file's result above the live view, and for one that
+// failed, which tests did and why.
+fun show_file_result(str path, SuiteTestResult* res, num longest, flag verbose) {
+  flag failed = res.exit_code != 0;
+  live_end(basename(path), failed);
+  num ms = res.lower_ms + res.cc_ms + res.run_ms;
+  str detail = "did not compile";
+  if res.ran {
+    detail = run_summary(
+      count(res.captured, " ... PASS"),
+      count(res.captured, " ... FAIL"),
+      res.exit_code
+    );
+  }
+  live_say(result_line(shown_path(path), detail, ms, failed, longest));
+  if !failed && !verbose {
+    ret;
+  }
+  if !res.ran {
+    live_say(format("        {str}", replace_str(res.captured, "[Error]\n", "")));
+    ret;
+  }
+  TestOutput output = test_output_new();
+  defer output.free();
+  Vec<str> lines = split(res.captured, '\n');
+  defer lines.free();
+  str name = "";
+  for line : lines {
+    if output.take(line, &name) && verbose && ends_with(line, "PASS") {
+      live_say(format("      {str} {str}", tinted(.Good, "✓"), name));
+    }
+  }
+  if failed && output.failed == 0 {
+    output.show_held();
+  }
 }
 
 // A run_test_suite worker: claims files one at a time from the shared
@@ -4516,7 +4815,7 @@ fun _test_suite_worker(raw* arg) raw* {
     }
     ctx.next_index = i + 1;
     str path = ctx.files.get(i);
-    println(format("  running {str}", path));
+    live_begin(basename(path));
     ctx.lock.unlock();
 
     // `i`, not a per-worker id: a worker tag would get reused across
@@ -4547,33 +4846,22 @@ fun _test_suite_worker(raw* arg) raw* {
     ctx.total_lower_ms = ctx.total_lower_ms + res.lower_ms;
     ctx.total_cc_ms = ctx.total_cc_ms + res.cc_ms;
     ctx.total_run_ms = ctx.total_run_ms + res.run_ms;
+    ctx.tests += count(res.captured, " ... PASS");
+    show_file_result(path, &res, ctx.longest_name, ctx.verbose);
+    if ctx.timing {
+      live_say(
+        format(
+          "        lower {num}ms, cc {num}ms, run {num}ms",
+          res.lower_ms,
+          res.cc_ms,
+          res.run_ms
+        )
+      );
+    }
     if res.exit_code == 0 {
-      ctx.passed = ctx.passed + 1;
-      num n = count(res.captured, " ... PASS");
-      if ctx.timing {
-        println(
-          format(
-            "  ok  {str}  ({num} tests)  lower {num}ms, cc {num}ms, run {num}ms",
-            path,
-            n,
-            res.lower_ms,
-            res.cc_ms,
-            res.run_ms
-          )
-        );
-      } else {
-        println(format("  ok  {str}  ({num} tests)", path, n));
-      }
+      ctx.passed += 1;
     } else {
-      ctx.failed = ctx.failed + 1;
-      println(format("  FAIL  {str}  (exit code {num})", path, res.exit_code));
-      // Every test reporting PASS but the process still failing means the
-      // run itself broke (a crash or a bad exit status at shutdown), not a
-      // test - say so, rather than leaving it to look like a silent flake.
-      if contains(res.captured, " tests passed") && !contains(res.captured, " ... FAIL") {
-        println("  every test passed, but the test binary exited with a failure status");
-      }
-      print(res.captured);
+      ctx.failed += 1;
       ctx.failed_files.push(path);
     }
     ctx.lock.unlock();
@@ -4662,14 +4950,15 @@ test "the test suite's own worker count defaults lower under -memcheck, unless F
 // still show their full captured output and are listed again in the
 // summary at the end.
 pub fun run_test_suite(
-  str root,
-  flag debug_info,
-  flag warn_unused,
-  flag warn_unused_lenient,
-  Vec<Define>* extra_defines,
+  str           root,
+  flag          debug_info,
+  flag          warn_unused,
+  flag          warn_unused_lenient,
+  Vec<Define>*  extra_defines,
   CoverOptions* cover,
-  flag memcheck = false,
-  flag memcheck_leaks = false
+  flag          memcheck       = false,
+  flag          memcheck_leaks = false,
+  flag          verbose        = false
 ) num {
   str dir = root;
   if equals(dir, "") {
@@ -4739,13 +5028,23 @@ pub fun run_test_suite(
   ctx.cover = cover;
   ctx.report = &report;
   if cover.enabled {
-    _cover_declare_lines(&report, &files, _cover_pwd());
+    _cover_declare_lines(&report, &files, working_dir());
   }
   ctx.timing = !equals(env_or("FUN_TEST_TIMING", ""), "");
   ctx.total_lower_ms = 0;
   ctx.total_cc_ms = 0;
   ctx.total_run_ms = 0;
+  ctx.tests = 0;
+  ctx.longest_name = 0;
+  for path : test_files {
+    num wide = len(shown_path(path));
+    if wide > ctx.longest_name {
+      ctx.longest_name = wide;
+    }
+  }
   let suite_start_ms = _wall_ms();
+  ctx.verbose = verbose;
+  flag live = live_open(test_files.len);
 
   // Each spawned file's own compiled test binary also sizes its OWN pool
   // to the full CPU count by default (see emit_test_runner); on Windows
@@ -4775,6 +5074,9 @@ pub fun run_test_suite(
   let start_rc = pool.start_all(_test_suite_worker, args);
   if start_rc != 0 {
     free(args_mem);
+    if live {
+      live_close();
+    }
     println(format("failed to start test worker threads (code {num})", start_rc));
     ret 1;
   }
@@ -4784,7 +5086,28 @@ pub fun run_test_suite(
   num passed = ctx.passed;
   num failed = ctx.failed;
 
-  println(format("\n{num}/{num} test files passed", passed, passed + failed));
+  str tests = _counted(ctx.tests, "test", "tests");
+  str of_files = _counted(passed + failed, "file", "files");
+  str took = short_time(_wall_ms() - suite_start_ms);
+  str closing = failed == 0 ? format(
+    "\n  {str} {str} in {str} passed in {str}",
+    tinted(.Good, "✓"),
+    tests,
+    of_files,
+    took
+  ) : format(
+    "\n  {str} {num} of {str} failed in {str}, {str} passed",
+    tinted(.Bad, "✗"),
+    failed,
+    of_files,
+    took,
+    tests
+  );
+  if live {
+    live_close(closing);
+  } else {
+    println(closing);
+  }
   if ctx.timing {
     println(
       format(
@@ -4805,7 +5128,7 @@ pub fun run_test_suite(
     println("\nFailed:");
     num j = 0;
     for j < failed_files.len {
-      println(format("  {str}", failed_files.get(j)));
+      println(format("  {str}", shown_path(failed_files.get(j))));
       j = j + 1;
     }
     ret 1;
@@ -4837,11 +5160,11 @@ fun _fuzz_budget_seconds() num {
 // false to true, so a stale read just means the watchdog checks again a
 // second later rather than reads garbage.
 compound FuzzWatch {
-  num pid;
-  num budget_seconds;
+  num   pid;
+  num   budget_seconds;
   Mutex mu;
-  flag done;
-  flag killed;
+  flag  done;
+  flag  killed;
 }
 
 // Sleeps up to `budget_seconds`, checking once a second whether the
@@ -4881,7 +5204,7 @@ async fun _fuzz_watchdog(FuzzWatch* w, WaitGroup* wg) {
 // dangling reference to either once this function's own stack frame
 // disappears.
 compound FuzzRunResult {
-  num exit_code;
+  num  exit_code;
   flag killed_by_budget;
 }
 
@@ -4950,7 +5273,7 @@ fun _collect_fuzz_targets(str path) Vec<str> {
       // decoded name a target was declared with.
       fit next.data {
         .Sval(s) -> { out.push(s); }
-        _ -> {}
+        _        -> {}
       }
     }
   }
@@ -4965,10 +5288,10 @@ fun _collect_fuzz_targets(str path) Vec<str> {
 // regress" sweep across a whole project, so every target gets the same
 // short, bounded budget rather than running indefinitely.
 pub fun run_fuzz_suite(
-  str root,
-  flag debug_info,
-  flag warn_unused,
-  flag warn_unused_lenient,
+  str          root,
+  flag         debug_info,
+  flag         warn_unused,
+  flag         warn_unused_lenient,
   Vec<Define>* extra_defines
 ) num {
   str dir = root;
@@ -5069,19 +5392,25 @@ pub fun run_fuzz_suite(
 // block (`keyword` is `"test"` or `"fuzz"`). Shared scan behind
 // `run_test_suite` and `run_fuzz_suite`'s own filters.
 fun _declares_top_level_block(str path, str keyword) flag {
+  ret count_top_level_blocks(path, keyword) > 0;
+}
+
+// How many blocks started by `keyword` the file at `path` declares.
+fun count_top_level_blocks(str path, str keyword) num {
   if !exists(path) {
-    ret false;
+    ret 0;
   }
   str src = read_to_string(path);
   let lexed = tokenize(src, path);
   if lexed.is_err() {
-    ret false;
+    ret 0;
   }
   Vec<Token> tokens = lexed.unwrap();
-  // Deep: returns a plain `flag`, nothing aliasing these tokens' own
+  // Deep: returns a plain count, nothing aliasing these tokens' own
   // strings escapes this function.
   defer free_token_vec(&tokens);
 
+  num found = 0;
   num i = 0;
   for i + 1 < tokens.len {
     Token t = tokens.get(i);
@@ -5090,10 +5419,10 @@ fun _declares_top_level_block(str path, str keyword) flag {
       continue;
     }
     if tokens.get(i).type == .String {
-      ret true;
+      found += 1;
     }
   }
-  ret false;
+  ret found;
 }
 
 // Parses `input` and prints its own top-level nodes as a plain-text
@@ -5244,8 +5573,8 @@ fun _skip_scan_dir(str name) flag {
 // One `.gitignore` rule, scoped to the directory its file sits in.
 compound _IgnoreRule {
   // Absolute directory the rule's own `.gitignore` sits in.
-  str base;
-  str pattern;
+  str  base;
+  str  pattern;
   flag negate;
   flag dir_only;
   // Matched against the path relative to `base`, rather than against a
@@ -5399,10 +5728,10 @@ pub fun collect_fun_files(str dir, Vec<str>* out) {
 }
 
 fun _collect_fun_files_in(
-  str dir,
-  str abs_dir,
+  str               dir,
+  str               abs_dir,
   Vec<_IgnoreRule>* rules,
-  Vec<str>* out
+  Vec<str>*         out
 ) {
   let listed = list_dir(dir);
   if listed.is_err() {
@@ -5442,20 +5771,20 @@ fun _collect_fun_files_in(
 
 // One warning found by `fun lint`, with the file it was found in.
 pub compound LintFinding {
-  str file;
-  str id;
-  str message;
+  str  file;
+  str  id;
+  str  message;
   flag has_pos;
-  num line;
-  num col;
+  num  line;
+  num  col;
 }
 
 // Everything `fun lint` learned about a tree: the warnings, the files it
 // could not analyze (with why), and how many files it looked at.
 pub compound LintOutcome {
   Vec<LintFinding> findings;
-  Vec<str> failures;
-  num files;
+  Vec<str>         failures;
+  num              files;
 }
 
 fun _lint_outcome_new() LintOutcome {
@@ -6612,6 +6941,38 @@ test "a path is shown relative to the working directory, and only when it really
   assert equals(cover_display_path("/other/src/a.fn", "/w/proj"), "/other/src/a.fn"), "expected a path elsewhere to stay absolute";
 }
 
+test "a failure names a file by its project path, and a shipped one keeps no outside path" {
+  assert equals(failure_path("/w/proj/src/a.fn", "/w/proj", false), "src/a.fn"), "expected a project path";
+  assert equals(
+    failure_path("/opt/fun/stdlib/std/vec.fn", "/w/proj", true),
+    "std/vec.fn"
+  ), "expected a standard library file to be named from std";
+  assert equals(failure_path("/home/me/a.fn", "/w/proj", false), "a.fn"), "expected only a name";
+  assert equals(
+    failure_path("/home/me/a.fn", "/w/proj", true),
+    "/home/me/a.fn"
+  ), "expected a test run to keep the whole path";
+}
+
+test "the live view reads a failure's message, its place and the source line there" {
+  str dir = _scratch_project("place");
+  str path = path_join(dir, "a.fn");
+  write_string(path, "test \"x\" {\n  assert 1 == 2;\n}\n");
+  TestOutput output = test_output_new();
+  defer output.free();
+  str name = "";
+  _ = output.take("chatter", &name);
+  _ = output.take("Assertion failed: one", &name);
+  _ = output.take("two", &name);
+  _ = output.take(format("  at {str}:2:3", path), &name);
+  _ = output.take("more chatter", &name);
+  assert output.why.len == 4, "expected two lines of message, the place and the source line";
+  assert equals(output.why.get(0), "one") && equals(output.why.get(1), "two");
+  assert contains(output.why.get(2), format("{str}:2:3", path)), output.why.get(2);
+  assert ends_with(output.why.get(3), "assert 1 == 2;"), output.why.get(3);
+  assert output.held.len == 2, "expected everything else to be held back";
+}
+
 test "project file discovery honors .gitignore rules, nested ones included" {
   str dir = _scratch_project("gitignore_scan");
   make_dir_all(path_join(dir, "gen"));
@@ -7016,6 +7377,17 @@ test "a program reads the OS and CPU it's built for as constants" {
   str c = read_to_string(c_path);
   defer free(c);
   assert contains(c, format("\"{str}\"", target_os_name())), "expected the OS's name in the program";
+}
+
+test "an MSVC build leaves its objects beside the generated C" {
+  Vec<str> argv;
+  argv.init(8);
+  defer argv.free();
+  _append_compile_args(&argv, "cl", "fun-out/bin/prog.c", "prog.exe", false, false);
+  num objects_at = argv.index_of("/Fo:fun-out/bin/");
+  assert objects_at >= 0, "expected the objects in the folder of the C";
+  assert objects_at < argv.index_of("/link"), "expected the flag given to the compiler";
+  assert equals(msvc_objects_flag("prog.c"), "/Fo:./"), "expected a bare name to mean this folder";
 }
 
 test "an MSVC link takes the application manifest and makes no other" {

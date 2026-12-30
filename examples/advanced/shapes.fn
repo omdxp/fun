@@ -27,7 +27,7 @@ compound Rectangle {
 
 compound Circle {
   Point center;
-  num r;
+  num   r;
 }
 
 impl Rectangle as Shape {

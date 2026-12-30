@@ -15,6 +15,7 @@
 // an installed compiler) and passing the result in - this file itself
 // never calls that, so every existing caller's behavior is unchanged.
 use ..parser.import_resolver;
+use ..parser.notes;
 use ..semantics.typecheck;
 use ..semantics.warnings;
 use ..semantics.alias_expand;
@@ -34,7 +35,13 @@ use std.path;
 // means no instrumentation.
 pub compound CoverPlan {
   str out_path;
-  str pwd;
+}
+
+str paths_base;
+
+// Has failures and reports show paths relative to `dir` from here on.
+pub fun show_paths_from(str dir) {
+  paths_base = dir;
 }
 
 // Prints one warning in the CLI's own reporting shape.
@@ -54,7 +61,7 @@ pub fun print_warning(Warning w) {
       )
     );
   }
-  writeln_to(.Stderr, line.build());
+  note(line.build());
 }
 
 // Drops every `test` block that came from a file other than `entry`, so
@@ -72,7 +79,7 @@ pub fun drop_foreign_tests(Vec<Node>* nodes, str entry) {
     flag foreign = false;
     fit n.kind {
       .Test(_) -> { foreign = n.has_pos && !equals(n.pos.filename, want); }
-      _ -> {}
+      _        -> {}
     }
     if !foreign {
       nodes.data[kept] = nodes.data[i];
@@ -166,25 +173,25 @@ fun _stdlib_canonical_path(str path) str {
 }
 
 pub fun lower_to_c(
-  str input,
-  str out_path,
+  str          input,
+  str          out_path,
   Vec<Define>* defines,
-  flag test_mode,
-  flag warn_unused,
-  flag fuzz_mode,
-  str fuzz_target,
-  flag debug_info,
-  flag warn_unused_lenient,
-  CoverPlan* cover,
-  flag prune_unreachable,
-  flag msvc_mode,
-  flag emscripten_mode,
-  str host_arch,
-  flag parallel_preload,
-  flag reject_concurrency,
-  flag memcheck = false,
-  flag memcheck_leaks = false,
-  str shared_entry = ""
+  flag         test_mode,
+  flag         warn_unused,
+  flag         fuzz_mode,
+  str          fuzz_target,
+  flag         debug_info,
+  flag         warn_unused_lenient,
+  CoverPlan*   cover,
+  flag         prune_unreachable,
+  flag         msvc_mode,
+  flag         emscripten_mode,
+  str          host_arch,
+  flag         parallel_preload,
+  flag         reject_concurrency,
+  flag         memcheck       = false,
+  flag         memcheck_leaks = false,
+  str          shared_entry   = ""
 ) Result<flag, str> {
   ProgramMergeResult merged;
   str entry_path = input;
@@ -362,12 +369,14 @@ pub fun lower_to_c(
   // code, never from Fun, so nothing can be pruned as unreachable.
   cg.prune_unreachable = prune_unreachable && !cg.freestanding;
   cg.debug_info = debug_info;
+  if paths_base != nil {
+    cg.base_dir = paths_base;
+  }
   cg.memcheck = memcheck;
   cg.memcheck_leaks = memcheck_leaks;
   if cover != nil {
     cg.coverage = true;
     cg.cover_out = cover.out_path;
-    cg.cover_pwd = cover.pwd;
   }
   cg.import_aliases = merged.aliases;
   cg.alias_rename_keys = merged.alias_rename_keys;
@@ -379,7 +388,7 @@ pub fun lower_to_c(
       str what = "unsupported node";
       fit kind {
         .UnsupportedNode -> {}
-        .InvalidNode -> { what = "invalid node"; }
+        .InvalidNode     -> { what = "invalid node"; }
       }
       if !equals(cg.error_note, "") {
         if !equals(cg.last_where, "") {

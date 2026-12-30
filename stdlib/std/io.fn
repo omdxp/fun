@@ -655,10 +655,10 @@ impl Sink {
   // Resolve the underlying C stream handle for this sink.
   handle() FILE* {
     fit *self {
-      .Stdout -> { ret stdout_stream(); }
-      .Stderr -> { ret stderr_stream(); }
-      .Stdin -> { ret stdin_stream(); }
-      .File(f) -> { ret f.handle; }
+      .Stdout      -> { ret stdout_stream(); }
+      .Stderr      -> { ret stderr_stream(); }
+      .Stdin       -> { ret stdin_stream(); }
+      .File(f)     -> { ret f.handle; }
       .Rotating(r) -> { ret r.current.handle; }
     }
     ret nil;
@@ -670,7 +670,7 @@ impl Sink {
     // RotatingSink.write() instead of the plain handle()+fputs path below.
     fit *self {
       .Rotating(r) -> { ret r.write(s); }
-      _ -> {}
+      _            -> {}
     }
     let h = self.handle();
     if h == nil {
@@ -746,7 +746,7 @@ impl Sink {
   pub flush() flag {
     fit *self {
       .Rotating(r) -> { ret r.flush(); }
-      _ -> {}
+      _            -> {}
     }
     let h = self.handle();
     if h == nil {
@@ -785,15 +785,15 @@ pub fun writeln_to(Sink s, str msg) {
 pub compound RotatingSink {
   // The active generation's own path (`path.1`, `path.2`, ... name the
   // older, rotated-out generations).
-  str path;
+  str  path;
   // Rotates once the active generation would exceed this many bytes.
-  num max_bytes;
+  num  max_bytes;
   // How many generations to keep; the oldest is deleted once exceeded.
-  num max_files;
+  num  max_files;
   // The active generation's own open file.
   File current;
   // Bytes written to the active generation so far.
-  num written;
+  num  written;
 }
 
 // Open a rotating sink at `path` (truncates/creates the active file).

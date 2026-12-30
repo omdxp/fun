@@ -38,23 +38,23 @@ enum PieceKind {
 
 compound Piece {
   PieceKind kind;
-  str text;
+  str       text;
 }
 
 // A generated C file split for building in parts: the header every part
 // includes, and the parts themselves.
 pub compound CSplit {
-  str header;
+  str      header;
   Vec<str> parts;
 }
 
 compound Scanner {
-  str src;
-  num n;
-  num i;
+  str        src;
+  num        n;
+  num        i;
   Vec<Piece> pieces;
-  flag failed;
-  str why;
+  flag       failed;
+  str        why;
 }
 
 fun _is_ident_char(chr c) flag {

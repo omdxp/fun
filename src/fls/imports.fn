@@ -36,7 +36,7 @@ pub fun import_target(Vec<Token>* tokens, str current_file, num line, num charac
   Token t = found.unwrap();
   fit t.type {
     .Identifier -> {}
-    _ -> { ret ""; }
+    _           -> { ret ""; }
   }
   if !_is_import_segment(tokens, t) {
     ret "";
@@ -176,7 +176,7 @@ pub fun import_alias_target_from_tokens(Vec<Token>* tokens, str current_file, st
       flag extends = false;
       fit tok.type {
         .Identifier -> { extends = true; }
-        _ -> { extends = _is_dot_run_token(tok); }
+        _           -> { extends = _is_dot_run_token(tok); }
       }
       if !extends {
         break;
@@ -230,7 +230,7 @@ pub fun resolved_import_paths(Vec<Token>* tokens, str current_file) Vec<str> {
       flag extends = false;
       fit tok.type {
         .Identifier -> { extends = true; }
-        _ -> { extends = _is_dot_run_token(tok); }
+        _           -> { extends = _is_dot_run_token(tok); }
       }
       if !extends {
         break;
@@ -285,7 +285,7 @@ pub fun document_links(AnalysisCache* cache, Document doc) str {
       flag extends = false;
       fit tok.type {
         .Identifier -> { extends = true; }
-        _ -> { extends = _is_dot_run_token(tok); }
+        _           -> { extends = _is_dot_run_token(tok); }
       }
       if !extends {
         break;
@@ -349,7 +349,7 @@ fun _is_import_segment(Vec<Token>* tokens, Token t) flag {
     }
     fit tok.type {
       .Identifier -> {}
-      .Keyword -> { ret equals(token_word(tok), "use"); }
+      .Keyword    -> { ret equals(token_word(tok), "use"); }
       _ -> {
         if !_is_dot_run_token(tok) {
           ret false;
@@ -379,7 +379,7 @@ fun _specifier_through(Vec<Token>* tokens, Token t) str {
     flag extends = false;
     fit prev.type {
       .Identifier -> { extends = true; }
-      _ -> { extends = _is_dot_run_token(prev); }
+      _           -> { extends = _is_dot_run_token(prev); }
     }
     if !extends {
       break;

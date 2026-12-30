@@ -31,11 +31,11 @@ use std.io;
 // column `end_col` (0-indexed) of 0-indexed `line0`.
 fun _append_type_hint(
   StringBuilder* b,
-  flag* any,
-  Document doc,
-  num line0,
-  num end_col,
-  str type_text
+  flag*          any,
+  Document       doc,
+  num            line0,
+  num            end_col,
+  str            type_text
 ) {
   if *any {
     b.append(",");
@@ -55,10 +55,10 @@ fun _append_type_hint(
 // The type a hover on `name` at `src_line` shows, or "" when it has none.
 fun _declared_type_of(
   Vec<Token>* tokens,
-  Vec<Node>* nodes,
-  str name,
-  str path,
-  num src_line
+  Vec<Node>*  nodes,
+  str         name,
+  str         path,
+  num         src_line
 ) str {
   let decl = lookup(tokens, nodes, name, path, src_line);
   if decl.is_none() {
@@ -170,7 +170,7 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
         }
         fit nt.type {
           .Identifier -> {}
-          _ -> { continue; }
+          _           -> { continue; }
         }
         str dtype = _declared_type_of(
           &tokens,
@@ -187,7 +187,7 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
     }
     fit name_tok.type {
       .Identifier -> {}
-      _ -> { continue; }
+      _           -> { continue; }
     }
     num name_idx = index_of_token(&tokens, name_tok);
     str type_part = infer_let_local_type(
@@ -214,7 +214,7 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
     j = j + 1;
     fit t.type {
       .Identifier -> {}
-      _ -> { continue; }
+      _           -> { continue; }
     }
     num src_line = t.pos.line;
     num line0 = src_line - 1;
@@ -282,7 +282,7 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
     Declaration d = found.unwrap();
     fit d.kind {
       .Function -> {}
-      _ -> { continue; }
+      _         -> { continue; }
     }
     // The concrete type argument(s) a generic call never wrote out
     // explicitly (`atomic_new(0)`, not `atomic_new<num>(0)`), shown

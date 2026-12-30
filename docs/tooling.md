@@ -46,19 +46,34 @@ fun main() {
   <dir>` discovers every `.fn` file under that root declaring a `test`
   block and runs them across a pool of worker processes (default 8,
   override with the `FUN_TEST_JOBS` environment variable - `=1` for
-  strictly one file at a time) pulling from a shared queue, printing an
-  aggregate `== <file> ==` header per file plus a final `N/N test files
-  passed` summary. Every file still gets its own compile pass and its own
+  strictly one file at a time) pulling from a shared queue. Every file still gets its own compile pass and its own
   process, so one file's failure or crash can't take the rest of the run
-  down with it. `fun test <file.fn>` keeps compiling and running just
-  that one file, unchanged.
+  down with it. `fun test <file.fn>` compiles and runs just that one file.
+- **What a run shows**: on a terminal, a live view: a bar with what's
+  running now, and above it a line per file as it finishes, `✓` or `✗`
+  with its test count and time. A failed test is named there with its
+  message, where it failed and the source line. Off a terminal and in CI
+  the lines are the same without the bar, colored in GitHub's and GitLab's
+  logs. `-verbose` names every test. A single file's run through a pipe
+  prints each test as `test: <name> ... PASS` for tools to read.
+
+  ```text
+    ✗ src/calc.fn  1 of 6 failed  912ms
+        ✗ halves an odd number
+          expected it rounded down
+          src/calc.fn:14:3
+            14 | assert half(5) == 3, "expected it rounded down";
+    ✓ src/text.fn  9 tests  1.1s
+  ```
 - **Whose tests run**: a test binary runs only its own file's `test`
   blocks. The modules a file imports (including `[deps]` dependencies and
   the standard library) are compiled in for their code, but their tests
   are not run from the importer; a module's tests run when that module is
   tested itself. Directories named `fixtures` or ending in `_fixtures` are
   left out of a `fun test <dir>` scan, the same as for `fun lint`.
-- **Failure semantics**: a failing `assert` inside a test is caught and
+- **Failure semantics**: a failing `assert` prints its message, then the
+  file, line and column it's at (`  at src/calc.fn:14:3`), as `panic` does
+  in any program. Inside a test it is caught and
   reported as `FAIL`, it does NOT abort the run, so every other test
   still executes. `panic`, by contrast, still aborts the whole process
   outright (no per-test recovery for it yet), prefer `assert` over
@@ -365,6 +380,23 @@ that flag) for the full list.
 - `fun -fmt-diag -no-exec` formats and collects diagnostics in a single
   pass, avoiding two sequential compiler invocations.
 - Asm block contents are preserved as raw text.
+- What neighbouring lines have in common is lined up: the names of fields,
+  and of parameters on lines of their own, the `=` of constants, enum
+  values and a literal's fields, the `->` of one-line `fit` arms, and
+  comments after code:
+
+  ```fun
+  pub compound Account {
+    str           name; // as shown
+    // Paid in, by month.
+    Map<str, num> deposits;
+    flag          open; // false once closed
+  }
+  ```
+
+  A blank line or a change of indent starts new columns. A type or a name
+  wider than 32 columns stands on its own instead of pushing the others
+  out, and code is never moved past 100 columns.
 
 ## Linting
 
@@ -576,6 +608,7 @@ plain text in the GitHub UI.
 fun -in <input_file> [-out <output_file>] [-no-exec] [-outf] [-ast] [-g] [-warn-unused] [-warn-unused-lenient] [-D name=value] [-test] [-fuzz] [-fuzz-target <name>] [-memcheck] [-memcheck-leaks] [-help] [-version] [-- <program args>]
 fun test <input_file>   (shorthand for `fun -in <input_file> -test`)
 fun test [<dir>]        (runs every `test` block under <dir>, default '.'; aggregate summary)
+fun test [<path>] -verbose   (names every test, not only the failed ones)
 fun test [<path>] -cover [-cover-report <format[=path],...>] [-cover-min <pct>] [-cover-exclude <path,...>]
                          (measures code coverage, see Code Coverage)
 fun test [<path>] -memcheck   (runs under the memory checker, see Memory Checker)
@@ -691,7 +724,8 @@ quick orientation.
   sorted, and `copy_dir` copies one whole; `copy_file` and `copy_dir`
   keep each file's permission bits, which `file_mode`/`set_file_mode`
   read and set (on Windows only the owner's write bit, as read-only).
-- `std.process`: running programs and reading their output; `exe_path`
+- `std.process`: running programs and reading their output, whole or a
+  line at a time as it's written (`run_lines`); `exe_path`
   is the running program's own file, so it can find what ships beside
   it wherever it was started from, and `current_dir` the directory it
   runs in, which `set_current_dir` moves, for the programs it starts
@@ -723,6 +757,12 @@ quick orientation.
   `std.shapes`' generic `To<str>`/`From<str>`.
 - `std.log`: structured logging (`LogLevel`, `LogFormat`, a `Logger`
   routed to any `std.io.Sink`, text or one-JSON-object-per-line output).
+  Text is colored on a terminal; `with_color(.Never)` or `(.Always)`
+  decides it instead.
+- `std.term`: colors and styles for a terminal (`paint(.Green, "done")`,
+  `style(.Red).bold().paint("failed")`), left out when the output is a file
+  or a pipe or `NO_COLOR` is set; `is_terminal`, `has_color` and `columns`
+  say what the output is, and `use_utf8` has a Windows console show UTF-8.
 - `std.shapes`: common shapes, `Sized`, `Display`, `Clearable`,
   `Iterator<T>`, and the generic conversion shapes `To<T>`/`From<T>`.
 - `std.time`, `std.rand`, `std.math`, `std.path`, `std.net`, and more.

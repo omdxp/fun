@@ -46,7 +46,7 @@ impl JsonValue {
   pub is_null() flag {
     fit *self {
       .Null -> { ret true; }
-      _ -> { ret false; }
+      _     -> { ret false; }
     }
     ret false;
   }
@@ -55,7 +55,7 @@ impl JsonValue {
   pub is_bool() flag {
     fit *self {
       .Bool(b) -> { ret true; }
-      _ -> { ret false; }
+      _        -> { ret false; }
     }
     ret false;
   }
@@ -64,7 +64,7 @@ impl JsonValue {
   pub is_num() flag {
     fit *self {
       .Num(n) -> { ret true; }
-      _ -> { ret false; }
+      _       -> { ret false; }
     }
     ret false;
   }
@@ -73,7 +73,7 @@ impl JsonValue {
   pub is_str() flag {
     fit *self {
       .Str(s) -> { ret true; }
-      _ -> { ret false; }
+      _       -> { ret false; }
     }
     ret false;
   }
@@ -82,7 +82,7 @@ impl JsonValue {
   pub is_array() flag {
     fit *self {
       .Array(a) -> { ret true; }
-      _ -> { ret false; }
+      _         -> { ret false; }
     }
     ret false;
   }
@@ -91,7 +91,7 @@ impl JsonValue {
   pub is_object() flag {
     fit *self {
       .Object(o) -> { ret true; }
-      _ -> { ret false; }
+      _          -> { ret false; }
     }
     ret false;
   }
@@ -100,7 +100,7 @@ impl JsonValue {
   pub as_bool() Option<flag> {
     fit *self {
       .Bool(b) -> { ret .Some(b); }
-      _ -> { ret .None; }
+      _        -> { ret .None; }
     }
     ret .None;
   }
@@ -109,7 +109,7 @@ impl JsonValue {
   pub as_num() Option<dec> {
     fit *self {
       .Num(n) -> { ret .Some(n); }
-      _ -> { ret .None; }
+      _       -> { ret .None; }
     }
     ret .None;
   }
@@ -118,7 +118,7 @@ impl JsonValue {
   pub as_str() Option<str> {
     fit *self {
       .Str(s) -> { ret .Some(s); }
-      _ -> { ret .None; }
+      _       -> { ret .None; }
     }
     ret .None;
   }
@@ -129,7 +129,7 @@ impl JsonValue {
   pub as_array() Option<Vec<JsonValue>> {
     fit *self {
       .Array(a) -> { ret .Some(a); }
-      _ -> { ret .None; }
+      _         -> { ret .None; }
     }
     ret .None;
   }
@@ -140,7 +140,7 @@ impl JsonValue {
   pub as_object() Option<Map<str, JsonValue>> {
     fit *self {
       .Object(o) -> { ret .Some(o); }
-      _ -> { ret .None; }
+      _          -> { ret .None; }
     }
     ret .None;
   }
@@ -149,7 +149,7 @@ impl JsonValue {
   pub get(str key) Option<JsonValue> {
     fit *self {
       .Object(o) -> { ret o.at(key); }
-      _ -> { ret .None; }
+      _          -> { ret .None; }
     }
     ret .None;
   }
@@ -158,7 +158,7 @@ impl JsonValue {
   pub index(num i) Option<JsonValue> {
     fit *self {
       .Array(a) -> { ret a.at(i); }
-      _ -> { ret .None; }
+      _         -> { ret .None; }
     }
     ret .None;
   }
@@ -167,9 +167,9 @@ impl JsonValue {
   // Array, or 0 for scalar values.
   pub len() num {
     fit *self {
-      .Array(a) -> { ret a.len(); }
+      .Array(a)  -> { ret a.len(); }
       .Object(o) -> { ret o.len(); }
-      _ -> { ret 0; }
+      _          -> { ret 0; }
     }
     ret 0;
   }

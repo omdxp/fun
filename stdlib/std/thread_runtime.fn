@@ -103,9 +103,9 @@ pub compound RuntimeAsyncTask {
   // Backing runtime thread handle.
   Thread thread;
   // Start result from runtime_thread_start.
-  num start_rc;
+  num    start_rc;
   // True while the thread is considered active.
-  flag active;
+  flag   active;
 }
 
 // Create an inactive runtime async task handle.

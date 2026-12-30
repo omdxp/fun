@@ -34,6 +34,7 @@ use std.string;
 use std.io;
 use std.fs;
 use std.path;
+use std.process;
 use std.sys;
 
 test "a string is written with what JSON reserves escaped" {
@@ -6249,6 +6250,42 @@ test "inlay hints infer a let local's own type from a literal, a plain call, and
   assert equals(inlay_hints(&reads, doc, 0, 0), "[]"), "expected no hints outside the requested range";
 }
 
+test "a loop over an array literal types its variable from every element" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "array_loops.fn",
+    `fun main() num {
+    `  dec total = 0.0;
+    `  for up : [1.0, -1.0] {
+    `    total += up;
+    `  }
+    `  for word : ["a", "b"] {
+    `    total += 1.0;
+    `  }
+    `  for mixed : [1, 2.5] {
+    `    total += mixed;
+    `  }
+    `  for i, row :: [[1, 2], [3, 4]] {
+    `    total += 1.0;
+    `  }
+    `  for at : [&total] {
+    `    *at += 1.0;
+    `  }
+    `  ret 0;
+    `}`
+  );
+  assert contains(hover(&reads, doc, 2, 7), "dec up"), "expected a list of fractions to walk dec";
+  assert contains(hover(&reads, doc, 3, 14), "dec up"), "expected the same inside the loop";
+  assert contains(hover(&reads, doc, 5, 7), "str word"), "expected a list of strings to walk str";
+  assert contains(hover(&reads, doc, 8, 7), "dec mixed"), "expected one fraction to make them all dec";
+  assert contains(hover(&reads, doc, 11, 10), "num[] row"), "expected a nested list to walk its rows";
+  assert contains(hover(&reads, doc, 14, 7), "dec* at"), "expected a list of addresses to walk pointers";
+  str hints = inlay_hints(&reads, doc, 0, 20);
+  assert contains(hints, `"line":2,"character":8`), "expected a hint after the loop's own name";
+  assert contains(hints, `"label":": dec"`), "expected the hint to say dec";
+}
+
 test "hover on a tuple's own positional access shows the real element type, not a bare number literal" {
   // A bare digit right after '.' on a value (`t.0`) used to fall
   // straight into the ordinary `.Number` literal-doc branch, showing
@@ -8309,6 +8346,38 @@ test "semantic tokens classify a const's own name as a variable, not a type, whe
   // not type 7 (type), despite being capitalized the same way a
   // declared type's own name is.
   assert contains(out, "7,6,0,"), "expected MAX_LEN classified as a variable, at both its declaration and its use";
+}
+
+test "an import's path isn't the function that's spelled like it" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Documents docs = documents_new();
+  defer docs.free();
+  str here = current_dir();
+  str path = format("{str}/src/tests/fixtures/townsfolk.fn", here);
+  assert write_string(path, "pub fun townsfolk() num {\n  ret 3;\n}\n"), "expected the module written";
+  defer remove_file(path);
+  docs.index_from_disk(path_to_uri(path), path);
+  str uri = path_to_uri(format("{str}/src/tests/fixtures/townsfolk_main.fn", here));
+  docs.opened(uri, "use townsfolk;\nfun main() num {\n  ret townsfolk();\n}\n", 1);
+  Document doc = docs.at(uri).unwrap();
+
+  // Nine long, a variable where it's imported and a function where it's
+  // called.
+  str colors = semantic_tokens(&reads, doc);
+  assert contains(colors, "0,4,9,6,0,") && contains(colors, "0,4,9,5,0,"), colors;
+
+  str called = references(&reads, &docs, doc, 2, 7);
+  assert count(called, `"uri"`) == 2 && !contains(called, `"start":{"line":0,"character":4}`), called;
+  str imported = references(&reads, &docs, doc, 0, 5);
+  assert count(imported, `"uri"`) == 1 && contains(imported, `"start":{"line":0,"character":4}`), imported;
+  str renamed = rename_symbol(&reads, &docs, doc, 2, 7, "folk");
+  assert count(renamed, `"newText":"folk"`) == 2, renamed;
+  assert !contains(renamed, `"start":{"line":0,"character":4}`), renamed;
+  // Going to it opens the module.
+  assert contains(definition(&reads, doc, 0, 5), "townsfolk.fn"), "expected the import to lead to its file";
+  // A module is renamed by moving its file.
+  assert equals(rename_symbol(&reads, &docs, doc, 0, 5, "folk"), "null"), "expected an import left alone";
 }
 
 test "semantic tokens' declared legend matches what the token-type indices actually mean" {

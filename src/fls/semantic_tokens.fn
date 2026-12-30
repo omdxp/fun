@@ -81,17 +81,17 @@ pub fun semantic_tokens(AnalysisCache* cache, Document doc) str {
     for fn_node : read.program.nodes {
       fit fn_node.kind {
         .Function(f) -> { function_names.put(f.name, true); }
-        _ -> {}
+        _            -> {}
       }
     }
   }
   NameKinds names = NameKinds{
-    consts = &const_names,
-    types = &type_names,
+    consts    = &const_names,
+    types     = &type_names,
     functions = &function_names,
-    program = &read.program.nodes,
-    path = doc.path,
-    parsed = read.parsed
+    program   = &read.program.nodes,
+    path      = doc.path,
+    parsed    = read.parsed
   };
 
   // Every enum variant's own declaration-site name token (`Circle` in
@@ -195,20 +195,20 @@ compound NameKinds {
   Map<str, flag>* consts;
   Map<str, flag>* types;
   Map<str, flag>* functions;
-  Vec<Node>* program;
-  str path;
-  flag parsed;
+  Vec<Node>*      program;
+  str             path;
+  flag            parsed;
 }
 
 // Every compound, union, enum, shape and alias declared in `nodes`.
 fun _collect_type_names(Vec<Node>* nodes, Map<str, flag>* out) {
   for n : *nodes {
     fit n.kind {
-      .Compound(c) -> { out.put(c.name, true); }
-      .Shape(q) -> { out.put(q.name, true); }
-      .Enum(e) -> { out.put(e.name, true); }
+      .Compound(c)  -> { out.put(c.name, true); }
+      .Shape(q)     -> { out.put(q.name, true); }
+      .Enum(e)      -> { out.put(e.name, true); }
       .TypeAlias(a) -> { out.put(a.name, true); }
-      _ -> {}
+      _             -> {}
     }
   }
 }
@@ -282,19 +282,19 @@ fun _enum_variant_name_flags(Vec<Token>* tokens) Vec<flag> {
 // is often less reliable than the lexer's real classification).
 fun _token_type_of(
   Vec<Token>* tokens,
-  num idx,
-  Token t,
-  NameKinds* names,
-  Vec<flag>* variant_decl
+  num         idx,
+  Token       t,
+  NameKinds*  names,
+  Vec<flag>*  variant_decl
 ) num {
   fit t.type {
-    .Comment -> { ret TokenKind.Comment; }
-    .String -> { ret TokenKind.String; }
-    .Boolean -> { ret TokenKind.Boolean; }
-    .Number -> { ret TokenKind.Number; }
+    .Comment  -> { ret TokenKind.Comment; }
+    .String   -> { ret TokenKind.String; }
+    .Boolean  -> { ret TokenKind.Boolean; }
+    .Number   -> { ret TokenKind.Number; }
     .Operator -> { ret TokenKind.Operator; }
-    .Symbol -> { ret TokenKind.Operator; }
-    .Keyword -> { ret _keyword_token_type(t); }
+    .Symbol   -> { ret TokenKind.Operator; }
+    .Keyword  -> { ret _keyword_token_type(t); }
     .Identifier -> {
       // `packed` is a modifier only right before `compound` or a union,
       // `union` a keyword only as `union Name {`, and `align` only as
@@ -407,14 +407,18 @@ fun _dot_reaches_type(Vec<Token>* tokens, Token dot, Map<str, flag>* type_names)
 // and a plain variable/field/parameter read
 fun _identifier_token_type(
   Vec<Token>* tokens,
-  num idx,
-  Token t,
-  NameKinds* names,
-  Vec<flag>* variant_decl
+  num         idx,
+  Token       t,
+  NameKinds*  names,
+  Vec<flag>*  variant_decl
 ) num {
   let prev = token_before(tokens, idx);
   if prev.is_some() && token_is_keyword(prev.unwrap(), "fun") {
     ret TokenKind.Function;
+  }
+
+  if in_import_path(tokens, idx) {
+    ret TokenKind.Variable;
   }
 
   if variant_decl.get(idx) {

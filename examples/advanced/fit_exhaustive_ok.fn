@@ -11,6 +11,6 @@ fun main() {
   // Exhaustive via default branch (`_`).
   fit x {
     true -> { printf("x was true\n"); },
-    _ -> { printf("x was false\n"); }
+    _    -> { printf("x was false\n"); }
   }
 }

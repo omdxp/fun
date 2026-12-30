@@ -29,7 +29,7 @@ fun constant_at(Node* node, Map<str, Node*>* consts, num depth) Option<num> {
     .Number(data) -> {
       fit data {
         .Num(v) -> { ret .Some(v); }
-        _ -> {}
+        _       -> {}
       }
     }
     .Identifier(name) -> {
@@ -43,7 +43,7 @@ fun constant_at(Node* node, Map<str, Node*>* consts, num depth) Option<num> {
       ret constant_at(value.unwrap(), consts, depth + 1);
     }
     .ExpressionParenthesis(inner) -> { ret constant_at(inner, consts, depth); }
-    .Bracket(inner) -> { ret constant_at(inner, consts, depth); }
+    .Bracket(inner)               -> { ret constant_at(inner, consts, depth); }
     .Unary(u) -> {
       let operand = constant_at(u.operand, consts, depth);
       if operand.is_none() {

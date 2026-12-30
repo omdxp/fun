@@ -6,7 +6,7 @@ use ..lexer.token;
 
 pub compound CodegenState {
   StringBuilder out;
-  num indent_level;
+  num           indent_level;
   // Debug-info emission (`-g`): a `#line N "file"` directive naming
   // `pending_line_directive` is flushed at the next `write_indent`,
   // anchoring the C line that follows back to the Fun source position
@@ -16,8 +16,8 @@ pub compound CodegenState {
   // (each statement writes its own trailing newline before the next
   // one's `write_indent` call), which is exactly where a `#line`
   // directive is valid C - it must start its own line.
-  flag debug_info;
-  flag has_pending_line_directive;
+  flag          debug_info;
+  flag          has_pending_line_directive;
   // Unlike `has_pending_line_directive` (cleared the moment
   // `write_indent` flushes it, so the *next* one knows whether it
   // still needs writing), this one is never cleared once set: it
@@ -31,8 +31,8 @@ pub compound CodegenState {
   // "never set at all" (left as this struct's own zero-initialized
   // default, including the empty `Pos.filename` dereferencing that
   // produces when written as a C string).
-  flag pending_line_directive_is_valid;
-  Pos pending_line_directive;
+  flag          pending_line_directive_is_valid;
+  Pos           pending_line_directive;
 }
 
 pub fun codegen_state_new() CodegenState {

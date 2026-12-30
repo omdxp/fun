@@ -10,8 +10,8 @@ use std.channel;
 compound ClockWorker {
   Channel<num>* ticks;
   Channel<num>* stop;
-  num interval;
-  num limit;
+  num           interval;
+  num           limit;
 }
 
 fun clock_worker_main(raw* arg) raw* {

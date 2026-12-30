@@ -56,7 +56,7 @@ pub fun code_lenses(AnalysisCache* cache, Documents* docs, Document doc) str {
         }
       }
       .Compound(c) -> { name = c.name; }
-      .Enum(e) -> { name = e.name; }
+      .Enum(e)     -> { name = e.name; }
       .Shape(q) -> {
         name = q.name;
         is_shape = true;
@@ -102,16 +102,16 @@ pub fun code_lenses(AnalysisCache* cache, Documents* docs, Document doc) str {
 // `decl_pos`, in the document identified by `document_uri`.
 fun _references_lens(
   AnalysisCache* cache,
-  Documents* docs,
-  str name,
-  Pos decl_pos,
-  str document_uri,
-  str decl_text
+  Documents*     docs,
+  str            name,
+  Pos            decl_pos,
+  str            document_uri,
+  str            decl_text
 ) str {
   Vec<Occurrence> found;
   found.init(4);
   defer found.free();
-  _collect_occurrences(cache, docs, name, .None, &found);
+  _collect_occurrences(cache, docs, name, .None, false, &found);
   ret _lens(found, "reference", decl_pos, len(name), document_uri, decl_text);
 }
 
@@ -126,11 +126,11 @@ fun _references_lens(
 // occurrence of the word actually meant.
 fun _implementations_lens(
   AnalysisCache* cache,
-  Documents* docs,
-  str name,
-  Pos decl_pos,
-  str document_uri,
-  str decl_text
+  Documents*     docs,
+  str            name,
+  Pos            decl_pos,
+  str            document_uri,
+  str            decl_text
 ) str {
   Vec<Occurrence> found;
   found.init(4);
@@ -142,9 +142,9 @@ fun _implementations_lens(
 // Every `impl X as name { ... }` block, across the documents `docs`
 // holds, regardless of which file declares `name` itself.
 fun _collect_shape_implementations(
-  AnalysisCache* cache,
-  Documents* docs,
-  str name,
+  AnalysisCache*   cache,
+  Documents*       docs,
+  str              name,
   Vec<Occurrence>* out
 ) {
   Vec<str> uris = docs.all_uris();
@@ -188,11 +188,11 @@ fun _collect_shape_implementations(
 // client - a location list to jump through).
 fun _lens(
   Vec<Occurrence> found,
-  str noun,
-  Pos decl_pos,
-  num name_len,
-  str document_uri,
-  str decl_text
+  str             noun,
+  Pos             decl_pos,
+  num             name_len,
+  str             document_uri,
+  str             decl_text
 ) str {
   StringBuilder locs = string_builder_init(128);
   defer locs.free();

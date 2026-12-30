@@ -39,8 +39,8 @@ compound DocItem {
 // A module's page: its dotted name, the comment its file opens with, and
 // its items in order.
 compound DocModule {
-  str name;
-  str summary;
+  str          name;
+  str          summary;
   Vec<DocItem> items;
 }
 
@@ -203,10 +203,10 @@ fun method_name(str mangled) str {
 fun item_at(Node n, str heading, str declaration, Vec<str>* lines, str type_name) DocItem {
   // The names are the parse's, freed with it; the page keeps its own.
   ret DocItem{
-    heading = format("{str}", heading),
+    heading     = format("{str}", heading),
     declaration = declaration,
-    doc = doc_comment_above_lines(lines, n.pos.line),
-    type_name = format("{str}", type_name)
+    doc         = doc_comment_above_lines(lines, n.pos.line),
+    type_name   = format("{str}", type_name)
   };
 }
 

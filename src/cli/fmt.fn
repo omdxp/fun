@@ -4,6 +4,7 @@
 // comments and blank lines survive: the lexer keeps both, and the
 // emitter decides spacing, indentation, and where lines break.
 
+use columns;
 use ..lexer.lexer;
 use ..lexer.token;
 use ..parser.datatype_defs;
@@ -13,72 +14,72 @@ use std.result;
 
 // What the emitter carries between tokens.
 pub compound FmtState {
-  StringBuilder out;
-  num indent;
-  flag at_line_start;
+  StringBuilder   out;
+  num             indent;
+  flag            at_line_start;
   // True when a separator ended the line and the break has not been
   // written yet, which is what lets a trailing comment stay put.
-  flag force_break;
+  flag            force_break;
   // How many delimiters are still open, so a construct broken across
   // lines keeps its continuation lines indented under the line that
   // opened it.
-  num open_delims;
+  num             open_delims;
   // The line each still-open delimiter was opened on, innermost last,
   // and whether it's a plain grouping parenthesis, as opposed to a
   // call's, an index's or a literal's.
-  Vec<num> delim_lines;
-  Vec<flag> delim_grouping;
+  Vec<num>        delim_lines;
+  Vec<flag>       delim_grouping;
   // Extra indent levels for a line continuing constructs opened on
   // earlier lines: one per earlier line that still has one open.
-  num continuation;
+  num             continuation;
   // Width already written on the current line, which is what a
   // decision about breaking a construct is measured against.
-  num col;
+  num             col;
   // The indent the current line was written at.
-  num line_indent;
+  num             line_indent;
   // Lines written so far, and the line each still-open compound literal
   // opened on, so a literal whose fields went onto lines of their own
   // closes on a line of its own too.
-  num line_count;
-  Vec<num> literal_open_lines;
+  num             line_count;
+  Vec<num>        literal_open_lines;
   // How many newlines have been seen since the last emitted token, so a
   // blank line in the source survives as a blank line.
-  num pending_newlines;
-  flag has_prev;
-  Token prev;
+  num             pending_newlines;
+  flag            has_prev;
+  Token           prev;
   // One entry per open brace, recording what it opened so its close
   // knows which context it ends.
-  Vec<num> brace_kinds;
+  Vec<num>        brace_kinds;
   // How many generic argument lists are open.
-  num angle_depth;
-  flag in_fun_signature;
-  flag pending_decl_block;
-  flag pending_enum_block;
+  num             angle_depth;
+  flag            in_fun_signature;
+  flag            pending_decl_block;
+  flag            pending_enum_block;
   // Depths of the bodies that hold only declarations, and of function
   // bodies, which together say whether a value expression can appear
   // here at all.
-  num decl_block_depth;
-  num enum_block_depth;
-  num function_body_depth;
+  num             decl_block_depth;
+  num             enum_block_depth;
+  num             function_body_depth;
   // How many `fit` statements' own arm lists are open.
-  num fit_block_depth;
-  flag pending_fit_block;
+  num             fit_block_depth;
+  flag            pending_fit_block;
   // `function_body_depth`'s own value at the moment each still-open
   // fit's own body started, one entry per nesting level: a comma is
   // only one of an arm's own conditions, rather than one written
   // inside some arm's own body, when the two match - an arm's body
   // always opens at least one deeper.
-  Vec<num> fit_body_depth_at_start;
+  Vec<num>        fit_body_depth_at_start;
   // Whether the arm currently being written is long enough to need
   // each of its own conditions on its own line, decided once per arm
   // from a width measurement taken at its own first token.
-  flag fit_arm_wrap;
+  flag            fit_arm_wrap;
   // True once an over-long `||`/`&&` chain has wrapped, so its own
   // continuation lines indent under the statement that opened it (it
   // has no enclosing brace of its own to indent under, unlike a fit
   // arm's conditions or an enum's variants). Reset at the next
   // statement boundary.
-  flag bool_chain_wrap;
+  flag            bool_chain_wrap;
   // The same idea as `bool_chain_wrap`, for an over-long method chain
   // (`a.b().c().d()`): decided once, at the chain's own first
   // continuation dot (one right after a call's or index's own closing
@@ -87,7 +88,7 @@ pub compound FmtState {
   // than packing operands the way a bool chain fills each line -
   // every call in an over-long chain gets its own line, not as many
   // as fit. Reset at the next statement boundary.
-  flag method_chain_wrap;
+  flag            method_chain_wrap;
   // One entry per currently-open `(`/`[`, pushed in lockstep with
   // `open_delims` so each nesting level can be asked for its own
   // answer independently: true when that opener is a call's own `(`
@@ -99,7 +100,7 @@ pub compound FmtState {
   // own over-long parameter list already uses throughout this
   // codebase - unlike a boolean chain or a fit arm's own conditions,
   // which pack as many as fit.
-  Vec<flag> call_arg_wrap;
+  Vec<flag>       call_arg_wrap;
   // `open_delims`'s own value at the moment each still-open non-
   // literal `{` (a function/decl/enum/fit body, one entry per nesting
   // level) started - a statement inside that body is never a
@@ -111,21 +112,47 @@ pub compound FmtState {
   // *since* the innermost such brace, so the formula below subtracts
   // this stack's own top rather than comparing `open_delims` to zero
   // outright.
-  Vec<num> open_delims_at_block;
+  Vec<num>        open_delims_at_block;
   // True when the token just written was a prefix operator.
-  flag prev_unary;
+  flag            prev_unary;
   // A space owed to the previous token, written only if the line
   // continues rather than ending there.
-  flag pending_space;
+  flag            pending_space;
   // The first word of the statement being written, which is what tells
   // a declaration's block from a compound literal.
-  str stmt_first;
+  str             stmt_first;
   // True before the statement's first token has been written.
-  flag at_stmt_start;
+  flag            at_stmt_start;
   // True between the ``` markers of a fenced block in a doc comment,
   // where a comment body keeps the indentation it was written with.
-  flag in_doc_fence;
+  flag            in_doc_fence;
+  // Where the text holds something that lines up with the lines around
+  // it.
+  Vec<ColumnMark> marks;
+  // The token the current line starts with, and the tokens of the
+  // declaration being written that belong in a column.
+  num             line_first;
+  Cells           cells;
 }
+
+// Which tokens of a declaration line up with its neighbours' own.
+compound Cells {
+  // The token the declaration starts with.
+  num first;
+  num name;
+  num value;
+}
+
+const num NO_TOKEN = -1;
+
+// What an open brace was opened by.
+const num LITERAL_BRACE  = 1;
+const num FUNCTION_BRACE = 2;
+const num MEMBERS_BRACE  = 3;
+const num ENUM_BRACE     = 4;
+const num FIT_BRACE      = 5;
+// The body of a compound or a union, whose members are fields.
+const num FIELDS_BRACE   = 6;
 
 pub fun fmt_state_new() FmtState {
   FmtState s;
@@ -164,6 +191,9 @@ pub fun fmt_state_new() FmtState {
   s.pending_space = false;
   s.stmt_first = "";
   s.at_stmt_start = true;
+  s.marks.init(64);
+  s.line_first = NO_TOKEN;
+  s.cells = Cells{first = NO_TOKEN, name = NO_TOKEN, value = NO_TOKEN};
   ret s;
 }
 
@@ -171,14 +201,14 @@ pub fun fmt_state_new() FmtState {
 pub fun token_text(Token t) str {
   fit t.type {
     .Identifier -> { ret _sval_of(t); }
-    .Keyword -> { ret _sval_of(t); }
-    .Operator -> { ret _sval_of(t); }
-    .Comment -> { ret _comment_text(t); }
-    .Number -> { ret _number_text(t); }
-    .Boolean -> { ret _boolean_text(t); }
-    .String -> { ret _string_text(t); }
-    .Symbol -> { ret _symbol_text(t); }
-    .NewLine -> { ret "\n"; }
+    .Keyword    -> { ret _sval_of(t); }
+    .Operator   -> { ret _sval_of(t); }
+    .Comment    -> { ret _comment_text(t); }
+    .Number     -> { ret _number_text(t); }
+    .Boolean    -> { ret _boolean_text(t); }
+    .String     -> { ret _string_text(t); }
+    .Symbol     -> { ret _symbol_text(t); }
+    .NewLine    -> { ret "\n"; }
   }
   ret "";
 }
@@ -186,14 +216,14 @@ pub fun token_text(Token t) str {
 fun _sval_of(Token t) str {
   fit t.data {
     .Sval(s) -> { ret s; }
-    _ -> { ret ""; }
+    _        -> { ret ""; }
   }
 }
 
 fun _cval_of(Token t) chr {
   fit t.data {
     .Cval(c) -> { ret c; }
-    _ -> { ret ' '; }
+    _        -> { ret ' '; }
   }
 }
 
@@ -249,7 +279,7 @@ fun _number_text(Token t) str {
   fit t.data {
     .Num(n) -> { ret format_num(n); }
     .Dec(d) -> { ret format_dec(d, 6); }
-    _ -> { ret ""; }
+    _       -> { ret ""; }
   }
 }
 
@@ -261,7 +291,7 @@ pub fun is_char_literal(Token t) flag {
   }
   fit t.data {
     .Cval(_) -> { ret true; }
-    _ -> { ret false; }
+    _        -> { ret false; }
   }
 }
 
@@ -324,8 +354,42 @@ fun _string_text(Token t) str {
 }
 
 impl FmtState {
+  // Marks the text just written, `width` bytes of it, as belonging in a
+  // column.
+  pub mark(ColumnKind kind, num width, flag leads) {
+    self.marks.push(
+      ColumnMark{at = self.out.total_len - width, kind = kind, leads = leads}
+    );
+  }
+
+  // Marks token `i`, just written as `text`, if it belongs in a column.
+  pub mark_cell(num i, str text) {
+    flag leads = self.cells.first == self.line_first;
+    if i == self.cells.name {
+      self.mark(.Name, len(text), leads);
+    } elif i == self.cells.value {
+      self.mark(.Value, len(text), leads);
+    } elif equals(text, "->") && self.inside(FIT_BRACE) {
+      self.mark(.Arrow, len(text), true);
+    }
+  }
+
+  // Whether the innermost open brace was opened by `kind`.
+  pub inside(num kind) flag {
+    ret self.brace_kinds.len > 0 && self.brace_kinds.get(self.brace_kinds.len - 1) == kind;
+  }
+
+  // How many delimiters are open since the innermost block started.
+  pub delims_in_block() num {
+    if self.open_delims_at_block.len == 0 {
+      ret self.open_delims;
+    }
+    ret self.open_delims - self.open_delims_at_block.get(self.open_delims_at_block.len - 1);
+  }
+
   // Writes `text`, indenting first when it starts a line.
   pub write(str text) {
+    flag trails = !self.at_line_start && starts_with(text, "//");
     if self.pending_space {
       self.pending_space = false;
       if !self.at_line_start {
@@ -353,6 +417,9 @@ impl FmtState {
     }
     self.out.append(text);
     self.col = self.col + len(text);
+    if trails {
+      self.mark(.Comment, len(text), true);
+    }
   }
 
   pub space() {
@@ -748,6 +815,15 @@ fun _is_ternary_colon(Vec<Token>* tokens, num idx) flag {
   ret false;
 }
 
+// Whether `t` can start a value: a name, a literal, or an opening
+// parenthesis.
+fun _starts_operand(Token t) flag {
+  fit t.type {
+    .Identifier, .Number, .String, .Boolean -> { ret true; }
+    _ -> { ret equals(token_text(t), "("); }
+  }
+}
+
 // True when the `*` at `idx` spells a pointer type rather than a
 // multiplication. A pointer star follows a type and is followed by a
 // name, a closing generic argument, or the end of a declaration.
@@ -786,6 +862,10 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
       if equals(after_text, ",") || equals(after_text, ")") || equals(after_text, ";") ||
         equals(after_text, "]") || equals(after_text, "}") {
         ret true;
+      }
+      // Before an operand it multiplies what was cast.
+      if _starts_operand(tokens.get(after)) {
+        ret false;
       }
     }
   }
@@ -835,7 +915,8 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
     num before_base = base_idx >= 0 ? _prev_significant(tokens, base_idx) : -1;
     if before_base >= 0 && _is_close_run(token_text(base)) == 0 {
       str bt = token_text(tokens.get(before_base));
-      if _expects_operand(bt) || equals(bt, "ret") {
+      if _expects_operand(bt) || equals(bt, "ret") ||
+        (equals(bt, ":") && _is_ternary_colon(tokens, before_base)) {
         ret false;
       }
     }
@@ -968,7 +1049,7 @@ fun _is_generic_open(Vec<Token>* tokens, num idx, flag in_decl_only) flag {
     ret true;
   }
   if before.type == .Keyword {
-    ret equals(bt, "impl") || equals(bt, "compound") || equals(bt, "fun") ||
+    ret equals(bt, "const") || equals(bt, "impl") || equals(bt, "compound") || equals(bt, "fun") ||
       equals(bt, "pub") || equals(
       bt,
       "enum"
@@ -1096,7 +1177,7 @@ fun _is_block_keyword(str text) flag {
     "fun", "compound", "enum", "shape", "impl", "test", "fuzz", "if", "elif", "else",
     "for",
     "fit", "defer", "asm" -> { ret true; }
-    _ -> { ret false; }
+    _                     -> { ret false; }
   }
 }
 
@@ -1158,12 +1239,12 @@ fun _in_decl_only(FmtState* s) flag {
 // it sits.
 fun _needs_space_at(
   Vec<Token>* tokens,
-  num idx,
-  Token prev,
-  num angle_depth,
-  flag in_decl_only,
-  flag prev_unary,
-  flag block_brace
+  num         idx,
+  Token       prev,
+  num         angle_depth,
+  flag        in_decl_only,
+  flag        prev_unary,
+  flag        block_brace
 ) flag {
   Token cur = tokens.get(idx);
   str p = token_text(prev);
@@ -1593,9 +1674,9 @@ fun _literal_wrap_decision(Vec<Token>* tokens, num lbrace_idx, num start_col) fl
 // `)`, inclusive.
 fun _call_arg_wrap_decision(
   Vec<Token>* tokens,
-  num lparen_idx,
-  flag prev_is_identifier,
-  num start_col
+  num         lparen_idx,
+  flag        prev_is_identifier,
+  num         start_col
 ) flag {
   if !prev_is_identifier {
     ret false;
@@ -1781,7 +1862,7 @@ fun _ends_method_chain(str text) flag {
   fit text {
     "+", "-", "*", "/", "%", "==", "!=", "<=", ">=", "&", "|", "^", "<<", "?", ":", "=", "+=",
     "-=", "*=", "/=", "%=" -> { ret true; }
-    _ -> { ret false; }
+    _                      -> { ret false; }
   }
 }
 
@@ -1891,149 +1972,94 @@ fun _written_text(str src, Vec<num>* starts, Token t) str {
   ret token_text(t);
 }
 
-// The index of the `//` that starts a trailing comment on `line`, or -1
-// when the line has none. A `//` inside a string, a character literal,
-// or a raw string is part of the value, not a comment.
-fun _trailing_comment_start(str line) num {
-  flag in_str = false;
-  flag in_chr = false;
-  flag in_raw = false;
-  num first_code = -1;
-  num i = 0;
-  let n = len(line);
-  for i < n {
-    let c = line[i];
-    if in_raw {
-      if c == '`' {
-        in_raw = false;
-      }
-      i = i + 1;
-      continue;
-    }
-    if in_str {
-      if c == '\\' {
-        i = i + 1;
-      } elif c == '"' {
-        in_str = false;
-      }
-      i = i + 1;
-      continue;
-    }
-    if in_chr {
-      if c == '\\' {
-        i = i + 1;
-      } elif c == '\'' {
-        in_chr = false;
-      }
-      i = i + 1;
-      continue;
-    }
-    if c == '"' || c == '\'' || c == '`' {
-      if first_code < 0 {
-        first_code = i;
-      }
-      if c == '"' {
-        in_str = true;
-      } elif c == '\'' {
-        in_chr = true;
-      } else {
-        in_raw = true;
-      }
-      i = i + 1;
-      continue;
-    }
-    if c == '/' && i + 1 < n && line[i + 1] == '/' {
-      if first_code >= 0 && first_code < i {
-        ret i;
-      }
-      ret -1;
-    }
-    if c != ' ' && c != '\t' {
-      if first_code < 0 {
-        first_code = i;
-      }
-    }
-    i = i + 1;
+// Whether token `i`, about to be written, starts a declaration whose
+// parts line up with its neighbours' own: a field, an enum variant, a
+// constant, a parameter, or a literal's field.
+fun _starts_cells(Vec<Token>* tokens, num i, FmtState* s) flag {
+  if s.inside(LITERAL_BRACE) {
+    ret _follows_opener_or_comma(tokens, i);
   }
-  ret -1;
+  if s.delims_in_block() > 0 {
+    // A parameter list is all a declaration can have open here.
+    flag params = s.in_fun_signature && s.brace_kinds.len == 0 || s.inside(MEMBERS_BRACE);
+    ret params && s.delims_in_block() == 1 && s.angle_depth == 0 &&
+      _follows_opener_or_comma(tokens, i);
+  }
+  ret s.at_line_start;
 }
 
-// The width of the code on `line` before the comment starting at
-// `cstart`, with the spaces between them dropped.
-fun _code_width_before(str line, num cstart) num {
-  num n = cstart;
-  for n > 0 && (line[n - 1] == ' ' || line[n - 1] == '\t') {
-    n = n - 1;
+fun _follows_opener_or_comma(Vec<Token>* tokens, num i) flag {
+  num before = _prev_significant(tokens, i);
+  if before < 0 {
+    ret false;
   }
-  ret n;
+  str text = token_text(tokens.get(before));
+  ret equals(text, ",") || equals(text, "(") || equals(text, "{");
 }
 
-fun _indent_width(str line) num {
-  num i = 0;
-  let n = len(line);
-  for i < n && (line[i] == ' ' || line[i] == '\t') {
-    i = i + 1;
+// The parts of the declaration starting at token `i` that belong in
+// columns.
+fun _cells_from(Vec<Token>* tokens, num i, FmtState* s) Cells {
+  Cells none = Cells{first = NO_TOKEN, name = NO_TOKEN, value = NO_TOKEN};
+  if s.inside(LITERAL_BRACE) || s.inside(ENUM_BRACE) {
+    num next = _next_significant(tokens, i + 1);
+    if tokens.get(i).type != .Identifier || next < 0 ||
+      !equals(token_text(tokens.get(next)), "=") {
+      ret none;
+    }
+    ret Cells{first = i, name = NO_TOKEN, value = next};
   }
-  ret i;
-}
 
-// Aligns each run of trailing comments to one column past the widest
-// code in the run. A run ends at the first line that carries no trailing
-// comment or sits at a different indent, so only neighbouring comments
-// line up with each other.
-fun _align_trailing_comments(str text) str {
-  Vec<str> lines = split_lines(text);
-  defer lines.free();
-  StringBuilder out = string_builder_init(len(text) + 64);
-  num li = 0;
-  for li < lines.len {
-    str line = lines.get(li);
-    num cstart = _trailing_comment_start(line);
-    if cstart < 0 {
-      out.append(line);
-      out.append_char('\n');
-      li = li + 1;
-      continue;
-    }
-    let run_indent = _indent_width(line);
-    num run_end = li;
-    num target = 0;
-    for run_end < lines.len {
-      str candidate = lines.get(run_end);
-      num c = _trailing_comment_start(candidate);
-      if c < 0 || _indent_width(candidate) != run_indent {
-        break;
-      }
-      let width = _code_width_before(candidate, c);
-      if width > target {
-        target = width;
-      }
-      run_end = run_end + 1;
-    }
-    num k = li;
-    for k < run_end {
-      str ln = lines.get(k);
-      num cs = _trailing_comment_start(ln);
-      num code_width = _code_width_before(ln, cs);
-      out.append(substr(ln, 0, code_width));
-      out.append(repeat(" ", target - code_width + 1));
-      out.append(substr(ln, cs, len(ln) - cs));
-      out.append_char('\n');
+  num start = i;
+  if equals(token_text(tokens.get(start)), "pub") {
+    start = _next_significant(tokens, start + 1);
+  }
+  if start < 0 {
+    ret none;
+  }
+  flag constant = equals(token_text(tokens.get(start)), "const");
+  if s.delims_in_block() == 0 && !constant && !s.inside(FIELDS_BRACE) {
+    ret none;
+  }
+
+  // The name is the last word before what ends the declaration, or
+  // before its value.
+  num depth = 0;
+  num last = NO_TOKEN;
+  num k = constant ? start + 1 : start;
+  num type_start = _next_significant(tokens, k);
+  for k < tokens.len {
+    Token t = tokens.get(k);
+    if t.type == .NewLine {
       k = k + 1;
+      continue;
     }
-    li = run_end;
+    if t.type == .Comment {
+      ret none;
+    }
+    str text = token_text(t);
+    if depth == 0 {
+      if equals(text, "{") {
+        ret none;
+      }
+      if equals(text, ";") || equals(text, "=") || equals(text, ",") || equals(text, ")") {
+        if last <= type_start || tokens.get(last).type != .Identifier {
+          ret none;
+        }
+        ret Cells{first = i, name = last, value = equals(text, "=") ? k : NO_TOKEN};
+      }
+    }
+    if equals(text, "(") || equals(text, "[") || equals(text, "<") {
+      depth = depth + 1;
+    } elif equals(text, ")") || equals(text, "]") {
+      depth = depth - 1;
+    } else {
+      depth = depth - _is_close_run(text);
+    }
+    last = k;
+    k = k + 1;
   }
-  // Splitting leaves an empty piece after the final newline, so the
-  // rebuilt text ends with exactly one.
-  str joined = out.build();
-  num end = len(joined);
-  for end > 0 && joined[end - 1] == '\n' {
-    end = end - 1;
-  }
-  StringBuilder trimmed = string_builder_init(end + 1);
-  trimmed.append(substr(joined, 0, end));
-  trimmed.append_char('\n');
-  ret trimmed.build();
+  ret none;
 }
 
 // The index of the `;` that ends the `asm` statement starting at `i`.
@@ -2074,8 +2100,8 @@ enum ChunkKind {
 // A top-level statement together with whatever precedes it: the blank
 // lines, comments, and warning controls that belong to it.
 compound Chunk {
-  num start;
-  num end;
+  num       start;
+  num       end;
   ChunkKind kind;
 }
 
@@ -2205,7 +2231,7 @@ fun _group_top_level(Vec<Token>* tokens) Vec<Token> {
       num want = 1;
       fit chunk.kind {
         .Import -> { want = 0; }
-        .Rest -> { want = 1; }
+        .Rest   -> { want = 1; }
       }
       if want == pass {
         if written > 0 && !any {
@@ -2284,6 +2310,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
 
   FmtState s = fmt_state_new();
   defer s.literal_open_lines.free();
+  defer s.marks.free();
   defer s.delim_lines.free();
   defer s.delim_grouping.free();
   defer s.brace_kinds.free();
@@ -2460,12 +2487,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
     // A brace inside a call or index the statement opened can't be that
     // statement's own body (`if blocks(Point{x = 1}) {`), unless a
     // return type just ended a closure's parameter list.
-    num delims_since_block = s.open_delims;
-    if s.open_delims_at_block.len > 0 {
-      delims_since_block = s.open_delims -
-        s.open_delims_at_block.get(s.open_delims_at_block.len - 1);
-    }
-    flag literal_in_delims = delims_since_block > 0 && !type_after_params;
+    flag literal_in_delims = s.delims_in_block() > 0 && !type_after_params;
     flag is_literal_brace = equals(text, "{") && s.has_prev && literal_lead &&
       (!block_context || literal_lead_before_body || literal_in_delims);
 
@@ -2545,7 +2567,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
     if is_literal_brace {
       s.flush_newlines();
       s.write(text);
-      s.brace_kinds.push(1);
+      s.brace_kinds.push(LITERAL_BRACE);
       s.literal_open_lines.push(s.line_count);
       s.open_delim(false);
       flag wraps = _literal_wrap_decision(&tokens, i, s.col);
@@ -2561,8 +2583,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
       i = i + 1;
       continue;
     }
-    if equals(text, "}") && s.brace_kinds.len > 0 &&
-      s.brace_kinds.get(s.brace_kinds.len - 1) == 1 {
+    if equals(text, "}") && s.inside(LITERAL_BRACE) {
       s.brace_kinds.pop();
       num opened_on = s.delim_lines.len > 0 ? s.delim_lines.get(s.delim_lines.len - 1) : -1;
       s.close_delim();
@@ -2618,17 +2639,17 @@ pub fun format_source(str src, str filename) Result<str, str> {
         if s.open_delims_at_block.len > 0 {
           s.open_delims_at_block.pop();
         }
-        if kind == 2 && s.function_body_depth > 0 {
+        if kind == FUNCTION_BRACE && s.function_body_depth > 0 {
           s.function_body_depth = s.function_body_depth - 1;
           closed_arm_body = s.fit_block_depth > 0 && s.fit_body_depth_at_start.len > 0 &&
             s.function_body_depth == s.fit_body_depth_at_start.get(
             s.fit_body_depth_at_start.len - 1
           );
-        } elif kind == 3 && s.decl_block_depth > 0 {
+        } elif (kind == MEMBERS_BRACE || kind == FIELDS_BRACE) && s.decl_block_depth > 0 {
           s.decl_block_depth = s.decl_block_depth - 1;
-        } elif kind == 4 && s.enum_block_depth > 0 {
+        } elif kind == ENUM_BRACE && s.enum_block_depth > 0 {
           s.enum_block_depth = s.enum_block_depth - 1;
-        } elif kind == 5 && s.fit_block_depth > 0 {
+        } elif kind == FIT_BRACE && s.fit_block_depth > 0 {
           s.fit_block_depth = s.fit_block_depth - 1;
           if s.fit_body_depth_at_start.len > 0 {
             s.fit_body_depth_at_start.pop();
@@ -2722,7 +2743,14 @@ pub fun format_source(str src, str filename) Result<str, str> {
         s.space();
       }
     }
+    if s.at_line_start {
+      s.line_first = i;
+    }
+    if _starts_cells(&tokens, i, &s) {
+      s.cells = _cells_from(&tokens, i, &s);
+    }
     s.write(text);
+    s.mark_cell(i, text);
 
     if equals(text, "(") || equals(text, "[") {
       flag opens_call = equals(text, "(") && s.has_prev && s.prev.type == .Identifier;
@@ -2866,30 +2894,30 @@ pub fun format_source(str src, str filename) Result<str, str> {
       if s.in_fun_signature || type_after_params || equals(prev_text, ")") {
         s.in_fun_signature = false;
         s.function_body_depth = s.function_body_depth + 1;
-        kind = 2;
+        kind = FUNCTION_BRACE;
       } elif s.pending_decl_block {
         s.pending_decl_block = false;
         s.decl_block_depth = s.decl_block_depth + 1;
-        kind = 3;
+        kind = equals(s.stmt_first, "compound") ? FIELDS_BRACE : MEMBERS_BRACE;
       } elif s.pending_enum_block {
         s.pending_enum_block = false;
         s.enum_block_depth = s.enum_block_depth + 1;
-        kind = 4;
+        kind = ENUM_BRACE;
       } elif s.pending_fit_block {
         s.pending_fit_block = false;
         s.fit_block_depth = s.fit_block_depth + 1;
         s.fit_body_depth_at_start.push(s.function_body_depth);
-        kind = 5;
+        kind = FIT_BRACE;
       } elif s.function_body_depth > 0 {
         s.function_body_depth = s.function_body_depth + 1;
-        kind = 2;
+        kind = FUNCTION_BRACE;
       }
       s.brace_kinds.push(kind);
       s.open_delims_at_block.push(s.open_delims);
       s.indent = s.indent + 1;
       s.force_break = true;
       s.pending_newlines = 0;
-      if kind == 5 {
+      if kind == FIT_BRACE {
         s.fit_arm_wrap = _measure_fit_arm_wrap(&tokens, i + 1, s.indent * 2);
       }
     }
@@ -2974,7 +3002,9 @@ pub fun format_source(str src, str filename) Result<str, str> {
   if !s.at_line_start {
     s.newline();
   }
-  ret .Ok(_align_trailing_comments(s.out.build()));
+  str written = s.out.build();
+  defer free(written);
+  ret .Ok(line_up_columns(written, &s.marks, MAX_LINE_WIDTH));
 }
 
 test "formats a function body with one statement per line" {

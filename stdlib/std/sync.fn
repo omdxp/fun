@@ -24,7 +24,7 @@ pub compound Mutex {
   // Underlying pthread mutex.
   pthread_mutex_t inner;
   // True once initialized and not yet destroyed.
-  flag initialized;
+  flag            initialized;
 }
 
 // Managed condition variable.
@@ -32,7 +32,7 @@ pub compound CondVar {
   // Underlying pthread condvar.
   pthread_cond_t inner;
   // True once initialized and not yet destroyed.
-  flag initialized;
+  flag           initialized;
 }
 
 // Creates a mutex wrapper, initialized immediately (see this module's

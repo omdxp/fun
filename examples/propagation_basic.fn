@@ -88,7 +88,7 @@ fun main() num {
   Result<num, str> c = combine_result(10);
   Result<num, str> d = combine_result(-3);
   fit d {
-    .Ok(v) -> { printf("combine_result: %lld ok\n", v); }
+    .Ok(v)  -> { printf("combine_result: %lld ok\n", v); }
     .Err(e) -> { printf("combine_result: err=%s\n", e); }
   }
   printf("combine_result ok: %lld\n", c.unwrap());
@@ -103,7 +103,7 @@ fun main() num {
   Account overdrawn = .{balance = -5};
   Result<num, str> failed = overdrawn.withdraw(10);
   fit failed {
-    .Ok(v) -> { printf("unexpected ok: %lld\n", v); }
+    .Ok(v)  -> { printf("unexpected ok: %lld\n", v); }
     .Err(e) -> { printf("withdraw failed: %s\n", e); }
   }
 

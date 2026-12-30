@@ -2,6 +2,7 @@
 // then builds and runs it unless asked not to.
 
 use driver;
+use lower;
 use bindgen;
 use doc;
 use upgrade;
@@ -21,6 +22,7 @@ fun _fail(str msg) num {
 
 fun main(str[] args) num {
   ensure_stdlib_dir_env();
+  show_paths_from(working_dir());
   // A totally bare invocation is a request for usage, not an error --
   // anything past the program name that still fails to resolve an input
   // falls through to the `opts.input == ""` case below instead, which is
@@ -146,7 +148,8 @@ fun main(str[] args) num {
         &opts.defines,
         &opts.cover,
         opts.memcheck,
-        opts.memcheck_leaks
+        opts.memcheck_leaks,
+        opts.verbose
       );
     }
     ret run_tests(
@@ -161,7 +164,8 @@ fun main(str[] args) num {
       &opts.defines,
       &opts.cover,
       opts.memcheck,
-      opts.memcheck_leaks
+      opts.memcheck_leaks,
+      opts.verbose
     );
   }
   if equals(opts.subcommand, "fuzz") {
@@ -214,7 +218,8 @@ fun main(str[] args) num {
       &opts.defines,
       &opts.cover,
       opts.memcheck,
-      opts.memcheck_leaks
+      opts.memcheck_leaks,
+      opts.verbose
     );
   }
   if opts.fuzz_flag {

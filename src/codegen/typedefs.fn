@@ -12,23 +12,23 @@ use ..parser.datatype_defs;
 // unchanged, since it's already a valid C name.
 pub fun map_type_to_c(str type_str) str {
   fit type_str {
-    "num" -> { ret "int64_t"; }
-    "dec" -> { ret "double"; }
-    "f32" -> { ret "float"; }
-    "f64" -> { ret "double"; }
-    "i8" -> { ret "int8_t"; }
-    "i16" -> { ret "int16_t"; }
-    "i32" -> { ret "int32_t"; }
-    "i64" -> { ret "int64_t"; }
-    "u8" -> { ret "uint8_t"; }
-    "u16" -> { ret "uint16_t"; }
-    "u32" -> { ret "uint32_t"; }
-    "u64" -> { ret "uint64_t"; }
-    "str" -> { ret "char*"; }
+    "num"  -> { ret "int64_t"; }
+    "dec"  -> { ret "double"; }
+    "f32"  -> { ret "float"; }
+    "f64"  -> { ret "double"; }
+    "i8"   -> { ret "int8_t"; }
+    "i16"  -> { ret "int16_t"; }
+    "i32"  -> { ret "int32_t"; }
+    "i64"  -> { ret "int64_t"; }
+    "u8"   -> { ret "uint8_t"; }
+    "u16"  -> { ret "uint16_t"; }
+    "u32"  -> { ret "uint32_t"; }
+    "u64"  -> { ret "uint64_t"; }
+    "str"  -> { ret "char*"; }
     "flag" -> { ret "bool"; }
-    "chr" -> { ret "char"; }
-    "raw" -> { ret "void"; }
-    _ -> { ret type_str; }
+    "chr"  -> { ret "char"; }
+    "raw"  -> { ret "void"; }
+    _      -> { ret type_str; }
   }
 }
 

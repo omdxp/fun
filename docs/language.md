@@ -30,7 +30,7 @@ pub compound Maybe<T> {
   // True when a value is present.
   flag has;
   // Stored value.
-  T value;
+  T    value;
 }
 
 // Value that can render itself as text. Named Renderable here (not
@@ -229,8 +229,8 @@ for `embed`, is an error at the call.
 use std.io;
 use std.string;
 
-const u8[] PALETTE = embed("assets/palette.bin");
-const str GREETING = embed_str("assets/greeting.txt");
+const u8[] PALETTE  = embed("assets/palette.bin");
+const str  GREETING = embed_str("assets/greeting.txt");
 
 fun main() {
   print(GREETING);
@@ -722,10 +722,10 @@ use std.io;
 packed compound GdtEntry {
   u16 limit_low;
   u16 base_low;
-  u8 base_mid;
-  u8 access;
-  u8 granularity;
-  u8 base_high;
+  u8  base_mid;
+  u8  access;
+  u8  granularity;
+  u8  base_high;
 }
 
 fun main() {
@@ -1782,7 +1782,7 @@ same way for an enum's dot-shorthand (`.Red, .Blue -> { ... }`):
 fun warm(Color c) flag {
   fit c {
     .Red, .Green -> { ret true; }
-    .Blue -> { ret false; }
+    .Blue        -> { ret false; }
   }
 }
 ```
@@ -1803,7 +1803,7 @@ str key = format("{chr}{chr}{chr}", a, b, c);
 fit key {
   "str" -> { ... }
   "num" -> { ... }
-  _ -> { ... }
+  _     -> { ... }
 }
 ```
 
@@ -1998,7 +1998,10 @@ fun read_cr0() u64 {
 
 - **Standard library**: `use std.c.io;` maps to C standard headers;
   `use std.string;` imports Fun-native stdlib modules.
-- **Relative imports**: `use ..foo.bar;` for user modules.
+- **Relative imports**: `use foo.bar;` is `foo/bar.fn` beside the
+  importing file, and each `..` in front goes up a folder: `use
+  ..foo.bar;` is `../foo/bar.fn`, `use ....foo.bar;` is
+  `../../foo/bar.fn`.
 - **Import alias**: `use mod1 as one;`, then call symbols as
   `one.some_fn()`.
 - **Duplicate export collisions**: import modules that export the same

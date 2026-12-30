@@ -38,7 +38,7 @@ pub fun embed_call_name(Node* node) str {
       }
     }
     .ExpressionParenthesis(inner) -> { ret embed_call_name(inner); }
-    _ -> {}
+    _                             -> {}
   }
   ret "";
 }
@@ -48,8 +48,8 @@ pub fun embed_call_name(Node* node) str {
 pub fun embed_call_file(Node* node) Result<str, str> {
   fit node.kind {
     .ExpressionParenthesis(inner) -> { ret embed_call_file(inner); }
-    .Expression(e) -> { ret embed_expr_file(e); }
-    _ -> {}
+    .Expression(e)                -> { ret embed_expr_file(e); }
+    _                             -> {}
   }
   ret .Err("not an embedding call");
 }
@@ -62,7 +62,7 @@ pub fun embed_expr_file(ExprNode e) Result<str, str> {
   if e.has_left {
     fit e.left.kind {
       .Identifier(callee) -> { name = callee; }
-      _ -> {}
+      _                   -> {}
     }
     if e.left.has_pos {
       from = e.left.pos.filename;
@@ -76,7 +76,7 @@ pub fun embed_expr_file(ExprNode e) Result<str, str> {
   Node* arg = e.right;
   fit arg.kind {
     .ExpressionParenthesis(inner) -> { arg = inner; }
-    _ -> {}
+    _                             -> {}
   }
   fit arg.kind {
     .String(written) -> {

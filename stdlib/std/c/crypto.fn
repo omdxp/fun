@@ -70,24 +70,24 @@ pub fun __fun_aead_new(u8* key) raw*;
 // ciphertext then the tag), authenticating `aad` too. 0, or -1.
 pub fun __fun_aead_seal(
   raw* handle,
-  u8* nonce,
-  u8* aad,
-  num aad_len,
-  u8* input,
-  num n,
-  u8* out
+  u8*  nonce,
+  u8*  aad,
+  num  aad_len,
+  u8*  input,
+  num  n,
+  u8*  out
 ) num;
 
 // Checks and decrypts the `n` bytes at `input` (ciphertext then tag) into
 // `out` (`n` - 16 bytes). 0, or -1 when they were tampered with.
 pub fun __fun_aead_open(
   raw* handle,
-  u8* nonce,
-  u8* aad,
-  num aad_len,
-  u8* input,
-  num n,
-  u8* out
+  u8*  nonce,
+  u8*  aad,
+  num  aad_len,
+  u8*  input,
+  num  n,
+  u8*  out
 ) num;
 
 pub fun __fun_aead_free(raw* handle);

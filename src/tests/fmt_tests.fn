@@ -129,7 +129,7 @@ test "a constant times a name after an operator multiplies, never declares" {
   `  ret SIZE*GAP;
   `}`;
   str want = `const f32 SIZE = 2;
-  `const f32 GAP = 3;
+  `const f32 GAP  = 3;
   `fun f(f32 y, f32 n) f32 {
   `  y += SIZE * GAP;
   `  f32 h = SIZE * GAP;
@@ -826,7 +826,7 @@ test "a ternary's own question mark keeps its space before an enum shorthand bra
 test "a packed compound formats like any other compound" {
   str src = `packed compound Entry {
   `  u16 limit;
-  `  u8 flags;
+  `  u8  flags;
   `}
   `pub packed compound Wire {
   `  u8 kind;
@@ -904,7 +904,7 @@ test "an over-long compound literal takes one field per line" {
   str got = format_source(src, "t.fn").unwrap();
   assert contains(
     got,
-    "  x = P{\n    aaaaaaaaaaaa = 1000000,\n    bbbbbbbbbbbbbb = 2000000,\n    cccccccccccc = 3000000,\n    dddddddddddd = 4\n  };\n"
+    "  x = P{\n    aaaaaaaaaaaa   = 1000000,\n    bbbbbbbbbbbbbb = 2000000,\n    cccccccccccc   = 3000000,\n    dddddddddddd   = 4\n  };\n"
   ), got;
   assert contains(got, "  y = P{aaaaaaaaaaaa = 1};\n"), got;
 }
@@ -944,7 +944,7 @@ test "a function or closure type as a generic argument keeps its angle brackets 
   `}`;
   str got = format_source(src, "t.fn").unwrap();
   assert contains(got, "Vec<closure(f32) void> systems;"), "expected a closure type argument written tight";
-  assert contains(got, "Vec<fun(num) str> names;"), "expected a spread-out function type argument pulled tight";
+  assert contains(got, "Vec<fun(num) str>      names;"), "expected a spread-out function type argument pulled tight";
 }
 
 test "a wrapped construct inside another wrapped one indents one level deeper" {
@@ -1052,4 +1052,239 @@ test "an operand carried onto its own line inside call arguments indents past th
   str got = format_source(src, "t.fn").unwrap();
   assert contains(got, " *\n      7,\n    3\n"), "expected the operand one level past the arguments";
   assert contains(got, " >>\n    2,"), "expected a delimiter opened on the operator's own line not to add a level";
+}
+
+// Formats `src`, checks it reads `want`, and that `want` stays as it is.
+fun check_columns(str src, str want) {
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, want), got;
+  str again = format_source(want, "t.fn").unwrap();
+  assert equals(again, want), again;
+}
+
+test "fields line up by name, across comments and up to a blank line" {
+  check_columns(
+    `compound Shop {
+    `  str name;
+    `  // Every price.
+    `  Map<str, num> prices;
+    `  align(8) u8[4] tag = [1, 2, 3, 4];
+    `  fun(num, str) flag check;
+    `
+    `  flag open;
+    `}
+    `
+    `union Bits { u32 whole; f32 real; u8[4] parts; }
+    ``,
+    `compound Shop {
+    `  str                name;
+    `  // Every price.
+    `  Map<str, num>      prices;
+    `  align(8) u8[4]     tag = [1, 2, 3, 4];
+    `  fun(num, str) flag check;
+    `
+    `  flag open;
+    `}
+    `
+    `union Bits {
+    `  u32   whole;
+    `  f32   real;
+    `  u8[4] parts;
+    `}
+    ``
+  );
+}
+
+test "enum values, constants and a literal's fields line up at the '='" {
+  check_columns(
+    `const num MAX = 10;
+    `const str NAME = "x";
+    `
+    `enum Color {
+    `  Red = 31, // warm
+    `  Default = 39,
+    `  Blue = 34, // cold
+    `}
+    `
+    `fun main() {
+    `  let p = Point{
+    `    x = 1,
+    `    yellow = 2
+    `  };
+    `  let q = Point{x = 1, yellow = 2,
+    `    z = 3
+    `  };
+    `}
+    ``,
+    `const num MAX  = 10;
+    `const str NAME = "x";
+    `
+    `enum Color {
+    `  Red     = 31, // warm
+    `  Default = 39,
+    `  Blue    = 34, // cold
+    `}
+    `
+    `fun main() {
+    `  let p = Point{
+    `    x      = 1,
+    `    yellow = 2
+    `  };
+    `  let q = Point{x = 1, yellow = 2,
+    `    z = 3
+    `  };
+    `}
+    ``
+  );
+}
+
+test "parameters line up by name when each has its own line" {
+  check_columns(
+    `fun one(num a, str bb) num;
+    `fun two(Vec<num> a, str bb) num;
+    `
+    `fun three(
+    `  Vec<str>* names,
+    `  num at, // from zero
+    `  flag quick = true
+    `) {
+    `}
+    `
+    `impl Shop {
+    `  pub sell(
+    `    str name,
+    `    num n
+    `  ) num {
+    `    ret n;
+    `  }
+    `
+    `  pub count(str name, num n,
+    `    flag all) num {
+    `    ret n;
+    `  }
+    `}
+    ``,
+    `fun one(num a, str bb) num;
+    `fun two(Vec<num> a, str bb) num;
+    `
+    `fun three(
+    `  Vec<str>* names,
+    `  num       at, // from zero
+    `  flag      quick = true
+    `) {
+    `}
+    `
+    `impl Shop {
+    `  pub sell(
+    `    str name,
+    `    num n
+    `  ) num {
+    `    ret n;
+    `  }
+    `
+    `  pub count(str name, num n,
+    `    flag all) num {
+    `    ret n;
+    `  }
+    `}
+    ``
+  );
+}
+
+test "one-line fit arms line up at the arrow, and an arm with a block doesn't" {
+  check_columns(
+    `fun name(Kind k) {
+    `  fit k {
+    `    .A -> { a(); }
+    `    .Longer(x) -> { b(x); }
+    `    .Longest(x, y) -> {
+    `      c(x);
+    `      d(y);
+    `    }
+    `    _ -> {}
+    `  }
+    `}
+    ``,
+    `fun name(Kind k) {
+    `  fit k {
+    `    .A         -> { a(); }
+    `    .Longer(x) -> { b(x); }
+    `    .Longest(x, y) -> {
+    `      c(x);
+    `      d(y);
+    `    }
+    `    _ -> {}
+    `  }
+    `}
+    ``
+  );
+}
+
+test "trailing comments line up through a block's lines without one" {
+  check_columns(
+    `fun main() {
+    `  num a = 1; // one
+    `  num bbb = 2;
+    `  str c = "é // no"; // three
+    `  if a == 1 {
+    `    f(); // inside
+    `  }
+    `
+    `  g(); // apart
+    `}
+    ``,
+    `fun main() {
+    `  num a = 1;         // one
+    `  num bbb = 2;
+    `  str c = "é // no"; // three
+    `  if a == 1 {
+    `    f(); // inside
+    `  }
+    `
+    `  g(); // apart
+    `}
+    ``
+  );
+}
+
+test "a star after a cast or a ternary's colon multiplies when an operand follows it" {
+  str src = `fun f(f32 a, f32 b) f32 {
+  `  f32 x = a as f32 * b;
+  `  f32 y = a > 1 ? PULL * b : BRAKE * b;
+  `  g(a as u8*, b as f32 * 2, c as Foo*, d as f32 * (a + b));
+  `  u8* p = a as u8*;
+  `  ret (a as f32) * b;
+  `}
+  ``;
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, src), got;
+}
+
+test "a pointer declared on the line after a propagation stays a pointer" {
+  str src = `fun f(Map* m) Option<Node*> {
+  `  Node n = m.get("a")?;
+  `  Node* p = &n;
+  `  ret Some(p);
+  `}
+  ``;
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, src), got;
+}
+
+test "a constant's generic type keeps its angle brackets tight" {
+  str got = format_source("const Vec<num> A = b;\n", "t.fn").unwrap();
+  assert equals(got, "const Vec<num> A = b;\n"), got;
+}
+
+test "a very wide type, and a line with no room, stay out of the column" {
+  str full = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  str src = format(
+    "compound P {\n  num a;\n  Vec<Vec<AVeryLongNameForATypeIndeed>> b;\n  str c;\n}\n\nconst num A = 1;\nconst num BB = 2;\nconst str C = {str};\n",
+    full
+  );
+  str got = format_source(src, "t.fn").unwrap();
+  assert contains(got, "  num a;\n"), got;
+  assert contains(got, "  str c;\n"), got;
+  assert contains(got, "const num A  = 1;\n"), got;
+  assert contains(got, "const str C = aaa"), got;
 }

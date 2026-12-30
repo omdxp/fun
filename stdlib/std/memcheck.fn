@@ -237,14 +237,14 @@ compound AllocInfo {
   // the user's own data ends exactly at the guard page (see
   // `__fun_mc_guard_alloc`'s own note), no longer the same address.
   raw* mmap_base;
-  num size;
-  num total_size;
+  num  size;
+  num  total_size;
   flag is_freed;
-  num seq;
-  str file;
-  num line;
-  str freed_file;
-  num freed_line;
+  num  seq;
+  str  file;
+  num  line;
+  str  freed_file;
+  num  freed_line;
   // Set only for a small allocation carved out of a shared slab (see
   // `__MC_SLAB_MAX_CLASS`'s own note) rather than its own dedicated
   // guard pages. `mmap_base`/`total_size` above describe the *whole*
@@ -253,8 +253,8 @@ compound AllocInfo {
   // the newest match" rule picks whichever is most likely still
   // relevant), not this one slot's own handful of bytes.
   flag is_slab_slot;
-  num slab_arena_idx;
-  num slab_slot_idx;
+  num  slab_arena_idx;
+  num  slab_slot_idx;
 }
 // Every allocation tracked right now, `__mc_count` of its `__mc_capacity`
 // slots filled, guarded by `__mc_mu`.
@@ -275,14 +275,14 @@ Mutex __mc_mu;
 // recycled within it before the whole thing retires.
 compound MCSlabArena {
   raw* mmap_base;
-  num total_size;
+  num  total_size;
   raw* data_base;
-  num slot_size;
-  num used_slots;
-  num next_free_slot;
+  num  slot_size;
+  num  used_slots;
+  num  next_free_slot;
   num* free_slots;
-  num free_slots_count;
-  num free_slots_cap;
+  num  free_slots_count;
+  num  free_slots_cap;
   flag retired;
 }
 // Every slab arena ever created, `__mc_slab_arena_count` of its
@@ -770,12 +770,12 @@ fun __mc_leak_sweep() {
 // that, while sibling slots are still live, it does not.
 // A request above the threshold is entirely unaffected - the exact
 // same immediate, per-allocation detection as before.
-const num __MC_SLAB_CLASS_0 = 64;
-const num __MC_SLAB_CLASS_1 = 256;
-const num __MC_SLAB_CLASS_2 = 1024;
-const num __MC_SLAB_CLASS_3 = 4096;
+const num __MC_SLAB_CLASS_0   = 64;
+const num __MC_SLAB_CLASS_1   = 256;
+const num __MC_SLAB_CLASS_2   = 1024;
+const num __MC_SLAB_CLASS_3   = 4096;
 const num __MC_SLAB_MAX_CLASS = 4096;
-const num __MC_SLAB_SLOTS = 512;
+const num __MC_SLAB_SLOTS     = 512;
 
 // The smallest size class that still fits `real_size`.
 fun __mc_slab_class_for(num real_size) num {

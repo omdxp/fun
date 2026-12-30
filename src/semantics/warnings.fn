@@ -22,78 +22,78 @@ use std.io;
 // One finding: what was noticed, and where.
 pub compound Warning {
   WarningId id;
-  str message;
-  Pos pos;
-  flag has_pos;
+  str       message;
+  Pos       pos;
+  flag      has_pos;
 }
 
 // The name a warning is written as in `allow` and `expect`.
 pub fun warning_id_name(WarningId id) str {
   fit id {
-    .ReturnLocalPtr -> { ret "return_local_ptr"; }
-    .FitNonExhaustive -> { ret "fit_non_exhaustive"; }
-    .FitUnreachableBranch -> { ret "fit_unreachable_branch"; }
-    .UnreachableCode -> { ret "unreachable_code"; }
-    .AssertConstant -> { ret "assert_constant"; }
-    .UnusedVariable -> { ret "unused_variable"; }
-    .UnusedImport -> { ret "unused_import"; }
-    .UnusedFunction -> { ret "unused_function"; }
-    .UnusedCompound -> { ret "unused_compound"; }
-    .UnusedTypeAlias -> { ret "unused_type_alias"; }
-    .MissingReturn -> { ret "missing_return"; }
-    .BlockingForkDeadlock -> { ret "blocking_fork_deadlock"; }
-    .SharedMutableCaptureRace -> { ret "shared_mutable_capture_race"; }
+    .ReturnLocalPtr                 -> { ret "return_local_ptr"; }
+    .FitNonExhaustive               -> { ret "fit_non_exhaustive"; }
+    .FitUnreachableBranch           -> { ret "fit_unreachable_branch"; }
+    .UnreachableCode                -> { ret "unreachable_code"; }
+    .AssertConstant                 -> { ret "assert_constant"; }
+    .UnusedVariable                 -> { ret "unused_variable"; }
+    .UnusedImport                   -> { ret "unused_import"; }
+    .UnusedFunction                 -> { ret "unused_function"; }
+    .UnusedCompound                 -> { ret "unused_compound"; }
+    .UnusedTypeAlias                -> { ret "unused_type_alias"; }
+    .MissingReturn                  -> { ret "missing_return"; }
+    .BlockingForkDeadlock           -> { ret "blocking_fork_deadlock"; }
+    .SharedMutableCaptureRace       -> { ret "shared_mutable_capture_race"; }
     .ClosureCapturesEscapingPointer -> { ret "closure_captures_escaping_pointer"; }
-    .EscapingRefCapture -> { ret "escaping_ref_capture"; }
-    .IntegerLiteralOutOfRange -> { ret "integer_literal_out_of_range"; }
-    .ChannelCapacityOverflow -> { ret "channel_capacity_overflow"; }
-    .NoCover -> { ret "no_cover"; }
+    .EscapingRefCapture             -> { ret "escaping_ref_capture"; }
+    .IntegerLiteralOutOfRange       -> { ret "integer_literal_out_of_range"; }
+    .ChannelCapacityOverflow        -> { ret "channel_capacity_overflow"; }
+    .NoCover                        -> { ret "no_cover"; }
   }
   ret "";
 }
 
 // What the analysis carries while walking one program.
 compound Analysis {
-  Vec<Warning> found;
+  Vec<Warning>                  found;
   // Set when a declaration nothing reads is worth reporting, which is
   // asked for rather than assumed.
-  flag report_unused;
+  flag                          report_unused;
   // What each enum declares, so a `fit` over one can be told whether it
   // covers every variant.
-  Map<str, Vec<str>> enum_variants;
+  Map<str, Vec<str>>            enum_variants;
   // Every concrete type registered as implementing a shape (shape name
   // -> implementor type names), so a `fit` recovering the concrete type
   // behind a shape-typed subject can be told whether it covers every
   // implementor. Independent copy of what `typecheck.fn`'s own
   // `Checker.shape_implementors` tracks - this file already keeps its
   // own separate `enum_variants` rather than sharing `Checker`'s.
-  Map<str, Vec<str>> shape_implementors;
+  Map<str, Vec<str>>            shape_implementors;
   // The functions a fork can name, and the types whose fields say
   // whether a value guards itself.
-  Map<str, FunctionNode> functions;
+  Map<str, FunctionNode>        functions;
   // Every impl method, keyed by its own mangled name (`TypeName__method`,
   // already what `FunctionNode.name` holds for one) - what
   // `_resolve_node_type` needs to tell a `fit` over a method call's own
   // return type, the same way `functions` already does for a plain call.
-  Map<str, FunctionNode> methods;
-  Map<str, CompoundNode> compound_decls;
+  Map<str, FunctionNode>        methods;
+  Map<str, CompoundNode>        compound_decls;
   // What each local in the function being walked is declared as.
-  Map<str, str> local_types;
+  Map<str, str>                 local_types;
   // Locals of the function being walked that are arrays on its own stack,
   // which a `ret` must not hand back.
-  Set<str> stack_arrays;
+  Set<str>                      stack_arrays;
   // A `Channel<T>` local's own element type, by name - `local_types`
   // itself only ever carries the bare "Channel", never its own
   // generic argument, and a `fit <- ch { ... }` needs T to check
   // exhaustiveness against.
-  Map<str, str> channel_element_types;
+  Map<str, str>                 channel_element_types;
   // True while walking a function that creates a wait group with no
   // room of its own.
-  flag waits_on_unsized_group;
+  flag                          waits_on_unsized_group;
   // The file being compiled. A program is merged with everything it
   // imports, and what those files declare and read is their own
   // business, so only this one is judged.
-  str file;
+  str                           file;
   // The warnings a program asked to silence, by the name each is
   // written as, with whether that `allow` covers just the next
   // matching warning or every one for the rest of the file (see
@@ -106,16 +106,16 @@ compound Analysis {
   // reported right where it was written, not just somewhere in the
   // file. Removed on first match the same way `allowed` is, for a
   // `Next`-scoped entry only.
-  Map<str, ExpectEntry> expected;
+  Map<str, ExpectEntry>         expected;
   // Expectations that have been met, so an unmet one can be reported.
-  Set<str> met;
+  Set<str>                      met;
 }
 
 // One `expect` statement's own tracked state: where it was written
 // (for an unmet-expectation error) and whether it covers just the next
 // matching warning or every one for the rest of the file.
 compound ExpectEntry {
-  Pos pos;
+  Pos                 pos;
   WarningControlScope scope;
 }
 
@@ -210,7 +210,7 @@ impl Analysis {
     if exp.is_some() {
       self.met.add(name);
       fit exp.unwrap().scope {
-        .Next -> { self.expected.remove(name); }
+        .Next      -> { self.expected.remove(name); }
         .WholeFile -> {}
       }
       ret;
@@ -270,10 +270,10 @@ fun _always_exits(Node* stmt) flag {
   }
   fit stmt.kind {
     .StatementReturn(_) -> { ret true; }
-    .StatementBreak -> { ret true; }
-    .StatementContinue -> { ret true; }
-    .Panic(_) -> { ret true; }
-    _ -> { ret false; }
+    .StatementBreak     -> { ret true; }
+    .StatementContinue  -> { ret true; }
+    .Panic(_)           -> { ret true; }
+    _                   -> { ret false; }
   }
   ret false;
 }
@@ -294,12 +294,12 @@ fun _takes_address_of_local(Node* node, Set<str>* locals) flag {
       }
       fit u.operand.kind {
         .Identifier(name) -> { ret locals.has(name); }
-        _ -> { ret false; }
+        _                 -> { ret false; }
       }
       ret false;
     }
     .ExpressionParenthesis(inner) -> { ret _takes_address_of_local(inner, locals); }
-    _ -> { ret false; }
+    _                             -> { ret false; }
   }
   ret false;
 }
@@ -311,9 +311,9 @@ fun _constant_truth(Node* node) Option<flag> {
     ret .None;
   }
   fit node.kind {
-    .Boolean(value) -> { ret .Some(value); }
+    .Boolean(value)               -> { ret .Some(value); }
     .ExpressionParenthesis(inner) -> { ret _constant_truth(inner); }
-    _ -> { ret .None; }
+    _                             -> { ret .None; }
   }
   ret .None;
 }
@@ -385,7 +385,7 @@ fun _collect_reads_excluding_declarations(Node* stmt, Set<str>* out) {
       collect_reads(ein.condition, out);
       _collect_reads_excluding_declarations(ein.body, out);
     }
-    .StatementElse(body) -> { _collect_reads_excluding_declarations(body, out); }
+    .StatementElse(body)   -> { _collect_reads_excluding_declarations(body, out); }
     .StatementDefer(inner) -> { _collect_reads_excluding_declarations(inner, out); }
     .StatementFor(kind) -> {
       fit kind {
@@ -412,7 +412,7 @@ fun _always_returns(Node* stmt) flag {
   }
   fit stmt.kind {
     .StatementReturn(_) -> { ret true; }
-    .Panic(_) -> { ret true; }
+    .Panic(_)           -> { ret true; }
     .Body(body) -> {
       num i = 0;
       for i < body.statements.len {
@@ -486,7 +486,7 @@ fun _rest_always_returns(Vec<Node*>* statements, num from) flag {
         }
       }
       .StatementElse(body) -> { ret _always_returns(body); }
-      _ -> { ret false; }
+      _                    -> { ret false; }
     }
   }
   ret false;
@@ -505,7 +505,7 @@ fun _pattern_enum(Node* condition) str {
       }
       fit e.left.kind {
         .Identifier(name) -> { ret name; }
-        _ -> { ret ""; }
+        _                 -> { ret ""; }
       }
       ret "";
     }
@@ -534,7 +534,7 @@ fun _pattern_variant(Node* condition) str {
           }
           fit call.left.kind {
             .Identifier(name) -> { ret name; }
-            _ -> { ret ""; }
+            _                 -> { ret ""; }
           }
           ret "";
         }
@@ -560,7 +560,7 @@ fun _pattern_shape_type(FitBranch branch) str {
   }
   fit branch.condition.kind {
     .Identifier(name) -> { ret name; }
-    _ -> {}
+    _                 -> {}
   }
   ret "";
 }
@@ -575,7 +575,7 @@ fun _literal_value(Node* node) Option<num> {
     .Number(data) -> {
       fit data {
         .Num(value) -> { ret .Some(value); }
-        _ -> { ret .None; }
+        _           -> { ret .None; }
       }
       ret .None;
     }
@@ -631,7 +631,7 @@ fun _method_receiver(Node* node, str method) str {
               str named = "";
               fit callee.right.kind {
                 .Identifier(name) -> { named = name; }
-                _ -> {}
+                _                 -> {}
               }
               if starts_with(named, method) {
                 str receiver = _plain_name(callee.left);
@@ -663,7 +663,7 @@ fun _method_receiver(Node* node, str method) str {
       ret _method_receiver(v.val, method);
     }
     .StatementReturn(value) -> { ret _method_receiver(value, method); }
-    _ -> { ret ""; }
+    _                       -> { ret ""; }
   }
   ret "";
 }
@@ -682,7 +682,7 @@ fun _channel_capacity(Node* value) Option<num> {
       str callee = "";
       fit e.left.kind {
         .Identifier(name) -> { callee = name; }
-        _ -> {}
+        _                 -> {}
       }
       if !equals(callee, "channel_new_cap") || !e.has_right {
         ret .None;
@@ -711,9 +711,9 @@ fun _plain_name(Node* node) str {
     ret "";
   }
   fit node.kind {
-    .Identifier(name) -> { ret name; }
+    .Identifier(name)             -> { ret name; }
     .ExpressionParenthesis(inner) -> { ret _plain_name(inner); }
-    _ -> { ret ""; }
+    _                             -> { ret ""; }
   }
   ret "";
 }
@@ -745,7 +745,7 @@ fun _creates_empty_wait_group(Node* body) flag {
           str callee = "";
           fit e.left.kind {
             .Identifier(name) -> { callee = name; }
-            _ -> {}
+            _                 -> {}
           }
           if !equals(callee, "wait_group_new") || !e.has_right {
             ret false;
@@ -788,7 +788,7 @@ fun _flatten_arguments(Node* node, Vec<Node*>* out) {
       ret;
     }
     .Blank -> { ret; }
-    _ -> {}
+    _      -> {}
   }
   out.push(node);
 }
@@ -823,14 +823,14 @@ fun _writes_through(Node* body, str param) flag {
       ret false;
     }
     .ExpressionParenthesis(x) -> { ret _writes_through(x, param); }
-    .Variable(v) -> { ret v.has_val && _writes_through(v.val, param); }
-    .StatementIf(ifn) -> { ret _writes_through(ifn.body, param); }
-    .StatementElseIf(ein) -> { ret _writes_through(ein.body, param); }
-    .StatementElse(b) -> { ret _writes_through(b, param); }
-    .StatementDefer(x) -> { ret _writes_through(x, param); }
+    .Variable(v)              -> { ret v.has_val && _writes_through(v.val, param); }
+    .StatementIf(ifn)         -> { ret _writes_through(ifn.body, param); }
+    .StatementElseIf(ein)     -> { ret _writes_through(ein.body, param); }
+    .StatementElse(b)         -> { ret _writes_through(b, param); }
+    .StatementDefer(x)        -> { ret _writes_through(x, param); }
     .StatementFor(kind) -> {
       fit kind {
-        .Cond(c) -> { ret _writes_through(c.body, param); }
+        .Cond(c)  -> { ret _writes_through(c.body, param); }
         .Iter(it) -> { ret _writes_through(it.body, param); }
       }
       ret false;
@@ -854,9 +854,9 @@ fun _reads_through(Node* node, str param) flag {
       }
       ret _reads_through(e.left, param);
     }
-    .Unary(u) -> { ret _reads_through(u.operand, param); }
+    .Unary(u)                     -> { ret _reads_through(u.operand, param); }
     .ExpressionParenthesis(inner) -> { ret _reads_through(inner, param); }
-    _ -> { ret false; }
+    _                             -> { ret false; }
   }
   ret false;
 }
@@ -889,12 +889,12 @@ fun _address_of_name(Node* node) str {
       }
       fit u.operand.kind {
         .Identifier(name) -> { ret name; }
-        _ -> { ret ""; }
+        _                 -> { ret ""; }
       }
       ret "";
     }
     .ExpressionParenthesis(inner) -> { ret _address_of_name(inner); }
-    _ -> { ret ""; }
+    _                             -> { ret ""; }
   }
   ret "";
 }
@@ -934,10 +934,10 @@ fun _calls_method(Node* node, str method) flag {
       ret false;
     }
     .ExpressionParenthesis(x) -> { ret _calls_method(x, method); }
-    .Variable(v) -> { ret v.has_val && _calls_method(v.val, method); }
-    .StatementIf(ifn) -> { ret _calls_method(ifn.body, method); }
-    .StatementDefer(x) -> { ret _calls_method(x, method); }
-    _ -> { ret false; }
+    .Variable(v)              -> { ret v.has_val && _calls_method(v.val, method); }
+    .StatementIf(ifn)         -> { ret _calls_method(ifn.body, method); }
+    .StatementDefer(x)        -> { ret _calls_method(x, method); }
+    _                         -> { ret false; }
   }
   ret false;
 }
@@ -959,7 +959,7 @@ fun _contains_fork(Node* node) flag {
     }
     .StatementIf(ifn) -> { ret _contains_fork(ifn.body); }
     .StatementElse(b) -> { ret _contains_fork(b); }
-    _ -> { ret false; }
+    _                 -> { ret false; }
   }
   ret false;
 }
@@ -978,7 +978,7 @@ impl Analysis {
         for s : body.statements {
           fit s.kind {
             .StatementWarningControl(ctrl) -> { self.control(ctrl, s.pos); }
-            _ -> {}
+            _                              -> {}
           }
         }
         flag exited = false;
@@ -1003,7 +1003,7 @@ impl Analysis {
         if v.has_val {
           fit v.val.kind {
             .Bracket(_) -> { literal_value = true; }
-            _ -> {}
+            _           -> {}
           }
         }
         // A sized array, or one made from a literal, is stack memory; an
@@ -1068,11 +1068,11 @@ impl Analysis {
         }
       }
       .StatementWarningControl(ctrl) -> { self.control(ctrl, stmt.pos); }
-      .StatementFit(f) -> { self.check_fit(stmt, f, locals); }
-      .StatementIf(ifn) -> { self.walk_body(ifn.body, locals); }
-      .StatementElseIf(ein) -> { self.walk_body(ein.body, locals); }
-      .StatementElse(body) -> { self.walk_body(body, locals); }
-      .StatementDefer(inner) -> { self.walk_body(inner, locals); }
+      .StatementFit(f)               -> { self.check_fit(stmt, f, locals); }
+      .StatementIf(ifn)              -> { self.walk_body(ifn.body, locals); }
+      .StatementElseIf(ein)          -> { self.walk_body(ein.body, locals); }
+      .StatementElse(body)           -> { self.walk_body(body, locals); }
+      .StatementDefer(inner)         -> { self.walk_body(inner, locals); }
       .StatementFor(kind) -> {
         fit kind {
           .Cond(c) -> {
@@ -1118,9 +1118,9 @@ impl Analysis {
         }
       }
       .StatementFork(call) -> { self.check_forked_call(call); }
-      .StatementIf(ifn) -> { self.check_shared_captures(ifn.body); }
-      .StatementElse(b) -> { self.check_shared_captures(b); }
-      _ -> {}
+      .StatementIf(ifn)    -> { self.check_shared_captures(ifn.body); }
+      .StatementElse(b)    -> { self.check_shared_captures(b); }
+      _                    -> {}
     }
   }
 
@@ -1136,7 +1136,7 @@ impl Analysis {
         str callee = "";
         fit e.left.kind {
           .Identifier(name) -> { callee = name; }
-          _ -> {}
+          _                 -> {}
         }
         if equals(callee, "") {
           ret;
@@ -1165,7 +1165,7 @@ impl Analysis {
           Node* declared = f.args.get(at);
           fit declared.kind {
             .Variable(v) -> { param = v.name; }
-            _ -> {}
+            _            -> {}
           }
           if equals(param, "") {
             continue;
@@ -1236,7 +1236,7 @@ impl Analysis {
   // the locals bound to stack-dependent closures, and reports such a
   // closure leaving the function.
   check_closure_escape(
-    Node* st,
+    Node*          st,
     Map<str, str>* last_address_of,
     Map<str, str>* tracked
   ) {
@@ -1297,7 +1297,7 @@ impl Analysis {
               if equals(callee.op, ".") && callee.has_right {
                 fit callee.right.kind {
                   .Identifier(m) -> { method = m; }
-                  _ -> {}
+                  _              -> {}
                 }
               }
               if equals(method, "push") || equals(method, "insert") ||
@@ -1615,7 +1615,7 @@ impl Analysis {
           str callee_name = "";
           fit e.left.kind {
             .Identifier(name) -> { callee_name = name; }
-            _ -> {}
+            _                 -> {}
           }
           if !equals(callee_name, "") {
             let known = self.functions.at(callee_name);
@@ -1690,7 +1690,7 @@ impl Analysis {
           str field_name = "";
           fit e.right.kind {
             .Identifier(fname) -> { field_name = fname; }
-            _ -> {}
+            _                  -> {}
           }
           if equals(field_name, "") {
             free(recv_type);
@@ -2075,13 +2075,13 @@ impl Analysis {
           self.report(.UnusedVariable, format("unused variable '{str}'", v.name), stmt);
         }
       }
-      .StatementIf(ifn) -> { self.report_unused_declarations(ifn.body, read); }
-      .StatementElseIf(ein) -> { self.report_unused_declarations(ein.body, read); }
-      .StatementElse(body) -> { self.report_unused_declarations(body, read); }
+      .StatementIf(ifn)      -> { self.report_unused_declarations(ifn.body, read); }
+      .StatementElseIf(ein)  -> { self.report_unused_declarations(ein.body, read); }
+      .StatementElse(body)   -> { self.report_unused_declarations(body, read); }
       .StatementDefer(inner) -> { self.report_unused_declarations(inner, read); }
       .StatementFor(kind) -> {
         fit kind {
-          .Cond(c) -> { self.report_unused_declarations(c.body, read); }
+          .Cond(c)  -> { self.report_unused_declarations(c.body, read); }
           .Iter(it) -> { self.report_unused_declarations(it.body, read); }
         }
       }
@@ -2134,7 +2134,7 @@ impl Analysis {
             // body and signature, the same as any other function.
             fit m.kind {
               .Function(f) -> { collect_function_reads(f, &read); }
-              _ -> {}
+              _            -> {}
             }
           }
         }
@@ -2158,8 +2158,8 @@ impl Analysis {
           }
         }
         .Variable(v) -> { collect_reads(node, &read); }
-        .Test(t) -> { collect_reads(t.body, &read); }
-        _ -> {}
+        .Test(t)     -> { collect_reads(t.body, &read); }
+        _            -> {}
       }
     }
 
@@ -2401,7 +2401,7 @@ fun _module_documents_builtins(str path) flag {
   fit path {
     "std.c.def", "std.c.io", "std.c.mem", "std.c.limits", "std.c.time", "std.c.thread",
     "std.c.process" -> { ret true; }
-    _ -> { ret false; }
+    _               -> { ret false; }
   }
 }
 
@@ -2428,10 +2428,10 @@ fun _is_reexport_passthrough(str path, str importer, Vec<Node>* program) flag {
     fit node.kind {
       .Function(_) -> { declares_something = true; }
       .Compound(_) -> { declares_something = true; }
-      .Enum(_) -> { declares_something = true; }
-      .Shape(_) -> { declares_something = true; }
+      .Enum(_)     -> { declares_something = true; }
+      .Shape(_)    -> { declares_something = true; }
       .Variable(_) -> { declares_something = true; }
-      _ -> {}
+      _            -> {}
     }
   }
   ret !declares_something;
@@ -2635,8 +2635,8 @@ fun _import_is_read(str path, Set<str>* read) flag {
 // since there wasn't one), so a caller can point at the stale claim
 // itself rather than the top of the file.
 pub compound UnmetExpectation {
-  str message;
-  Pos pos;
+  str  message;
+  Pos  pos;
   flag has_pos;
 }
 
@@ -2767,7 +2767,7 @@ pub fun analyze(Vec<Node>* nodes, Vec<Node>* program, flag report_unused, str fi
       i = i + 1;
       fit node.kind {
         .StatementWarningControl(ctrl) -> { state.control(ctrl, node.pos); }
-        _ -> {}
+        _                              -> {}
       }
     }
     state.check_unused_declarations(nodes, program);
@@ -2782,13 +2782,13 @@ pub fun analyze(Vec<Node>* nodes, Vec<Node>* program, flag report_unused, str fi
     }
     fit node.kind {
       .Function(f) -> { state.walk_function(f, node); }
-      .Test(t) -> { state.walk_test(t); }
-      .Fuzz(fz) -> { state.walk_fuzz(fz); }
+      .Test(t)     -> { state.walk_test(t); }
+      .Fuzz(fz)    -> { state.walk_fuzz(fz); }
       .Impl(block) -> {
         for m : block.methods {
           fit m.kind {
             .Function(f) -> { state.walk_function(f, m); }
-            _ -> {}
+            _            -> {}
           }
         }
       }
@@ -2938,8 +2938,8 @@ pub fun collect_reads(Node* node, Set<str>* out) {
       }
     }
     .StatementReturn(value) -> { collect_reads(value, out); }
-    .StatementDefer(inner) -> { collect_reads(inner, out); }
-    .StatementFork(call) -> { collect_reads(call, out); }
+    .StatementDefer(inner)  -> { collect_reads(inner, out); }
+    .StatementFork(call)    -> { collect_reads(call, out); }
     .StatementIf(ifn) -> {
       collect_reads(ifn.condition, out);
       collect_reads(ifn.body, out);
@@ -3032,7 +3032,7 @@ fun _stack_closure(Node* n, Map<str, str>* last_address_of, Map<str, str>* track
       }
     }
     .ExpressionParenthesis(inner) -> { ret _stack_closure(inner, last_address_of, tracked); }
-    _ -> {}
+    _                             -> {}
   }
   ret "";
 }
@@ -3040,7 +3040,7 @@ fun _stack_closure(Node* n, Map<str, str>* last_address_of, Map<str, str>* track
 // `_stack_closure` for the first argument in a call's argument list
 // `args` that is such a closure.
 fun _args_stack_closure(
-  Node* args,
+  Node*          args,
   Map<str, str>* last_address_of,
   Map<str, str>* tracked
 ) str {

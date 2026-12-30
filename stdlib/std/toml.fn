@@ -52,7 +52,7 @@ impl TomlValue {
   pub as_str() Option<str> {
     fit *self {
       .Str(s) -> { ret Option.Some(s); }
-      _ -> { ret Option.None; }
+      _       -> { ret Option.None; }
     }
     ret Option.None;
   }
@@ -61,7 +61,7 @@ impl TomlValue {
   pub as_int() Option<num> {
     fit *self {
       .Int(n) -> { ret Option.Some(n); }
-      _ -> { ret Option.None; }
+      _       -> { ret Option.None; }
     }
     ret Option.None;
   }
@@ -70,7 +70,7 @@ impl TomlValue {
   pub as_float() Option<dec> {
     fit *self {
       .Float(d) -> { ret Option.Some(d); }
-      _ -> { ret Option.None; }
+      _         -> { ret Option.None; }
     }
     ret Option.None;
   }
@@ -79,7 +79,7 @@ impl TomlValue {
   pub as_bool() Option<flag> {
     fit *self {
       .Bool(b) -> { ret Option.Some(b); }
-      _ -> { ret Option.None; }
+      _        -> { ret Option.None; }
     }
     ret Option.None;
   }
@@ -87,9 +87,9 @@ impl TomlValue {
   // The number, whole or decimal, or None when this is neither.
   pub as_num() Option<dec> {
     fit *self {
-      .Int(n) -> { ret Option.Some(n as dec); }
+      .Int(n)   -> { ret Option.Some(n as dec); }
       .Float(d) -> { ret Option.Some(d); }
-      _ -> { ret Option.None; }
+      _         -> { ret Option.None; }
     }
     ret Option.None;
   }
@@ -98,7 +98,7 @@ impl TomlValue {
   pub as_array() Option<Vec<TomlValue>> {
     fit *self {
       .Array(items) -> { ret Option.Some(items); }
-      _ -> { ret Option.None; }
+      _             -> { ret Option.None; }
     }
     ret Option.None;
   }
@@ -108,7 +108,7 @@ impl TomlValue {
   pub field(str key) Option<TomlValue> {
     fit *self {
       .Table(m) -> { ret m.at(key); }
-      _ -> { ret Option.None; }
+      _         -> { ret Option.None; }
     }
     ret Option.None;
   }
@@ -117,7 +117,7 @@ impl TomlValue {
   pub is_table() flag {
     fit *self {
       .Table(_) -> { ret true; }
-      _ -> { ret false; }
+      _         -> { ret false; }
     }
     ret false;
   }
@@ -251,7 +251,7 @@ fun _tv_dup(str s) str {
 // `.Float`, and `.Bool` own nothing.
 fun _free_toml_value(TomlValue* v) {
   fit *v {
-    .Str(s) -> { free(s); }
+    .Str(s)   -> { free(s); }
     .Table(m) -> { _free_toml_value_map(&m); }
     .Array(items) -> {
       num i = 0;
@@ -284,11 +284,11 @@ fun _free_toml_value_map(Map<str, TomlValue>* m) {
 // A `[name]` section's own `key = value` pairs.
 pub compound TomlTable {
   // The section's own name, e.g. `"package"` for `[package]`.
-  str name;
+  str                 name;
   // This section's own `key = value` pairs.
   Map<str, TomlValue> values;
   // Its keys in the order they were set, for writing it back.
-  Vec<str> order;
+  Vec<str>            order;
 }
 
 // A parsed TOML document: keys mapped to typed values.
@@ -296,11 +296,11 @@ pub compound TomlDoc {
   // Keys written before any section header.
   Map<str, TomlValue> values;
   // Those keys in the order they were set.
-  Vec<str> order;
+  Vec<str>            order;
   // `[name]` sections, in the order they appear.
-  Vec<TomlTable> tables;
+  Vec<TomlTable>      tables;
   // `[[name]]` entries, in the order they appear, one per occurrence.
-  Vec<TomlTable> array_tables;
+  Vec<TomlTable>      array_tables;
 }
 
 // Create an empty TOML document.
@@ -526,9 +526,9 @@ fun _toml_put(Map<str, TomlValue>* values, Vec<str>* order, str key, TomlValue v
 // Writes `key = value` lines for `values`: the keys in `order` first, in
 // that order, then any set some other way.
 fun _toml_write_values(
-  StringBuilder* b,
+  StringBuilder*       b,
   Map<str, TomlValue>* values,
-  Vec<str>* order
+  Vec<str>*            order
 ) {
   num i = 0;
   for i < order.len {

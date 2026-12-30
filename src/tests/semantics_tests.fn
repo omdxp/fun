@@ -124,7 +124,7 @@ test "get_node_symbol returns a node only for node symbols" {
   assert got.is_some(), "expected a node for a node symbol";
   fit got.unwrap().kind {
     .Number(_) -> {}
-    _ -> { panic("expected the original Number node"); }
+    _          -> { panic("expected the original Number node"); }
   }
   assert get_node_symbol(s_unknown).is_none(), "expected no node for an unknown symbol";
 }

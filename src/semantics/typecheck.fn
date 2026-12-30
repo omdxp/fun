@@ -22,9 +22,9 @@ use std.result;
 
 // What a value is, as far as the checker can tell.
 pub compound CheckedType {
-  DataTypeType base;
-  flag is_array;
-  num array_depth;
+  DataTypeType     base;
+  flag             is_array;
+  num              array_depth;
   // Each dimension's own declared size, outermost first, when every
   // dimension was written with one and it folds to a literal number
   // (`num[3][4]`'s own `[3, 4]`) - `-1` at an index whose dimension's
@@ -33,22 +33,22 @@ pub compound CheckedType {
   // (`num[]`). Indexing (`infer`'s own `"[]"` case, `check_index_
   // assignment`) checks a constant index against this dimension's own
   // first entry before dropping it for whatever dimension remains.
-  Vec<num> array_sizes;
-  num pointer_depth;
+  Vec<num>         array_sizes;
+  num              pointer_depth;
   // `nil`, which stands for a pointer or a string of any type.
-  flag is_null_literal;
+  flag             is_null_literal;
   // `panic(...)`, which never produces a value and so stands for any
   // type expected of it.
-  flag is_panic_literal;
+  flag             is_panic_literal;
   // An array literal of numbers, `[1, x, 0]`, whose elements each take
   // whichever number type the array is stored as, the way a single
   // number does.
-  flag is_number_array_literal;
+  flag             is_number_array_literal;
   // The written name of a user-defined type, empty for a builtin.
-  str name;
+  str              name;
   // A fixed-width number's own spelling (`u8`, `i32`, `f32`), which the
   // checker otherwise treats as plain `num`/`dec`; empty for those two.
-  str width;
+  str              width;
   // The arguments a generic instantiation supplied, in the order the
   // type declares its parameters.
   Vec<CheckedType> generic_args;
@@ -56,28 +56,28 @@ pub compound CheckedType {
   // carried through so a value bound to it (a name referencing a known
   // top-level function, or another function-typed local) can be checked
   // against it, rather than degrading to unknown.
-  flag has_fn_sig;
-  FnTypeSig* fn_sig;
+  flag             has_fn_sig;
+  FnTypeSig*       fn_sig;
   // A capturing closure's own declared signature (`closure(T) R`), kept
   // entirely separate from `has_fn_sig`/`fn_sig` above - mirrors
   // `DataType`'s own identical split, for the identical reason: a
   // closure's runtime shape is not binary-compatible with a plain bare
   // function pointer, so the two must never be treated as the same
   // type.
-  flag has_closure_sig;
-  FnTypeSig* closure_sig;
+  flag             has_closure_sig;
+  FnTypeSig*       closure_sig;
   // A closure that captures a local by reference (`fun[&n]`), which must
   // not outlive the function that local belongs to.
-  flag holds_refs;
+  flag             holds_refs;
   // A real tuple type (`(num, str)`). Like a function type, this has no
   // `name` of its own, so `is_unknown` must never treat one as
   // unresolved just because `name` is empty.
-  flag is_tuple;
+  flag             is_tuple;
   Vec<CheckedType> tuple_members;
   // The top-level function a bare name refers to when it is used as a
   // value (`handlers[0] = on_tick;`), so it can be checked against the
   // `fun(...)` slot it is stored in; empty otherwise.
-  str function_name;
+  str              function_name;
 }
 
 pub fun checked_unknown() CheckedType {
@@ -265,7 +265,7 @@ fun _is_scalar_value(CheckedType t) flag {
     .Dec -> { ret true; }
     .Num -> { ret true; }
     .Bin -> { ret true; }
-    _ -> { ret false; }
+    _    -> { ret false; }
   }
 }
 
@@ -319,12 +319,12 @@ pub fun type_name(CheckedType t) str {
   str base = "unknown";
   fit t.base {
     .Void -> { base = "void"; }
-    .Raw -> { base = "raw"; }
-    .Chr -> { base = "chr"; }
-    .Str -> { base = "str"; }
-    .Dec -> { base = "dec"; }
-    .Num -> { base = "num"; }
-    .Bin -> { base = "flag"; }
+    .Raw  -> { base = "raw"; }
+    .Chr  -> { base = "chr"; }
+    .Str  -> { base = "str"; }
+    .Dec  -> { base = "dec"; }
+    .Num  -> { base = "num"; }
+    .Bin  -> { base = "flag"; }
     .Unknown -> {
       if !equals(t.name, "") {
         base = t.name;
@@ -372,13 +372,13 @@ pub fun type_name(CheckedType t) str {
 // parser's own `DataType`.
 fun _mangled_leaf_name(CheckedType t) str {
   fit t.base {
-    .Void -> { ret "void"; }
-    .Raw -> { ret "raw"; }
-    .Chr -> { ret "chr"; }
-    .Str -> { ret "str"; }
-    .Dec -> { ret "dec"; }
-    .Num -> { ret "num"; }
-    .Bin -> { ret "flag"; }
+    .Void    -> { ret "void"; }
+    .Raw     -> { ret "raw"; }
+    .Chr     -> { ret "chr"; }
+    .Str     -> { ret "str"; }
+    .Dec     -> { ret "dec"; }
+    .Num     -> { ret "num"; }
+    .Bin     -> { ret "flag"; }
     .Unknown -> { ret t.name; }
   }
 }
@@ -506,32 +506,32 @@ fun _is_numeric(CheckedType t) flag {
 
 // What a function accepts and returns.
 pub compound FnSig {
-  CheckedType rtype;
+  CheckedType      rtype;
   Vec<CheckedType> args;
   // The number of leading parameters a caller must pass; the rest carry
   // defaults.
-  num min_args;
-  flag is_variadic;
-  flag is_async;
+  num              min_args;
+  flag             is_variadic;
+  flag             is_async;
   // A generic function's checks are left to the instantiation, since a
   // type parameter stands for whatever the call site supplies.
-  flag is_generic;
+  flag             is_generic;
   // Set when the name belongs to more than one declaration, where a
   // call cannot be matched to one of them by name alone.
-  flag ambiguous;
+  flag             ambiguous;
   // Where the function was declared, and whether it is offered to other
   // files.
-  str file;
-  flag is_public;
+  str              file;
+  flag             is_public;
   // The type parameters the declaration names, the types each one is
   // allowed to stand for (empty where unconstrained), and, per
   // parameter, the type parameter it is written as (empty otherwise).
-  Vec<str> type_params;
-  Vec<Vec<str>> bounds;
-  Vec<str> arg_params;
+  Vec<str>         type_params;
+  Vec<Vec<str>>    bounds;
+  Vec<str>         arg_params;
   // How many pointers each such argument wraps its type param in: 1 for
   // `T* items`, so a `num*` argument stands for `T = num`.
-  Vec<num> arg_param_pointers;
+  Vec<num>         arg_param_pointers;
   // Each type param's own declared default (`E = Error`), index-
   // aligned with `type_params`; `checked_unknown()` for one with none.
   // What a call explicitly naming fewer type arguments than `type_
@@ -555,7 +555,7 @@ pub compound FnSig {
   // str>.unwrap()`'s own return type reached a `fit` statement (or
   // anything else needing the REAL type, not just "something") still
   // Unknown, indistinguishable from a genuinely unresolved expression.
-  CheckedType rtype_template;
+  CheckedType      rtype_template;
 }
 
 // A method call's own resolved signature, alongside the receiver's own
@@ -563,20 +563,20 @@ pub compound FnSig {
 // generic method's type parameters into a nested function-typed
 // parameter's own signature.
 pub compound MethodResolution {
-  FnSig sig;
+  FnSig       sig;
   CheckedType receiver;
 }
 
 // What a top-level variable offers, and where it was declared.
 compound GlobalInfo {
-  str file;
+  str  file;
   flag is_public;
 }
 
 // Where checking failed, and why.
 pub compound TypeError {
-  str message;
-  Pos pos;
+  str  message;
+  Pos  pos;
   flag has_pos;
 }
 
@@ -594,7 +594,7 @@ fun _error(str message, Node* node) TypeError {
 // A name in scope: what it holds, and whether it may be assigned again.
 pub compound Binding {
   CheckedType type;
-  flag is_const;
+  flag        is_const;
 }
 
 // The names in scope, innermost last.
@@ -603,7 +603,7 @@ pub compound TypeEnv {
   // An outermost scope shared with other envs and owned elsewhere, read
   // after every scope of this env's own and never freed with it: the
   // program's globals, built once rather than for every function.
-  Map<str, Binding>* base;
+  Map<str, Binding>*     base;
 }
 
 pub fun type_env_new() TypeEnv {
@@ -698,18 +698,18 @@ compound CompoundInfo {
   Map<str, CheckedType> fields;
   // Where the compound was declared, and whether it is offered to other
   // files.
-  str file;
-  flag is_public;
+  str                   file;
+  flag                  is_public;
   // The parameters the fields are written in terms of, which an
   // instantiation supplies arguments for, and the combinations of
   // concrete types those parameters are allowed to stand for.
-  Vec<str> type_params;
-  Vec<Vec<str>> bounds;
+  Vec<str>              type_params;
+  Vec<Vec<str>>         bounds;
   // A generic compound's fields mention its type parameters, which
   // stand for whatever an instantiation supplies.
-  flag is_generic;
+  flag                  is_generic;
   // A `union`, whose fields share one storage, so a literal sets one.
-  flag is_union;
+  flag                  is_union;
 }
 
 // The methods declared on a type, keyed by method name. A shape's
@@ -976,12 +976,12 @@ fun _bare_enum_shorthand_variant(Node* val) Option<str> {
         flag left_is_blank = false;
         fit e.left.kind {
           .Blank -> { left_is_blank = true; }
-          _ -> {}
+          _      -> {}
         }
         if left_is_blank {
           fit e.right.kind {
             .Identifier(name) -> { ret .Some(name); }
-            _ -> {}
+            _                 -> {}
           }
         }
       }
@@ -1019,7 +1019,7 @@ fun _is_libc_function_name(str name) flag {
     "iscntrl", "isdigit", "isgraph" -> { ret true; }
     "islower", "isprint", "ispunct", "isspace", "isupper", "isxdigit", "tolower", "toupper",
     "isascii", "toascii" -> { ret true; }
-    _ -> { ret false; }
+    _                    -> { ret false; }
   }
 }
 
@@ -1076,11 +1076,11 @@ fun _check_c_names_in_body(Checker* c, Node* stmt) {
         _check_c_names_in_body(c, v.val);
       }
     }
-    .StatementIf(ifn) -> { _check_c_names_in_body(c, ifn.body); }
-    .StatementElseIf(ein) -> { _check_c_names_in_body(c, ein.body); }
-    .StatementElse(inner) -> { _check_c_names_in_body(c, inner); }
+    .StatementIf(ifn)      -> { _check_c_names_in_body(c, ifn.body); }
+    .StatementElseIf(ein)  -> { _check_c_names_in_body(c, ein.body); }
+    .StatementElse(inner)  -> { _check_c_names_in_body(c, inner); }
     .StatementDefer(inner) -> { _check_c_names_in_body(c, inner); }
-    .StatementFork(inner) -> { _check_c_names_in_body(c, inner); }
+    .StatementFork(inner)  -> { _check_c_names_in_body(c, inner); }
     .StatementFor(kind) -> {
       fit kind {
         .Cond(cn) -> { _check_c_names_in_body(c, cn.body); }
@@ -1130,7 +1130,7 @@ fun _check_c_names(Checker* c, Vec<Node>* nodes) {
           _check_c_name(c, cf.name, "a field", node);
         }
       }
-      .Enum(e) -> { _check_c_name(c, e.name, "an enum", node); }
+      .Enum(e)  -> { _check_c_name(c, e.name, "an enum", node); }
       .Shape(q) -> { _check_c_name(c, q.name, "a shape", node); }
       .Function(f) -> {
         for tp : f.type_params {
@@ -1148,7 +1148,7 @@ fun _check_c_names(Checker* c, Vec<Node>* nodes) {
         }
       }
       .Test(t) -> { _check_c_names_in_body(c, t.body); }
-      _ -> {}
+      _        -> {}
     }
   }
 }
@@ -1166,11 +1166,11 @@ fun _qualified_variant_names(Node* callee, str* enum_name, str* variant_name) {
       }
       fit e.left.kind {
         .Identifier(n) -> { *enum_name = n; }
-        _ -> { ret; }
+        _              -> { ret; }
       }
       fit e.right.kind {
         .Identifier(v) -> { *variant_name = v; }
-        _ -> { *enum_name = ""; }
+        _              -> { *enum_name = ""; }
       }
     }
     _ -> {}
@@ -1252,7 +1252,7 @@ fun _without_self(FnSig sig, FunctionNode f) FnSig {
   Node* first = f.args.get(0);
   fit first.kind {
     .Variable(v) -> { leads_with_self = equals(v.name, "self"); }
-    _ -> {}
+    _            -> {}
   }
   if !leads_with_self {
     ret sig;
@@ -1404,15 +1404,15 @@ compound TopLevelSite {
 }
 
 compound Checker {
-  Map<str, FnSig> fns;
+  Map<str, FnSig>            fns;
   // Every function/global-variable/compound/enum name declared so far,
   // to catch two of them sharing a name before codegen ever runs - the
   // C compiler would otherwise be the one to notice, far from the
   // actual cause and in terms the program's own source never used.
-  Map<str, TopLevelSite> declared_at;
+  Map<str, TopLevelSite>     declared_at;
   // The shapes a program declares. A pointer to a compound that
   // implements one stands where the shape is expected.
-  Set<str> shapes;
+  Set<str>                   shapes;
   // Shape name -> the type_name of every impl block that implements it
   // (both a generic impl's own bare template name, e.g. `impl Vec<T> as
   // Renderable` -> "Vec", and a monomorphizing impl's mangled concrete
@@ -1424,7 +1424,7 @@ compound Checker {
   // any-pointer-satisfies-any-shape approximation used for ordinary
   // shape-typed-parameter coercion - the two are deliberately different
   // strictness levels, not a shared notion of "satisfies this shape".
-  Map<str, Set<str>> shape_implementors;
+  Map<str, Set<str>>         shape_implementors;
   // An implementor's own `type_params`, keyed `"{type_name}::{shape_name}"`,
   // recorded only when the impl has them. `impl Box<num> as Sized`
   // resolves `type_name` to the mangled `Box__num` immediately and needs
@@ -1442,7 +1442,7 @@ compound Checker {
   // contributing its own `type_params` list, since the base+shape name
   // alone doesn't distinguish them (only the reconstructed mangled
   // identity does).
-  Map<str, Vec<Vec<str>>> shape_impl_type_params;
+  Map<str, Vec<Vec<str>>>    shape_impl_type_params;
   // A shape implementor's own declared argument type for that shape
   // (`Range` -> `num` for `impl Range as Iterator<num>`), keyed by
   // `"{type_name}::{shape_name}"` - lets a for-loop's own general
@@ -1452,74 +1452,74 @@ compound Checker {
   // argument, or a symbolic binding whose argument is the enclosing
   // impl's own erased type param (never independently useful without
   // that impl's own concrete instantiation).
-  Map<str, CheckedType> shape_elem_by_type;
+  Map<str, CheckedType>      shape_elem_by_type;
   // Enums whose variants carry no payload, which stand for the numbers
   // they are written as.
-  Set<str> plain_enums;
+  Set<str>                   plain_enums;
   // What each top-level variable offers, so a read from another file can
   // be held to it.
-  Map<str, GlobalInfo> globals;
+  Map<str, GlobalInfo>       globals;
   // The real type of every top-level `let`/`const` written with no type
   // of its own, inferred once from its initializer before any function
   // body is checked - every function seeds its globals from the written
   // `var_type`, which for an inferred global is only the placeholder.
-  Map<str, CheckedType> global_inferred;
+  Map<str, CheckedType>      global_inferred;
   // Every global as a function body sees it, the base scope of each
   // function's env, built the first time a function is checked, once
   // every inferred global's type is known.
-  TypeEnv function_globals;
-  flag function_globals_ready;
+  TypeEnv                    function_globals;
+  flag                       function_globals_ready;
   // Every enum the program declares, whether or not its variants carry
   // payloads. `plain_enums` holds only the ones that read as numbers.
-  Set<str> enum_names;
+  Set<str>                   enum_names;
   // Every enum name that declares a variant by that name, keyed by the
   // variant's own bare name (`"Some"` -> `["Option", "Result"]`).
   // Resolving a bare shorthand (`.Some`) with no declared type to lean
   // on needs to know whether exactly one enum owns that name.
-  Map<str, Vec<str>> variant_owners;
+  Map<str, Vec<str>>         variant_owners;
   // Each enum variant's declared payload types, keyed "Enum.Variant", and
   // each enum's own type parameters, so a shorthand nested in a variant's
   // argument list can be held to the payload type it lands on.
   Map<str, Vec<CheckedType>> variant_payloads;
-  Map<str, Vec<str>> enum_type_params;
+  Map<str, Vec<str>>         enum_type_params;
   // What each declared compound holds, and what each type and shape
   // declares as methods.
-  Map<str, CompoundInfo> compounds;
-  Map<str, MethodTable*> methods;
+  Map<str, CompoundInfo>     compounds;
+  Map<str, MethodTable*>     methods;
   // The file whose declarations are being checked, so a name declared
   // elsewhere can be held to what its own file offers.
-  str current_file;
+  str                        current_file;
   // The return type of the function being walked, and whether it may
   // await.
-  CheckedType rtype;
-  flag in_async;
+  CheckedType                rtype;
+  flag                       in_async;
   // How many closure literals the walk is inside; a `ret` at depth 0
   // returns from the function itself.
-  num closure_depth;
+  num                        closure_depth;
   // The type parameters the declaration being walked names. They stand
   // for types the checker never sees, so a name among them is a type
   // rather than one nothing declares.
-  Vec<str> active_type_params;
+  Vec<str>                   active_type_params;
   // The type parameters of the function whose call arguments are being
   // checked. They stand for whatever the call supplies, even where the
   // program also declares a type of the same name.
-  Vec<str> call_type_params;
+  Vec<str>                   call_type_params;
   // The type params of the generic `impl` whose methods are being checked
   // (`impl Box<T>`'s `T`), empty otherwise - in scope for every method
   // body exactly the way a method's own type params are.
-  Vec<str> impl_type_params;
+  Vec<str>                   impl_type_params;
   // Parallel to `impl_type_params`: each one's allowed types - the
   // impl's own written constraint, else the target compound's own bound
   // for that position (an `impl Vec2<T>`'s `T` is bounded exactly as
   // `Vec2`'s own is).
-  Vec<Vec<str>> impl_type_param_bounds;
+  Vec<Vec<str>>              impl_type_param_bounds;
   // Parallel to `active_type_params` by index: each entry's own declared
   // bound (empty when unconstrained), so a bound check on a reference to
   // one of these names - still an unresolved type parameter, not yet a
   // concrete type - can check entailment (every alternative it's already
   // known to allow also appears in the bound being checked) instead of
   // requiring the bare name to match an alternative by spelling.
-  Vec<Vec<str>> active_type_param_bounds;
+  Vec<Vec<str>>              active_type_param_bounds;
   // Every name a `use X as name;` import actually declared. Checked
   // by `check_alias_qualified_call` before treating a receiver as an
   // alias-qualified call (`alias.fn(...)`) at all - without this, any
@@ -1527,14 +1527,14 @@ compound Checker {
   // by a dot and a bare function name that exists anywhere in the
   // whole merged program, read as a valid alias-qualified call
   // regardless of whether that name was ever declared as one.
-  Set<str> declared_import_aliases;
+  Set<str>                   declared_import_aliases;
   // The local whose initializer is being checked. In the generated C a
   // local is already in scope inside its own initializer.
-  str declaring_local;
-  flag failed;
+  str                        declaring_local;
+  flag                       failed;
   // The array parameters of no size of the function being checked.
-  Vec<str> open_array_params;
-  TypeError error;
+  Vec<str>                   open_array_params;
+  TypeError                  error;
 }
 
 fun _checker_new() Checker {
@@ -1813,7 +1813,7 @@ impl Checker {
     str alias = "";
     fit e.left.kind {
       .Identifier(text) -> { alias = text; }
-      _ -> { ret false; }
+      _                 -> { ret false; }
     }
     if equals(alias, "") {
       ret false;
@@ -1923,8 +1923,8 @@ impl Checker {
       .ExpressionParenthesis(inner) -> { ret self._sizeof_names_a_type(inner); }
       // A generic instantiation written without fields parses as a
       // compound literal carrying the type it names.
-      .CompoundInit(init) -> { ret init.has_dtype && init.fields.len == 0; }
-      _ -> { ret false; }
+      .CompoundInit(init)           -> { ret init.has_dtype && init.fields.len == 0; }
+      _                             -> { ret false; }
     }
     ret false;
   }
@@ -1939,7 +1939,7 @@ impl Checker {
     str named = "";
     fit operand.kind {
       .Identifier(text) -> { named = text; }
-      _ -> { ret; }
+      _                 -> { ret; }
     }
     // Only a plain name is judged: a generic instantiation, an array or
     // a parenthesized form carries its own structure and is read
@@ -2261,7 +2261,7 @@ fun _integer_literal_value(Node* n) Option<num> {
     .Number(d) -> {
       fit d {
         .Num(v) -> { ret .Some(v); }
-        _ -> { ret .None; }
+        _       -> { ret .None; }
       }
     }
     .Unary(u) -> {
@@ -2272,7 +2272,7 @@ fun _integer_literal_value(Node* n) Option<num> {
       ret .Some(-inner);
     }
     .ExpressionParenthesis(inner) -> { ret _integer_literal_value(inner); }
-    _ -> { ret .None; }
+    _                             -> { ret .None; }
   }
 }
 
@@ -2300,7 +2300,7 @@ fun _is_builtin_call(str name) flag {
     "sizeof", "va_start", "va_end", "va_copy", "va_arg_num", "va_arg_dec", "va_arg_bin",
     "va_arg_chr", "va_arg_str", "va_arg_raw", "__fun_key_hash", "__fun_key_eq",
     "__fun_as" -> { ret true; }
-    _ -> { ret false; }
+    _          -> { ret false; }
   }
 }
 
@@ -2485,7 +2485,7 @@ fun _signature_of(FunctionNode f) FnSig {
 fun _is_member_callee(Node* callee) flag {
   fit callee.kind {
     .Expression(ce) -> { ret equals(ce.op, "."); }
-    _ -> { ret false; }
+    _               -> { ret false; }
   }
 }
 
@@ -2497,7 +2497,7 @@ fun _callee_name(Node* callee) str {
   }
   fit callee.kind {
     .Identifier(name) -> { ret name; }
-    _ -> { ret ""; }
+    _                 -> { ret ""; }
   }
 }
 
@@ -2524,7 +2524,7 @@ fun _call_args(Node* node, Vec<Node*>* out) {
     // An empty argument list still carries a node, which is not an
     // argument.
     .Blank -> { ret; }
-    _ -> {}
+    _      -> {}
   }
   out.push(node);
 }
@@ -2785,7 +2785,7 @@ impl Checker {
     fit node.kind {
       .Number(data) -> {
         fit data {
-          .Dec(_) -> { ret checked_of(.Dec); }
+          .Dec(_)  -> { ret checked_of(.Dec); }
           .Cval(_) -> { ret checked_of(.Chr); }
           .Num(value) -> {
             CheckedType t = checked_of(.Num);
@@ -2796,9 +2796,9 @@ impl Checker {
           _ -> { ret checked_of(.Num); }
         }
       }
-      .String(_) -> { ret checked_of(.Str); }
+      .String(_)    -> { ret checked_of(.Str); }
       .Character(_) -> { ret checked_of(.Chr); }
-      .Boolean(_) -> { ret checked_of(.Bin); }
+      .Boolean(_)   -> { ret checked_of(.Bin); }
       .Nil -> {
         CheckedType t = checked_of(.Raw);
         t.is_null_literal = true;
@@ -2821,8 +2821,8 @@ impl Checker {
         ret out;
       }
       .ExpressionParenthesis(inner) -> { ret self.infer(inner, env); }
-      .Bracket(items) -> { ret self.infer_bracket(node, items, env); }
-      .CompoundInit(init) -> { ret self.infer_compound_init(node, init, env); }
+      .Bracket(items)               -> { ret self.infer_bracket(node, items, env); }
+      .CompoundInit(init)           -> { ret self.infer_compound_init(node, init, env); }
       .TupleLiteral(tl) -> {
         CheckedType out = checked_unknown();
         out.is_tuple = true;
@@ -2831,11 +2831,11 @@ impl Checker {
         }
         ret out;
       }
-      .Unary(u) -> { ret self.infer_unary(node, u, env); }
-      .Ternary(t) -> { ret self.infer_ternary(node, t, env); }
-      .Expression(e) -> { ret self.infer_expression(node, e, env); }
+      .Unary(u)          -> { ret self.infer_unary(node, u, env); }
+      .Ternary(t)        -> { ret self.infer_ternary(node, t, env); }
+      .Expression(e)     -> { ret self.infer_expression(node, e, env); }
       .ClosureLiteral(f) -> { ret self.infer_closure_literal(node, f, env); }
-      _ -> { ret checked_unknown(); }
+      _                  -> { ret checked_unknown(); }
     }
     ret checked_unknown();
   }
@@ -2868,7 +2868,7 @@ impl Checker {
     for a : f.args {
       fit a.kind {
         .Variable(av) -> { env.bind(av.name, checked_from_dtype(av.var_type), false); }
-        _ -> {}
+        _             -> {}
       }
     }
     self.closure_depth = self.closure_depth + 1;
@@ -3370,7 +3370,7 @@ impl Checker {
         Node* index_node = e.right;
         fit e.right.kind {
           .Bracket(inner) -> { index_node = inner; }
-          _ -> {}
+          _               -> {}
         }
         CheckedType index = self.infer(index_node, env);
         let dispatched = self.try_operator_dispatch(node, base, "[]", .Some(index));
@@ -3383,7 +3383,7 @@ impl Checker {
         Node* read_index_node = e.right;
         fit e.right.kind {
           .Bracket(inner) -> { read_index_node = inner; }
-          _ -> {}
+          _               -> {}
         }
         self.check_array_index_bounds(node, base, read_index_node);
       }
@@ -3645,9 +3645,9 @@ impl Checker {
   // explicitly wrote an operator for, so there is no legacy behavior
   // to protect by staying silent on a bad call.
   try_operator_dispatch(
-    Node* node,
-    CheckedType left,
-    str op,
+    Node*               node,
+    CheckedType         left,
+    str                 op,
     Option<CheckedType> right
   ) Option<CheckedType> {
     if left.pointer_depth > 0 || left.is_array || equals(left.name, "") {
@@ -3763,11 +3763,11 @@ impl Checker {
   // Checks a call written through a receiver, which resolves to a
   // method the receiver's type declares.
   check_method_call(
-    Node* node,
-    ExprNode e,
+    Node*       node,
+    ExprNode    e,
     Vec<Node*>* args,
-    TypeEnv* env,
-    flag awaited
+    TypeEnv*    env,
+    flag        awaited
   ) CheckedType {
     if !e.has_left {
       ret checked_unknown();
@@ -4044,12 +4044,12 @@ impl Checker {
   // Checks the types a call supplies for the callee's type parameters
   // against the types each one is allowed to stand for.
   check_type_bounds(
-    Node* node,
-    str name,
-    FnSig sig,
+    Node*       node,
+    str         name,
+    FnSig       sig,
     Vec<Node*>* args,
-    TypeEnv* env,
-    ExprNode e
+    TypeEnv*    env,
+    ExprNode    e
   ) {
     if sig.bounds.len == 0 || sig.type_params.len == 0 {
       ret;
@@ -4218,7 +4218,7 @@ impl Checker {
         }
         fit callee.left.kind {
           .Identifier(name) -> { alias = name; }
-          _ -> {}
+          _                 -> {}
         }
       }
       _ -> {}
@@ -4403,9 +4403,9 @@ impl Checker {
   // `num`) before either side is compared, since `want` is written
   // against the unsubstituted template.
   _fn_sig_matches(
-    FnTypeSig* want,
-    FnSig got,
-    Vec<str>* type_params,
+    FnTypeSig*        want,
+    FnSig             got,
+    Vec<str>*         type_params,
     Vec<CheckedType>* generic_args
   ) flag {
     if got.is_variadic || want.params.len != got.args.len {
@@ -4477,12 +4477,12 @@ impl Checker {
   // letting an unresolved identifier degrade to unknown. True (and
   // reports) on the first mismatch found, so the caller can stop.
   check_fn_sig_args(
-    Node* node,
-    str name,
-    FnSig sig,
-    Vec<Node*>* args,
-    TypeEnv* env,
-    Vec<str>* type_params,
+    Node*             node,
+    str               name,
+    FnSig             sig,
+    Vec<Node*>*       args,
+    TypeEnv*          env,
+    Vec<str>*         type_params,
     Vec<CheckedType>* generic_args
   ) flag {
     num i = 0;
@@ -4533,13 +4533,13 @@ impl Checker {
   // declared type - a shape, or a generic compound - is still checked
   // structurally, the same way a non-generic callee's argument is.
   check_arguments(
-    Node* node,
-    ExprNode e,
-    str name,
-    FnSig sig,
-    Vec<Node*>* args,
-    TypeEnv* env,
-    Vec<str>* type_params,
+    Node*             node,
+    ExprNode          e,
+    str               name,
+    FnSig             sig,
+    Vec<Node*>*       args,
+    TypeEnv*          env,
+    Vec<str>*         type_params,
     Vec<CheckedType>* generic_args
   ) {
     Vec<str> outer_call_params = self.call_type_params;
@@ -4724,12 +4724,12 @@ impl Checker {
   // format built at runtime can't be reasoned about here - or when
   // the C-style parser meets a spec it doesn't confidently recognize.
   check_format_args(
-    Node* node,
-    str name,
+    Node*       node,
+    str         name,
     Vec<Node*>* args,
-    num fmt_index,
-    flag c_style,
-    TypeEnv* env
+    num         fmt_index,
+    flag        c_style,
+    TypeEnv*    env
   ) {
     Node* fmt_node = args.get(fmt_index);
     str fmt_text = "";
@@ -4851,7 +4851,7 @@ impl Checker {
         }
       }
       .ExpressionParenthesis(inner) -> { ret self.infer_awaited(inner, env); }
-      _ -> {}
+      _                             -> {}
     }
     ret self.infer(operand, env);
   }
@@ -4981,11 +4981,11 @@ impl Checker {
   // `label` names the callee in diagnostics (`'cb'`, or a description
   // when it is an expression such as `handlers[v]`).
   check_fn_value_call(
-    Node* node,
-    str label,
-    FnTypeSig* fsig,
+    Node*       node,
+    str         label,
+    FnTypeSig*  fsig,
     Vec<Node*>* args,
-    TypeEnv* env
+    TypeEnv*    env
   ) CheckedType {
     if args.len != fsig.params.len {
       self.fail(
@@ -5332,7 +5332,7 @@ pub fun is_self_identifier(Node* n) flag {
   }
   fit n.kind {
     .Identifier(name) -> { ret equals(name, "self"); }
-    _ -> { ret false; }
+    _                 -> { ret false; }
   }
 }
 
@@ -5382,7 +5382,7 @@ fun _references_self(Node* n) flag {
       ret false;
     }
     .Panic(inner) -> { ret _references_self(inner); }
-    _ -> { ret false; }
+    _             -> { ret false; }
   }
 }
 
@@ -5478,7 +5478,7 @@ fun _branch_enum_name(Node* condition) str {
       if equals(e.op, ".") && e.has_left && e.left != nil {
         fit e.left.kind {
           .Identifier(name) -> { ret name; }
-          _ -> {}
+          _                 -> {}
         }
       }
       // A destructuring pattern is a call on the variant it names.
@@ -5525,7 +5525,7 @@ fun _shape_destructure_type_name(FitBranch branch) str {
   }
   fit branch.condition.kind {
     .Identifier(name) -> { ret name; }
-    _ -> {}
+    _                 -> {}
   }
   ret "";
 }
@@ -5653,14 +5653,14 @@ impl Checker {
           self.walk_expr(a.message, env);
         }
       }
-      .StatementDefer(inner) -> { self.check_statement(inner, env); }
-      .StatementFor(kind) -> { self.check_for(stmt, kind, env); }
-      .StatementFit(f) -> { self.check_fit(f, env); }
-      .Expression(_) -> { self.walk_expr(stmt, env); }
+      .StatementDefer(inner)    -> { self.check_statement(inner, env); }
+      .StatementFor(kind)       -> { self.check_for(stmt, kind, env); }
+      .StatementFit(f)          -> { self.check_fit(f, env); }
+      .Expression(_)            -> { self.walk_expr(stmt, env); }
       .ExpressionParenthesis(_) -> { self.walk_expr(stmt, env); }
-      .Unary(_) -> { self.walk_expr(stmt, env); }
-      .Ternary(_) -> { self.walk_expr(stmt, env); }
-      _ -> {}
+      .Unary(_)                 -> { self.walk_expr(stmt, env); }
+      .Ternary(_)               -> { self.walk_expr(stmt, env); }
+      _                         -> {}
     }
   }
 
@@ -5750,9 +5750,9 @@ impl Checker {
   // at that position, the same way an ordinary `fit` label already has to
   // fit the subject's type.
   check_fit_tuple_pattern_condition(
-    FitBranch branch,
+    FitBranch   branch,
     CheckedType subject_type,
-    flag have_subject_type
+    flag        have_subject_type
   ) {
     if !have_subject_type || !subject_type.is_tuple {
       self.fail("a tuple pattern in 'fit' needs a tuple-typed subject", branch.condition);
@@ -6216,7 +6216,7 @@ impl Checker {
         flag open_param = false;
         fit it.iterable.kind {
           .Identifier(walked) -> { open_param = self.open_array_params.contains(walked); }
-          _ -> {}
+          _                   -> {}
         }
         if walks_array && open_param {
           self.fail(
@@ -6360,7 +6360,7 @@ impl Checker {
         ret .None;
       }
       .ExpressionParenthesis(inner) -> { ret self._field_assignment_const_root(inner, env); }
-      _ -> { ret .None; }
+      _                             -> { ret .None; }
     }
   }
 
@@ -6613,7 +6613,7 @@ impl Checker {
         Node* write_index_node = target.right;
         fit target.right.kind {
           .Bracket(inner) -> { write_index_node = inner; }
-          _ -> {}
+          _               -> {}
         }
         self.check_array_index_bounds(node, base, write_index_node);
         if self.failed {
@@ -6633,7 +6633,7 @@ impl Checker {
     Node* index_node = target.right;
     fit target.right.kind {
       .Bracket(inner) -> { index_node = inner; }
-      _ -> {}
+      _               -> {}
     }
     CheckedType index = self.infer(index_node, env);
     CheckedType value = self.infer(e.right, env);
@@ -7162,12 +7162,12 @@ impl Checker {
   // (a parameter `want` does not resolve stands for anything). A shorthand
   // nested in an argument is held to that slot's own enum.
   check_variant_args(
-    Node* at,
-    str enum_name,
-    str variant_name,
+    Node*       at,
+    str         enum_name,
+    str         variant_name,
     Vec<Node*>* written,
     CheckedType want,
-    TypeEnv* env
+    TypeEnv*    env
   ) {
     if self.failed {
       ret;
@@ -7326,7 +7326,7 @@ impl Checker {
     for m : block.methods {
       fit m.kind {
         .Function(f) -> { self.check_function_with_self(f, nodes, block.type_name); }
-        _ -> {}
+        _            -> {}
       }
       if self.failed {
         break;
@@ -7769,7 +7769,7 @@ pub fun typecheck_program(Vec<Node>* nodes) Result<flag, TypeError> {
 // plain `typecheck_program` above instead.
 pub fun typecheck_program_with_aliases(
   Vec<Node>* nodes,
-  Vec<str>* aliases
+  Vec<str>*  aliases
 ) Result<flag, TypeError> {
   Checker checker = _checker_new();
   defer _free_fn_sig_map_borrowed_keys(&checker.fns);

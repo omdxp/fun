@@ -14,18 +14,18 @@ use std.io;
 // A canonical Huffman code: how many codes there are of each length, and
 // the symbols in code order.
 compound Huffman {
-  u16[16] count;
+  u16[16]  count;
   u16[320] symbol;
 }
 
 // Reads a DEFLATE stream bit by bit, low bits first.
 compound Inflater {
-  u8* data;
-  num len;
-  num pos;
-  num bitbuf;
-  num bitcnt;
-  flag ran_out;
+  u8*     data;
+  num     len;
+  num     pos;
+  num     bitbuf;
+  num     bitcnt;
+  flag    ran_out;
   Vec<u8> out;
 }
 
@@ -395,11 +395,11 @@ impl Inflater {
 // The bytes the raw DEFLATE stream of `len` bytes at `data` stands for.
 pub fun inflate(u8* data, num len) Result<Vec<u8>, Error> {
   Inflater z = Inflater{
-    data = data,
-    len = len,
-    pos = 0,
-    bitbuf = 0,
-    bitcnt = 0,
+    data    = data,
+    len     = len,
+    pos     = 0,
+    bitbuf  = 0,
+    bitcnt  = 0,
     ran_out = false
   };
   z.out.init(len * 4 + 16);
@@ -757,8 +757,8 @@ pub fun crc32(u32 crc, u8* data, num len) u32 {
 // How far back a match may reach, and how many symbols a block holds
 // before it is written.
 const num DEFLATE_WINDOW = 32768;
-const num DEFLATE_HASH = 32768;
-const num DEFLATE_BLOCK = 16384;
+const num DEFLATE_HASH   = 32768;
+const num DEFLATE_BLOCK  = 16384;
 
 // How hard a compression level looks for matches, as zlib's levels do: a
 // match this long makes later searches look at a quarter as many places,
@@ -766,9 +766,9 @@ const num DEFLATE_BLOCK = 16384;
 // and whether a match waits to see whether the next byte starts a longer
 // one.
 compound DeflateLevel {
-  num good;
-  num nice;
-  num chain;
+  num  good;
+  num  nice;
+  num  chain;
   flag lazy;
 }
 
@@ -803,8 +803,8 @@ fun deflate_level(num level) DeflateLevel {
 // Bits written low bit first, as DEFLATE packs them.
 compound BitWriter {
   Vec<u8> bytes;
-  num buf;
-  num count;
+  num     buf;
+  num     count;
 }
 
 impl BitWriter {
@@ -832,20 +832,20 @@ impl BitWriter {
 // seen and before that, and the current block's symbols, each a literal
 // byte (distance 0) or a match's length and distance.
 compound Deflater {
-  u8* data;
-  num len;
+  u8*          data;
+  num          len;
   DeflateLevel level;
-  num* head;
-  num* prev;
-  u16* lengths;
-  u16* distances;
-  num symbols;
-  num block_start;
-  BitWriter out;
+  num*         head;
+  num*         prev;
+  u16*         lengths;
+  u16*         distances;
+  num          symbols;
+  num          block_start;
+  BitWriter    out;
   // The symbol each match length takes, and each distance: the first 256
   // distances directly, longer ones by their 128s.
-  u8[259] length_symbols;
-  u8[512] distance_symbols;
+  u8[259]      length_symbols;
+  u8[512]      distance_symbols;
 }
 
 // The length symbol (0 for 257) each match length from 3 to 258 takes.
@@ -1457,10 +1457,10 @@ impl Deflater {
 // the usual balance.
 pub fun deflate(u8* data, num len, num level = 6) Vec<u8> {
   Deflater z = Deflater{
-    data = data,
-    len = len,
-    level = deflate_level(level),
-    symbols = 0,
+    data        = data,
+    len         = len,
+    level       = deflate_level(level),
+    symbols     = 0,
     block_start = 0
   };
   z.out.bytes.init(len / 2 + 64);

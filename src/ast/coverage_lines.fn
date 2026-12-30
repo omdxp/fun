@@ -8,6 +8,7 @@
 
 use ast;
 use std.io;
+use std.path;
 use std.string;
 use std.vec;
 use std.set;
@@ -24,12 +25,12 @@ pub fun coverage_counts_statement(Node* stmt) flag {
     ret false;
   }
   fit stmt.kind {
-    .Body(_) -> { ret false; }
-    .StatementElseIf(_) -> { ret false; }
-    .StatementElse(_) -> { ret false; }
+    .Body(_)                    -> { ret false; }
+    .StatementElseIf(_)         -> { ret false; }
+    .StatementElse(_)           -> { ret false; }
     .StatementWarningControl(_) -> { ret false; }
-    .Blank -> { ret false; }
-    _ -> { ret true; }
+    .Blank                      -> { ret false; }
+    _                           -> { ret true; }
   }
 }
 
@@ -50,9 +51,9 @@ pub fun collect_statement_lines(Node* stmt, Vec<str>* files, Vec<num>* lines) {
         collect_statement_lines(s, files, lines);
       }
     }
-    .StatementIf(i) -> { collect_statement_lines(i.body, files, lines); }
+    .StatementIf(i)     -> { collect_statement_lines(i.body, files, lines); }
     .StatementElseIf(i) -> { collect_statement_lines(i.body, files, lines); }
-    .StatementElse(b) -> { collect_statement_lines(b, files, lines); }
+    .StatementElse(b)   -> { collect_statement_lines(b, files, lines); }
     .StatementFor(k) -> {
       fit k {
         .Cond(c) -> { collect_statement_lines(c.body, files, lines); }
@@ -85,7 +86,7 @@ pub fun collect_program_lines(Vec<Node>* nodes, Vec<str>* files, Vec<num>* lines
       .StatementWarningControl(wc) -> {
         if wc.action == .Allow && wc.id == .NoCover && n.has_pos {
           fit wc.scope {
-            .Next -> { pending_next = true; }
+            .Next      -> { pending_next = true; }
             .WholeFile -> { whole_file.add(n.pos.filename); }
           }
         }
@@ -134,6 +135,21 @@ pub fun cover_display_path(str filename, str pwd) str {
     }
   }
   ret path;
+}
+
+// `filename` as a failed assertion or a panic names it. A standard library
+// file is named from `std`, and outside a test run a file from elsewhere only
+// by its own name, so a shipped program holds no path of the machine it was
+// built on.
+pub fun failure_path(str filename, str base_dir, flag for_test) str {
+  str path = cover_display_path(filename, base_dir);
+  num std_at = index_of_str(path, "/stdlib/std/");
+  if std_at >= 0 {
+    num from = std_at + len("/stdlib/");
+    ret substr(path, from, len(path) - from);
+  }
+  flag elsewhere = starts_with(path, "/") || starts_with(path, "../") || contains(path, ":/");
+  ret elsewhere && !for_test ? basename(path) : path;
 }
 
 // `text` as the inside of a C string literal.
@@ -187,16 +203,16 @@ pub fun cover_is_measured(str path) flag {
 // instantiate.
 pub fun collect_test_ranges(
   Vec<Node>* nodes,
-  Vec<str>* files,
-  Vec<num>* from,
-  Vec<num>* to
+  Vec<str>*  files,
+  Vec<num>*  from,
+  Vec<num>*  to
 ) {
   for n : nodes {
     Node* body = nil;
     fit n.kind {
       .Test(t) -> { body = t.body; }
       .Fuzz(f) -> { body = f.body; }
-      _ -> {}
+      _        -> {}
     }
     if body == nil || !n.has_pos {
       continue;
@@ -314,8 +330,8 @@ test "collect_no_cover_ranges records only the one function its own directive co
 // True when a statement at `line` of `filename` sits inside one of the
 // ranges `collect_test_ranges` recorded.
 pub fun in_test_range(
-  str filename,
-  num line,
+  str       filename,
+  num       line,
   Vec<str>* files,
   Vec<num>* from,
   Vec<num>* to
@@ -335,8 +351,8 @@ pub fun in_test_range(
 // `collect_no_cover_ranges` below for both a free function and a
 // method found inside an `impl`'s own method list.
 fun _record_no_cover_range(
-  Node* decl,
-  Node* body,
+  Node*     decl,
+  Node*     body,
   Vec<str>* files,
   Vec<num>* from,
   Vec<num>* to
@@ -377,9 +393,9 @@ fun _record_no_cover_range(
 // different file entirely.
 pub fun collect_no_cover_ranges(
   Vec<Node>* nodes,
-  Vec<str>* files,
-  Vec<num>* from,
-  Vec<num>* to
+  Vec<str>*  files,
+  Vec<num>*  from,
+  Vec<num>*  to
 ) {
   Set<str> whole_file = set_init("", 4);
   defer whole_file.free();
@@ -390,7 +406,7 @@ pub fun collect_no_cover_ranges(
       .StatementWarningControl(wc) -> {
         if wc.action == .Allow && wc.id == .NoCover && n.has_pos {
           fit wc.scope {
-            .Next -> { pending_next = true; }
+            .Next      -> { pending_next = true; }
             .WholeFile -> { whole_file.add(n.pos.filename); }
           }
         }

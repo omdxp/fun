@@ -1,0 +1,249 @@
+// Columns.
+//
+// What a formatted line holds past its first word reads best straight
+// below the same thing on the line above: field names, the values of
+// constants, one-line `fit` arms, trailing comments. The formatter marks
+// where each of these starts, and once the text is written, the marks of
+// one paragraph are lined up here.
+
+use std.string;
+use std.vec;
+use std.range;
+use std.c.mem;
+
+// What a mark lines up with. A line's columns are padded in this order,
+// so a comment sits past values that have already moved.
+pub enum ColumnKind {
+  // The name of a field or a parameter, after its type.
+  Name,
+  // The `=` of a constant, an enum variant or a literal's field.
+  Value,
+  // The `->` of a `fit` arm.
+  Arrow,
+  // A comment after code.
+  Comment,
+}
+
+const num KINDS = 4;
+
+// One place in the text that belongs in a column.
+pub compound ColumnMark {
+  // Where it is in the text, with one space before it.
+  num        at;
+  ColumnKind kind;
+  // True when the declaration it belongs to starts its line. Lines that
+  // hold several don't take part.
+  flag       leads;
+}
+
+// Code wider than this before a column stands on its own, rather than
+// pushing its neighbours' columns out to meet it.
+const num WIDEST_CELL      = 32;
+const num WIDEST_COMMENTED = 72;
+
+const num NO_MARK = -1;
+// A line with more than one mark of a kind, or one that doesn't lead.
+const num CROSSED = -2;
+
+compound ColumnLine {
+  num        start;
+  num        end;
+  num        indent;
+  // Where the mark of each kind is, and the spaces to add before it.
+  num[KINDS] marks;
+  num[KINDS] pads;
+}
+
+impl ColumnLine {
+  pub blank() flag {
+    ret self.start + self.indent == self.end;
+  }
+
+  // The columns from the line's start to its mark of `kind`, with the
+  // padding of the kinds before it.
+  pub width_before(str text, num kind) num {
+    num width = columns_in(text, self.start, self.marks[kind]);
+    num k = 0;
+    for k < kind {
+      width = width + self.pads[k];
+      k = k + 1;
+    }
+    ret width;
+  }
+
+  // The width of the line's code, a trailing comment left out.
+  pub code_width(str text) num {
+    num comment = ColumnKind.Comment as num;
+    num end = self.marks[comment] >= 0 ? self.marks[comment] - 1 : self.end;
+    num width = columns_in(text, self.start, end);
+    for k : 0..KINDS {
+      width = width + self.pads[k];
+    }
+    ret width;
+  }
+}
+
+// The columns `text` takes between two offsets: a character outside
+// ASCII is several bytes wide and one column.
+fun columns_in(str text, num from, num to) num {
+  num n = 0;
+  num i = from;
+  for i < to {
+    if (text[i] as num & 0xC0) != 0x80 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  ret n;
+}
+
+fun lines_of(str text, Vec<ColumnMark>* marks) Vec<ColumnLine> {
+  Vec<ColumnLine> lines;
+  lines.init(64);
+  num total = len(text);
+  num at = 0;
+  num m = 0;
+  for at < total {
+    ColumnLine line;
+    line.start = at;
+    line.indent = 0;
+    for k : 0..KINDS {
+      line.marks[k] = NO_MARK;
+      line.pads[k] = 0;
+    }
+    num end = at;
+    for end < total && text[end] != '\n' {
+      end = end + 1;
+    }
+    line.end = end;
+    for at + line.indent < end && text[at + line.indent] == ' ' {
+      line.indent = line.indent + 1;
+    }
+    for m < marks.len && marks.get(m).at < end {
+      let mark = marks.get(m);
+      num k = mark.kind as num;
+      line.marks[k] = mark.leads && line.marks[k] == NO_MARK ? mark.at : CROSSED;
+      m = m + 1;
+    }
+    lines.push(line);
+    at = end + 1;
+  }
+  ret lines;
+}
+
+// Whether line `i` has a place in the column of `kind`. What carries on
+// over deeper lines, like an arm with a block, has none.
+fun has_cell(Vec<ColumnLine>* lines, num i, num kind) flag {
+  let line = lines.get(i);
+  if line.marks[kind] < 0 {
+    ret false;
+  }
+  if kind == ColumnKind.Comment as num || i + 1 >= lines.len {
+    ret true;
+  }
+  let next = lines.get(i + 1);
+  ret next.blank() || next.indent <= line.indent;
+}
+
+// The line past the paragraph's column that starts at line `from`: lines
+// of one block, with no blank line between them. Comments on lines of
+// their own are passed over, and so is code with no comment when the
+// comments are what lines up.
+fun column_end(str text, Vec<ColumnLine>* lines, num from, num kind) num {
+  num indent = lines.get(from).indent;
+  num end = from + 1;
+  num i = from + 1;
+  for i < lines.len {
+    let line = lines.get(i);
+    if line.blank() || line.indent != indent {
+      break;
+    }
+    if has_cell(lines, i, kind) {
+      end = i + 1;
+    } elif kind != ColumnKind.Comment as num {
+      num at = line.start + line.indent;
+      if text[at] != '/' || text[at + 1] != '/' {
+        break;
+      }
+    }
+    i = i + 1;
+  }
+  ret end;
+}
+
+fun pad_column(str text, Vec<ColumnLine>* lines, num from, num to, num kind, num line_width) {
+  flag comments = kind == ColumnKind.Comment as num;
+  num indent = lines.get(from).indent;
+  num widest = indent + (comments ? WIDEST_COMMENTED : WIDEST_CELL);
+  num column = 0;
+  num i = from;
+  for i < to {
+    if has_cell(lines, i, kind) {
+      num width = lines.get(i).width_before(text, kind);
+      if width <= widest && width > column {
+        column = width;
+      }
+    }
+    i = i + 1;
+  }
+  i = from;
+  for i < to {
+    if has_cell(lines, i, kind) {
+      ColumnLine line = lines.get(i);
+      num pad = column - line.width_before(text, kind);
+      if pad > 0 && (comments || line.code_width(text) + pad <= line_width) {
+        line.pads[kind] = pad;
+        lines.set(i, line);
+      }
+    }
+    i = i + 1;
+  }
+}
+
+// `text` with its marks, given in the order they come, lined up within
+// each paragraph. Code isn't pushed past `line_width`. The result ends
+// with exactly one newline.
+pub fun line_up_columns(str text, Vec<ColumnMark>* marks, num line_width) str {
+  Vec<ColumnLine> lines = lines_of(text, marks);
+  defer lines.free();
+  for kind : 0..KINDS {
+    num i = 0;
+    for i < lines.len {
+      if !has_cell(&lines, i, kind) {
+        i = i + 1;
+        continue;
+      }
+      num end = column_end(text, &lines, i, kind);
+      pad_column(text, &lines, i, end, kind, line_width);
+      i = end;
+    }
+  }
+
+  num count = lines.len;
+  for count > 0 && lines.get(count - 1).blank() {
+    count = count - 1;
+  }
+  StringBuilder out = string_builder_init(len(text) + 64);
+  for i : 0..count {
+    let line = lines.get(i);
+    num at = line.start;
+    for k : 0..KINDS {
+      if line.pads[k] > 0 {
+        append_part(&out, text, at, line.marks[k]);
+        for _ : 0..line.pads[k] {
+          out.append_char(' ');
+        }
+        at = line.marks[k];
+      }
+    }
+    append_part(&out, text, at, line.end);
+    out.append_char('\n');
+  }
+  ret out.build();
+}
+
+fun append_part(StringBuilder* out, str text, num from, num to) {
+  str part = substr(text, from, to - from);
+  defer free(part);
+  out.append(part);
+}

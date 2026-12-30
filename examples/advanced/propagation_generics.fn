@@ -94,7 +94,7 @@ fun main() num {
   let failed = parse_and_double(-2);
   printf("parse_and_double ok: %lld\n", ok.unwrap());
   fit failed {
-    .Ok(v) -> { printf("unexpected ok: %lld\n", v); }
+    .Ok(v)  -> { printf("unexpected ok: %lld\n", v); }
     .Err(e) -> { printf("parse_and_double err: line=%lld reason=%s\n", e.line, e.reason); }
   }
 
