@@ -417,6 +417,10 @@ fun _identifier_token_type(
     ret TokenKind.Function;
   }
 
+  if in_import_path(tokens, idx) {
+    ret TokenKind.Variable;
+  }
+
   if variant_decl.get(idx) {
     ret TokenKind.EnumMember;
   }

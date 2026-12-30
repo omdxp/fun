@@ -34,6 +34,7 @@ use std.string;
 use std.io;
 use std.fs;
 use std.path;
+use std.process;
 use std.sys;
 
 test "a string is written with what JSON reserves escaped" {
@@ -8345,6 +8346,38 @@ test "semantic tokens classify a const's own name as a variable, not a type, whe
   // not type 7 (type), despite being capitalized the same way a
   // declared type's own name is.
   assert contains(out, "7,6,0,"), "expected MAX_LEN classified as a variable, at both its declaration and its use";
+}
+
+test "an import's path isn't the function that's spelled like it" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Documents docs = documents_new();
+  defer docs.free();
+  str here = current_dir();
+  str path = format("{str}/src/tests/fixtures/townsfolk.fn", here);
+  assert write_string(path, "pub fun townsfolk() num {\n  ret 3;\n}\n"), "expected the module written";
+  defer remove_file(path);
+  docs.index_from_disk(path_to_uri(path), path);
+  str uri = path_to_uri(format("{str}/src/tests/fixtures/townsfolk_main.fn", here));
+  docs.opened(uri, "use townsfolk;\nfun main() num {\n  ret townsfolk();\n}\n", 1);
+  Document doc = docs.at(uri).unwrap();
+
+  // Nine long, a variable where it's imported and a function where it's
+  // called.
+  str colors = semantic_tokens(&reads, doc);
+  assert contains(colors, "0,4,9,6,0,") && contains(colors, "0,4,9,5,0,"), colors;
+
+  str called = references(&reads, &docs, doc, 2, 7);
+  assert count(called, `"uri"`) == 2 && !contains(called, `"start":{"line":0,"character":4}`), called;
+  str imported = references(&reads, &docs, doc, 0, 5);
+  assert count(imported, `"uri"`) == 1 && contains(imported, `"start":{"line":0,"character":4}`), imported;
+  str renamed = rename_symbol(&reads, &docs, doc, 2, 7, "folk");
+  assert count(renamed, `"newText":"folk"`) == 2, renamed;
+  assert !contains(renamed, `"start":{"line":0,"character":4}`), renamed;
+  // Going to it opens the module.
+  assert contains(definition(&reads, doc, 0, 5), "townsfolk.fn"), "expected the import to lead to its file";
+  // A module is renamed by moving its file.
+  assert equals(rename_symbol(&reads, &docs, doc, 0, 5, "folk"), "null"), "expected an import left alone";
 }
 
 test "semantic tokens' declared legend matches what the token-type indices actually mean" {

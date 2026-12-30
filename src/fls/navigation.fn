@@ -1362,7 +1362,7 @@ pub fun resolve_at(
   num            line
 ) Option<Declaration> {
   str name = token_word(t);
-  if equals(name, "") {
+  if equals(name, "") || in_import_path(tokens, index_of_token(tokens, t)) {
     ret .None;
   }
 

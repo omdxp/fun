@@ -86,6 +86,31 @@ pub fun token_after(Vec<Token>* tokens, num index) Option<Token> {
   ret .None;
 }
 
+// Whether the token at `index` is part of the module path an import
+// names (`use ..text.font;`), which declares and refers to nothing by
+// that name however many things are called the same.
+pub fun in_import_path(Vec<Token>* tokens, num index) flag {
+  num i = index;
+  for i >= 0 {
+    Token t = tokens.get(i);
+    if token_is_keyword(t, "use") {
+      ret i < index;
+    }
+    if t.type != .Identifier && !_is_dots(t) {
+      ret false;
+    }
+    i = i - 1;
+  }
+  ret false;
+}
+
+fun _is_dots(Token t) flag {
+  fit t.data {
+    .Sval(s) -> { ret t.type == .Operator && starts_with(s, "."); }
+    _        -> { ret false; }
+  }
+}
+
 // Where `t` sits, in the terms a client understands: `start`/`end` are
 // UTF-16 code unit counts, matching LSP itself, not the byte columns
 // the lexer counts in. `text` is the document `t` was lexed from.
