@@ -8025,7 +8025,9 @@ impl Parser {
       }
     }
     if leading_dots % 2 != 0 {
-      self.state.err("each folder up in an import is two dots: '..name' for one, '....name' for two");
+      self.state.err(
+        "each folder up in an import is two dots: '..name' for one, '....name' for two"
+      );
       ret .Some(.InvalidIdentifier);
     }
 
