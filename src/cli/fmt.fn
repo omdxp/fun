@@ -886,6 +886,27 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
     }
     next = tokens.get(next_idx);
   }
+  // An array of pointers, `u8*[4] rows`, names what it declares after
+  // its sizes.
+  for equals(token_text(next), "[") {
+    num depth = 0;
+    for next_idx >= 0 {
+      str bracket = token_text(tokens.get(next_idx));
+      if equals(bracket, "[") {
+        depth = depth + 1;
+      } elif equals(bracket, "]") {
+        depth = depth - 1;
+      }
+      next_idx = _next_significant(tokens, next_idx + 1);
+      if depth == 0 {
+        break;
+      }
+    }
+    if next_idx < 0 {
+      ret false;
+    }
+    next = tokens.get(next_idx);
+  }
   str nt = token_text(next);
   // A return type or a field type ends the declaration it belongs to.
   if equals(nt, "{") || equals(nt, ";") {
@@ -1355,6 +1376,14 @@ fun _needs_space_at(
     // applied to a separately-grouped operand.
     if equals(p, "?!") {
       ret false;
+    }
+    // An array of pointers' sizes follow the star, `u8*[4] rows`.
+    if equals(c, "[") && equals(p, "*") {
+      num star = _prev_significant(tokens, idx);
+      num base = _prev_significant(tokens, star);
+      if base >= 0 && _is_pointer_star(tokens, star, tokens.get(base), in_decl_only) {
+        ret false;
+      }
     }
     if prev.type == .Operator && _operator_needs_spaces(p) {
       ret true;
