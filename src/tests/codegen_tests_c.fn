@@ -4318,6 +4318,59 @@ test "an array literal of fields takes the fields' type, looped over or bound" {
   assert contains(out, "10 4"), "expected each field's values, not numbers";
 }
 
+test "an array literal of calls takes what they return, looped over or bound" {
+  str src = `use std.c.io;
+  `use std.vec;
+  `compound Named {
+  `  str name;
+  `}
+  `Named kept = Named{name = "kept"};
+  `fun word(num i) str {
+  `  ret i == 0 ? "zero" : "one";
+  `}
+  `fun half() f32 {
+  `  ret 0.5;
+  `}
+  `fun at() Named* {
+  `  ret &kept;
+  `}
+  `fun some(num k) Vec<num> {
+  `  Vec<num> v;
+  `  v.init(1);
+  `  v.push(k);
+  `  ret v;
+  `}
+  `fun main() num {
+  `  for w : [word(0), word(1)] {
+  `    printf("%s ", w);
+  `  }
+  `  let words = [word(1), "literal"];
+  `  printf("%s %s\n", words[0], words[1]);
+  `  let both = [at(), at()];
+  `  both[0].name = "changed";
+  `  Named mine = Named{name = "mine"};
+  `  Named* held = &mine;
+  `  for n : [held, both[1]] {
+  `    printf("%s ", n.name);
+  `  }
+  `  for v : [some(3), some(4)] {
+  `    printf("%lld ", v.get(0));
+  `    v.free();
+  `  }
+  `  for h : [half(), 1.25] {
+  `    printf("%.2f ", h);
+  `  }
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "array_literal_calls",
+    "an array literal of calls takes what they return, looped over or bound"
+  );
+  assert contains(out, "zero one one literal"), out;
+  assert contains(out, "mine changed 3 4 0.50 1.25"), out;
+}
+
 test "a let takes its type from a ternary whose other branch is a bare variant" {
   str src = `use std.c.io;
   `use std.option;

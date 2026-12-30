@@ -10006,12 +10006,15 @@ impl Codegen {
         }
         ret "int64_t";
       }
+      // The variable's own type, a pointer's star with it; its name alone
+      // where nothing more is known of it.
       .Identifier(name) -> {
+        let held = self.infer_let_expr_type(first);
         let tn = self.lookup_local_type_name(name);
-        if tn.is_some() {
+        if held.is_none() && tn.is_some() {
           ret map_type_to_c(tn.unwrap());
         }
-        ret "int64_t";
+        ret self._elem_c_type_inferred(first);
       }
       // An explicit compound literal such as `[Point{x = 0, y = 1}]`
       // carries its type name directly, as in `infer_let_expr_type`.
@@ -10028,22 +10031,6 @@ impl Codegen {
           ret ci.init_dtype.type_str;
         }
         ret "int64_t";
-      }
-      // A call to a registered plain function uses its declared return
-      // type.
-      .Expression(e2) -> {
-        if equals(e2.op, "()") && e2.has_left {
-          fit e2.left.kind {
-            .Identifier(fn_name) -> {
-              let rt = self.lookup_function_rtype(fn_name);
-              if rt.is_some() {
-                ret rt.unwrap().type_str;
-              }
-            }
-            _ -> {}
-          }
-        }
-        ret self._elem_c_type_inferred(first);
       }
       _ -> { ret self._elem_c_type_inferred(first); }
     }
@@ -20744,7 +20731,8 @@ impl Codegen {
       .Bracket(_) -> {
         // An element with structure of its own (a tuple) keeps it, so a
         // later loop can still destructure it, and so does a pointer
-        // (`[&a, &b]`), so what it points at can be reached through it.
+        // (`[&a, &b]`), so what it points at can be reached through it, and
+        // a generic type, whose name alone isn't a type.
         Node* leaf = val;
         for true {
           fit leaf.kind {
@@ -20762,7 +20750,10 @@ impl Codegen {
           }
         }
         let leaf_dt = self.infer_let_expr_type(leaf);
-        if leaf_dt.is_some() && (leaf_dt.unwrap().is_tuple || leaf_dt.unwrap().pointer_depth > 0) {
+        if leaf_dt.is_some() &&
+          (leaf_dt.unwrap().is_tuple ||
+          leaf_dt.unwrap().pointer_depth > 0 ||
+          leaf_dt.unwrap().generic_args.len > 0) {
           DataType tdt = leaf_dt.unwrap();
           tdt.is_array = true;
           tdt.flags.is_array = true;
