@@ -1,0 +1,14 @@
+// Colors on a terminal, and plain text when the output is a file or a pipe.
+
+use std.io;
+use std.term;
+
+fun main() {
+  println_fmt("{str} built in {str}", paint(.Green, "ok"), style(.Cyan).bold().paint("1.2s"));
+  println(style(.White).on(.Red).bold().paint(" FAILED "));
+  println(style().dim().underline().paint("nothing more to say"));
+
+  // `wrap` colors whatever the output is, for text headed elsewhere.
+  str red = style(.Red).wrap("red");
+  println_fmt("{num} bytes with its color, {num} without", len(red), len("red"));
+}
