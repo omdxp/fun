@@ -977,6 +977,18 @@ fun _push_c_inputs(Vec<str>* argv_args, str c_path, Vec<str>* objects) {
   }
 }
 
+// The flag that puts the objects MSVC leaves behind in the folder of the
+// generated C, `c_path`, rather than the one the build runs in. Its slash
+// is a forward one, since a backslash would escape a closing quote.
+fun _msvc_objects_flag(str c_path) str {
+  str dir = dirname(c_path);
+  // A bare file name has no folder of its own to give.
+  if equals(dir, "") || equals(dir, c_path) {
+    dir = ".";
+  }
+  ret format("/Fo:{str}/", dir);
+}
+
 fun _append_compile_args(
   Vec<str>* argv_args,
   str cc,
@@ -1009,6 +1021,7 @@ fun _append_compile_args(
       argv_args.push("/LD");
     }
     argv_args.push(format("/Fe:{str}", exe_path));
+    argv_args.push(_msvc_objects_flag(c_path));
     // Windows defaults to a 1 MB stack reserve, which this compiler's own
     // recursive-descent parser and codegen can exhaust while self-compiling
     // its own large, deeply-nested source - not just under `fun test`'s
@@ -1505,7 +1518,7 @@ fun _compile_with_msvc_bat(
     format(
       `@echo off
       `call "{str}" {str} > NUL 2>&1
-      `cl.exe {str}{str}{str} "{str}"{str}{str} "/Fe:{str}" /link{str}{str}
+      `cl.exe {str}{str}{str} "{str}"{str}{str} "/Fe:{str}" "{str}" /link{str}{str}
       `exit /b %ERRORLEVEL%
       ``,
       vcvarsall,
@@ -1517,6 +1530,7 @@ fun _compile_with_msvc_bat(
       _quoted_args(&bat_sources),
       debug_flag,
       exe_path,
+      _msvc_objects_flag(c_path),
       stack_flag,
       _quoted_args(&bat_link)
     )
@@ -7016,6 +7030,17 @@ test "a program reads the OS and CPU it's built for as constants" {
   str c = read_to_string(c_path);
   defer free(c);
   assert contains(c, format("\"{str}\"", target_os_name())), "expected the OS's name in the program";
+}
+
+test "an MSVC build leaves its objects beside the generated C" {
+  Vec<str> argv;
+  argv.init(8);
+  defer argv.free();
+  _append_compile_args(&argv, "cl", "fun-out/bin/prog.c", "prog.exe", false, false);
+  num objects_at = argv.index_of("/Fo:fun-out/bin/");
+  assert objects_at >= 0, "expected the objects in the folder of the C";
+  assert objects_at < argv.index_of("/link"), "expected the flag given to the compiler";
+  assert equals(_msvc_objects_flag("prog.c"), "/Fo:./"), "expected a bare name to mean this folder";
 }
 
 test "an MSVC link takes the application manifest and makes no other" {

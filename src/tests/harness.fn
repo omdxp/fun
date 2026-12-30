@@ -514,6 +514,7 @@ pub fun run_source_result_forcing_msvc(str src, str name, str label) ProcessResu
     build.push("/std:c11");
     build.push("/Od");
     build.push(format("/Fe:{str}.exe", base));
+    build.push(format("/Fo:{str}.obj", base));
     build.push(c_path);
     build.push("/link");
     build.push("/STACK:134217728");
@@ -545,6 +546,7 @@ pub fun run_source_result_forcing_msvc(str src, str name, str label) ProcessResu
     exe_path = format("{str}.exe", base);
   }
   defer remove_file(exe_path);
+  defer remove_file(format("{str}.obj", base));
 
   Vec<str> invocation;
   invocation.init(2);
@@ -637,6 +639,7 @@ fun _run_source_result_mode(str src, str name, str label, flag memcheck) Process
     build.push("/utf-8");
     build.push("/Od");
     build.push(format("/Fe:{str}.exe", base));
+    build.push(format("/Fo:{str}.obj", base));
     build.push(c_path);
   } else {
     build.push("-O0");
@@ -672,6 +675,7 @@ fun _run_source_result_mode(str src, str name, str label, flag memcheck) Process
     exe_path = replace_char(format("{str}.exe", base), '/', '\\');
   }
   defer remove_file(exe_path);
+  defer remove_file(format("{str}.obj", base));
 
   Vec<str> invocation;
   invocation.init(2);
