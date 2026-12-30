@@ -8,6 +8,7 @@
 
 use ast;
 use std.io;
+use std.path;
 use std.string;
 use std.vec;
 use std.set;

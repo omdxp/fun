@@ -14027,8 +14027,8 @@ impl Codegen {
           self.state.write(assert_msg_scratch.out.build());
           self.state.write("); ");
         } else {
-          self.write_failure_print("", "Assertion failed", node);
-          self.state.write("\"\"); ");
+          self.write_failure_print("", "%s", node);
+          self.state.write("\"Assertion failed\"); ");
         }
         if self.test_mode {
           self.state.write("longjmp(__fun_test_jmp, 1); }\n");
@@ -17431,7 +17431,8 @@ impl Codegen {
   }
 
   // Opens the call that reports a failure: `text`, then where in the source
-  // it happened. The caller writes the last argument and closes the call.
+  // it happened. The caller writes the message and closes the call, always with
+  // one, as a freestanding build hands only that to its panic handler.
   write_failure_print(str open, str text, Node node) {
     self.state.write(open);
     self.state.write("fprintf(stderr_stream(), \"");
@@ -26664,7 +26665,7 @@ test "emit_statement emits 'assert cond, msg;' as an if/abort with the message p
   ), "expected an if/abort guard printing the assert's own message on failure";
 }
 
-test "emit_statement emits a message-less 'assert cond;' as a plain if/abort" {
+test "emit_statement emits a message-less 'assert cond;' as an if/abort" {
   CodegenState st = codegen_state_new();
   Codegen g = codegen_new(&st);
   Node* cond = malloc(sizeof(Node));
@@ -26674,7 +26675,10 @@ test "emit_statement emits a message-less 'assert cond;' as a plain if/abort" {
   a.has_message = false;
   Node n = node_new(.StatementAssert(a));
   assert g.emit_statement(n).is_none(), "expected the message-less assert statement to emit";
-  assert equals(st.out.build(), "if (!(true)) { abort(); }\n"), "expected a plain if/abort guard with no message printed";
+  assert equals(
+    st.out.build(),
+    "if (!(true)) { fprintf(stderr_stream(), \"%s\\n\", \"Assertion failed\"); abort(); }\n"
+  ), "expected an if/abort guard that says only that it failed";
 }
 
 test "emit_expr escapes a character literal" {
