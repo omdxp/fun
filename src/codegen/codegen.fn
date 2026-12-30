@@ -1203,26 +1203,109 @@ fun is_c_library_builtin_name(str name) flag {
   }
 }
 
-// True for a socket function the runtime's headers declare on some
-// system whatever the program imports (winsock2.h on Windows), so a
-// program function of the same name would clash with it there and not
-// elsewhere.
-fun is_c_socket_header_name(str name) flag {
+// True for a function some system's headers declare whatever the program
+// imports (`read` in unistd.h, `open` in io.h, `listen` in winsock2.h), so
+// a program function of the same name would clash with it there and not
+// elsewhere. The names every C program sees, like `malloc`, aren't here:
+// the checker turns those down.
+fun is_c_system_header_name(str name) flag {
+  // Windows' own are all capitalized: `Sleep`, `CreateFile`.
+  if starts_with(name, "pthread_") || (len(name) > 0 && name[0] >= 'A' && name[0] <= 'Z') {
+    ret true;
+  }
   fit name {
-    "accept", "bind", "connect", "listen", "recv", "recvfrom", "send", "sendto", "socket",
-    "select", "shutdown", "getsockopt", "setsockopt", "getsockname", "getpeername" -> { ret true; }
-    "getaddrinfo", "freeaddrinfo", "gethostbyname", "gethostname", "inet_addr", "inet_ntoa",
-    "htons", "htonl", "ntohs", "ntohl", "closesocket", "ioctlsocket" -> { ret true; }
+    "a64l", "accept", "access", "acct", "adjtime", "alarm", "alloca", "alphasort", "arc4random",
+    "arc4random_buf", "arc4random_uniform", "asctime", "asprintf", "at_quick_exit", "bcmp",
+    "bcopy", "bind", "bindresvport", "bindresvport6", "brk", "bzero", "chdir", "chmod", "chown",
+    "chroot", "chsize", "clearenv", "clock", "clock_getcpuclockid", "clock_getres",
+    "clock_gettime", "clock_nanosleep", "clock_settime", "close", "closedir", "closefrom",
+    "closesocket", "confstr", "connect", "creat", "crypt", "ctermid" -> { ret true; }
+    "ctime", "daemon", "devname", "difftime", "digittoint", "dirfd", "drand48", "dup", "dup2",
+    "dysize", "ecvt", "encrypt", "endhostent", "endnetent", "endnetgrent", "endprotoent",
+    "endrpcent", "endservent", "endusershell", "environ", "eof", "erand48", "execl", "execle",
+    "execlp", "execv", "execve", "execvp", "explicit_bzero", "faccessat", "fchdir", "fchmod",
+    "fchmodat", "fchown", "fchownat", "fcloseall", "fcntl", "fcvt", "fdatasync", "fdopendir",
+    "fexecve", "ffs", "ffsl" -> { ret true; }
+    "ffsll", "fgetchar", "fgetln", "fgetwc", "fgetws", "filelength", "flockfile", "flushall",
+    "fmemopen", "fopencookie", "fork", "fpathconf", "fpurge", "fputchar", "fputwc", "fputws",
+    "freeaddrinfo", "fseeko", "fstat", "fstatat", "fsync", "ftello", "ftruncate", "ftrylockfile",
+    "funlockfile", "funopen", "futimens", "futimes", "fwprintf", "fwscanf", "gai_strerror", "gcvt",
+    "getaddrinfo", "getcwd", "getdelim", "getdirentries", "getdomainname", "getdtablesize",
+    "getegid", "getentropy", "geteuid", "getgid" -> { ret true; }
+    "getgroups", "gethostbyaddr", "gethostbyname", "gethostbyname2", "gethostent", "gethostid",
+    "gethostname", "getitimer", "getloadavg", "getlogin", "getmode", "getnameinfo", "getnetbyaddr",
+    "getnetbyname", "getnetent", "getnetgrent", "getopt", "getpagesize", "getpass", "getpeername",
+    "getpgid", "getpgrp", "getpid", "getppid", "getpriority", "getprogname", "getprotobyname",
+    "getprotobynumber", "getprotoent", "getrandom", "getrlimit", "getrpcbyname", "getrpcbynumber",
+    "getrpcent", "getrusage", "getservbyname", "getservbyport", "getservent", "getsid",
+    "getsockname", "getsockopt", "getsubopt" -> { ret true; }
+    "gettimeofday", "getuid", "getusershell", "getw", "getwc", "getwchar", "getwd", "gmtime",
+    "grantpt", "heapsort", "herror", "hstrerror", "htond", "htonf", "htonl", "htonll", "htons",
+    "inet_addr", "inet_aton", "inet_lnaof", "inet_makeaddr", "inet_net_ntop", "inet_net_pton",
+    "inet_neta", "inet_netof", "inet_network", "inet_nsap_addr", "inet_nsap_ntoa", "inet_ntoa",
+    "inet_ntop", "inet_pton", "initstate", "innetgr", "ioctl", "ioctlsocket", "iruserok", "isatty",
+    "isfdtype", "ishexnumber", "isleadbyte", "isnumber", "issetugid" -> { ret true; }
+    "iswalnum", "iswalpha", "iswascii", "iswblank", "iswcntrl", "iswctype", "iswdigit", "iswgraph",
+    "iswlower", "iswprint", "iswpunct", "iswspace", "iswupper", "iswxdigit", "itoa", "jrand48",
+    "kill", "killpg", "l64a", "lchmod", "lchown", "lcong48", "lfind", "link", "linkat", "listen",
+    "localtime", "lockf", "locking", "longjmp", "lrand48", "lsearch", "lseek", "lstat", "ltoa",
+    "lutimes", "madvise", "mbstowcs", "mbtowc", "memccpy", "memicmp", "memmem" -> { ret true; }
+    "mempcpy", "mergesort", "mkdir", "mkdirat", "mkdtemp", "mkfifo", "mkfifoat", "mknod",
+    "mknodat", "mkpath_np", "mkstemp", "mkstemps", "mktemp", "mktime", "mlock", "mmap", "mprotect",
+    "mrand48", "msync", "munlock", "munmap", "nanosleep", "nice", "nrand48", "ntohd", "ntohf",
+    "ntohl", "ntohll", "ntohs", "on_exit", "onexit", "open", "open_memstream", "openat", "opendir",
+    "pathconf", "pause", "pipe", "poll", "posix_memalign", "ppoll", "pread" -> { ret true; }
+    "profil", "pselect", "ptsname", "putw", "putwc", "putwchar", "pwrite", "qecvt", "qfcvt",
+    "qgcvt", "radixsort", "raise", "random", "rcmd", "read", "readdir", "readlink", "readlinkat",
+    "reallocarray", "reallocf", "recv", "recvfrom", "recvmsg", "renameat", "revoke", "rewinddir",
+    "rexec", "rmdir", "rmtmp", "rpmatch", "rresvport", "ruserok", "sbrk", "scandir",
+    "sched_get_priority_max", "sched_get_priority_min", "sched_getparam", "sched_getscheduler",
+    "sched_rr_get_interval", "sched_setparam", "sched_setscheduler", "sched_yield" -> { ret true; }
+    "seed48", "seekdir", "select", "send", "sendfile", "sendmsg", "sendto", "setbuffer",
+    "setdomainname", "setegid", "seteuid", "setgid", "sethostent", "sethostid", "sethostname",
+    "setitimer", "setjmp", "setkey", "setlinebuf", "setlogin", "setmode", "setnetent",
+    "setnetgrent", "setpgid", "setpgrp", "setpriority", "setprogname", "setprotoent", "setregid",
+    "setreuid", "setrlimit", "setrpcent", "setservent", "setsid", "setsockopt", "setstate",
+    "settimeofday", "setuid", "setusershell", "shutdown", "sigaction", "sigaddset" -> { ret true; }
+    "sigemptyset", "signal", "sigprocmask", "sigwait", "sleep", "sockatmark", "socket",
+    "socketpair", "sopen", "splice", "srand48", "srandom", "stat", "stpcpy", "stpncpy",
+    "strcasestr", "strchrnul", "strcmpi", "strftime", "stricmp", "strlcat", "strlcpy", "strlwr",
+    "strmode", "strnicmp", "strnset", "strrev", "strsep", "strset", "strsignal", "strtoq",
+    "strtouq", "strupr", "strxfrm", "swab", "swprintf", "swscanf", "symlink", "symlinkat", "sync",
+    "syscall", "sysconf" -> { ret true; }
+    "tcgetpgrp", "tcsetpgrp", "tee", "tell", "telldir", "tempnam", "time", "timegm", "timelocal",
+    "timer_create", "timer_delete", "timer_getoverrun", "timer_gettime", "timer_settime",
+    "timespec_get", "towlower", "towupper", "truncate", "ttyname", "ttyslot", "tzset", "ualarm",
+    "ultoa", "umask", "undelete", "ungetwc", "unlink", "unlinkat", "unlockpt", "usleep",
+    "utimensat", "utimes", "valloc", "vasprintf", "vdprintf", "vfork", "vfscanf", "vfwprintf",
+    "vfwscanf", "vhangup", "vscanf", "vsscanf" -> { ret true; }
+    "vswprintf", "vswscanf", "vwprintf", "vwscanf", "wait", "wait3", "wait4", "waitpid", "wcscat",
+    "wcschr", "wcscmp", "wcscoll", "wcscpy", "wcscspn", "wcsdup", "wcsftime", "wcsicmp",
+    "wcsicoll", "wcslen", "wcslwr", "wcsncat", "wcsncmp", "wcsncpy", "wcsnicmp", "wcsnlen",
+    "wcsnset", "wcspbrk", "wcsrchr", "wcsrev", "wcsset", "wcsspn", "wcsstr", "wcstod", "wcstof",
+    "wcstok", "wcstol", "wcstold", "wcstoll", "wcstombs", "wcstoul", "wcstoull", "wcsupr" -> {
+      ret true;
+    }
+    "wcsxfrm", "wctomb", "wprintf", "write", "wscanf", "zopen" -> { ret true; }
     _ -> { ret false; }
   }
 }
 
 // Collects every program-defined function whose name also names a C
 // binding declared in `std/c/*`, such as `std/log.fn`'s `log` against
-// libc's `log(double)`, or a math builtin or socket function the
+// libc's `log(double)`, or a math builtin or system function the
 // headers declare. Such a function is emitted under a
-// `__fun_shadow__` prefix so the C declaration stays usable.
-fun collect_c_shadow_names(Vec<Node> nodes, flag test_mode, flag fuzz_mode) Vec<str> {
+// `__fun_shadow__` prefix so the C declaration stays usable. A
+// freestanding build includes none of those headers, and what's linked
+// with it finds its functions by name, so there only a binding counts. So
+// is what the shared library `exporting` offers, "" when none is built.
+fun collect_c_shadow_names(
+  Vec<Node> nodes,
+  flag      test_mode,
+  flag      fuzz_mode,
+  flag      freestanding,
+  str       exporting
+) Vec<str> {
   Vec<str> binding_names;
   binding_names.init(0);
   defer binding_names.free();
@@ -1258,9 +1341,12 @@ fun collect_c_shadow_names(Vec<Node> nodes, flag test_mode, flag fuzz_mode) Vec<
           }
           continue;
         }
-        if (binding_names.contains(f2.name) || is_c_library_builtin_name(f2.name) ||
-          is_c_socket_header_name(f2.name)) &&
-          !out.contains(f2.name) {
+        flag declared_in_c = binding_names.contains(f2.name) ||
+          is_c_library_builtin_name(f2.name) ||
+          (!freestanding &&
+          !(n2.flags.is_public && n2.has_pos &&
+            equals(n2.pos.filename, exporting)) && is_c_system_header_name(f2.name));
+        if declared_in_c && !out.contains(f2.name) {
           out.push(f2.name);
         }
       }
@@ -7723,7 +7809,13 @@ impl Codegen {
         ret .None;
       }
       .Identifier(name) -> {
-        self.state.write(name);
+        // A function passed as a value goes by the name it was emitted
+        // under, unless a local hides it.
+        if self.lookup_local_type_name(name).is_none() && self.lookup_local_dtype(name).is_none() {
+          self.state.write(self.effective_function_name(name));
+        } else {
+          self.state.write(name);
+        }
         ret .None;
       }
       .ClosureLiteral(_) -> { ret self.emit_closure_literal(node); }
@@ -12406,6 +12498,19 @@ impl Codegen {
     self.hoist_insert_pos = hoist_save;
   }
 
+  // The type a conditional's branches share, from whichever says one.
+  _ternary_dtype(TernaryNode t) Option<DataType> {
+    let of_then = self.infer_arg_dtype(t.then_val);
+    if of_then.is_some() {
+      ret of_then;
+    }
+    let of_else = self.infer_arg_dtype(t.else_val);
+    if of_else.is_some() {
+      ret of_else;
+    }
+    ret self.infer_let_expr_type(t.then_val);
+  }
+
   resolve_field_chain(Node* recv) Option<ChainResolution> {
     fit recv.kind {
       .Identifier(name) -> {
@@ -12441,6 +12546,25 @@ impl Codegen {
         r.is_call_result = true;
         ret .Some(r);
       }
+      // `(up ? a.next() : a.prev()).scale(2)`: typed by its branches and
+      // rendered once, as a call's result is.
+      .Ternary(t) -> {
+        let pick = self.resolve_operator_operand(recv);
+        if pick.is_some() {
+          ChainResolution picked = self.materialize_operator_operand(pick.unwrap(), recv)?;
+          picked.text = format("({str})", picked.text);
+          ret .Some(picked);
+        }
+        let pick_dt = self._ternary_dtype(t)?;
+        ChainResolution r;
+        r.type_name = self.resolve_type_name(pick_dt)?;
+        str pick_text = self._render_once(recv, t.cond)?;
+        r.text = format("({str})", pick_text);
+        r.is_pointer = dtype_is_pointer(pick_dt);
+        r.dtype = .Some(pick_dt);
+        r.is_call_result = true;
+        ret .Some(r);
+      }
       .Expression(inner_e) -> {
         // A call as the receiver (`tok.unwrap().type`), with no
         // intermediate `let` binding. Resolved in two steps: the call's
@@ -12472,19 +12596,6 @@ impl Codegen {
         // An overloaded operator as the receiver (`(a + b).scale(2)`): it
         // is a call to `op_add` in all but spelling, resolved the same
         // type-first, render-once way an operator's own nested operand
-  // The type a conditional's branches share, from whichever says one.
-  _ternary_dtype(TernaryNode t) Option<DataType> {
-    let of_then = self.infer_arg_dtype(t.then_val);
-    if of_then.is_some() {
-      ret of_then;
-    }
-    let of_else = self.infer_arg_dtype(t.else_val);
-    if of_else.is_some() {
-      ret of_else;
-    }
-    ret self.infer_let_expr_type(t.then_val);
-  }
-
         // already is - left unhandled, the receiver had no type at all
         // and the method call failed outright.
         // `[]` keeps its own dedicated case just below (it maps to
@@ -12520,25 +12631,6 @@ impl Codegen {
                   if edt.is_array {
                     // A real array's own element star (if any) survives
                     // indexing unchanged; the array-ness is what decays.
-      // `(up ? a.next() : a.prev()).scale(2)`: typed by its branches and
-      // rendered once, as a call's result is.
-      .Ternary(t) -> {
-        let pick = self.resolve_operator_operand(recv);
-        if pick.is_some() {
-          ChainResolution picked = self.materialize_operator_operand(pick.unwrap(), recv)?;
-          picked.text = format("({str})", picked.text);
-          ret .Some(picked);
-        }
-        let pick_dt = self._ternary_dtype(t)?;
-        ChainResolution r;
-        r.type_name = self.resolve_type_name(pick_dt)?;
-        str pick_text = self._render_once(recv, t.cond)?;
-        r.text = format("({str})", pick_text);
-        r.is_pointer = dtype_is_pointer(pick_dt);
-        r.dtype = .Some(pick_dt);
-        r.is_call_result = true;
-        ret .Some(r);
-      }
                     elem_is_pointer = dtype_is_pointer(edt);
                     elem_dtype = .Some(_one_level_array_decay(edt));
                   } else {
@@ -20309,6 +20401,10 @@ impl Codegen {
         }
       }
       .Unary(u) -> {
+        // `find()?` is what the call's result holds.
+        if u.is_left_operanded_unary && is_propagation_op(u.op) {
+          ret self.resolve_type_name(self.infer_let_expr_type(arg)?);
+        }
         // Negating, keeping or complementing a value leaves its type alone
         // (`twice(-4)` is still a `num`), and `!` gives a flag.
         if equals(u.op, "!") {
@@ -20407,10 +20503,6 @@ impl Codegen {
             num sub_di = 0;
             for sub_di < s.dims.len {
               r.dims.push(s.dims.get(sub_di));
-        // `find()?` is what the call's result holds.
-        if u.is_left_operanded_unary && is_propagation_op(u.op) {
-          ret self.resolve_type_name(self.infer_let_expr_type(arg)?);
-        }
               sub_di = sub_di + 1;
             }
             ret .Some(r);
@@ -20499,6 +20591,10 @@ impl Codegen {
         ret .None;
       }
       .Unary(u) -> {
+        // `find()?` is what the call's result holds.
+        if u.is_left_operanded_unary && is_propagation_op(u.op) {
+          ret self.infer_let_expr_type(arg);
+        }
         // A negated, kept or complemented value has its operand's type, and
         // `!` gives a flag (see `infer_arg_type_name`).
         if equals(u.op, "!") {
@@ -20597,10 +20693,6 @@ impl Codegen {
         }
         // A plain function named as a value (`let f = near;`) is a function
         // pointer. MSVC has no `__auto_type` to work that out by itself.
-        // `find()?` is what the call's result holds.
-        if u.is_left_operanded_unary && is_propagation_op(u.op) {
-          ret self.infer_let_expr_type(arg);
-        }
         let fn_rt = self.lookup_function_rtype(name);
         let fn_params = self.lookup_function_param_types(name);
         if fn_rt.is_some() && fn_params.is_some() {
@@ -25419,7 +25511,13 @@ impl Codegen {
     // Computed before the prelude is written, so it's available by the
     // time any pass needs to know whether the program uses `fork`.
     self.uses_fork = uses_fork_in(nodes, self.test_mode, self.fuzz_mode);
-    self.c_shadow_names = collect_c_shadow_names(nodes, self.test_mode, self.fuzz_mode);
+    self.c_shadow_names = collect_c_shadow_names(
+      nodes,
+      self.test_mode,
+      self.fuzz_mode,
+      self.freestanding,
+      self.shared_lib_entry
+    );
     if self.coverage {
       collect_test_ranges(
         &nodes,
