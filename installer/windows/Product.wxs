@@ -53,6 +53,14 @@
       </Component>
     </DirectoryRef>
 
+    <!-- The licence, pictures and icon pages.ps1 makes. Without the first,
+         WiX asks people to agree to a page of placeholder text. -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.PagesDir)\license.rtf" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.PagesDir)\dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.PagesDir)\banner.bmp" />
+    <Icon Id="fun.ico" SourceFile="$(var.PagesDir)\fun.ico" />
+    <Property Id="ARPPRODUCTICON" Value="fun.ico" />
+
     <UIRef Id="WixUI_Minimal" />
     <UIRef Id="WixUI_ErrorProgressText" />
 
