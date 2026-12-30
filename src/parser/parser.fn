@@ -979,6 +979,59 @@ impl ParseState {
     ret .None;
   }
 
+  // The `[N]` and `[]` after a function type's parameter, sized by a whole
+  // number or a constant's name.
+  _parse_param_type_brackets(DataType* dt) Option<ParseErrorKind> {
+    Vec<Node*> brackets;
+    brackets.init(0);
+    for self.next_token_is_operator("[") {
+      let open = self.token_next().unwrap();
+      dt.is_array = true;
+      dt.flags.is_array = true;
+      dt.array_depth = dt.array_depth + 1;
+      if self.next_token_is_symbol(']') {
+        self.token_next();
+        continue;
+      }
+      let size = self.token_next();
+      Node* sized = malloc(sizeof(Node));
+      *sized = node_new(.Blank);
+      flag known = false;
+      if size.is_some() {
+        fit size.unwrap().data {
+          .Num(n) -> {
+            sized.kind = .Number(.Num(n));
+            known = true;
+          }
+          .Sval(s) -> {
+            if size.unwrap().type == .Identifier {
+              sized.kind = .Identifier(s);
+              known = true;
+            }
+          }
+          _ -> {}
+        }
+      }
+      if !known {
+        self.err("an array's size in a function type is a whole number or a constant");
+        ret .Some(.InvalidExpression);
+      }
+      sized.pos = size.unwrap().pos;
+      sized.has_pos = true;
+      let cerr = self.expect_sym(']');
+      if cerr.is_some() {
+        ret cerr;
+      }
+      Node* bracket = malloc(sizeof(Node));
+      *bracket = node_new(.Bracket(sized));
+      bracket.pos = open.pos;
+      bracket.has_pos = true;
+      brackets.push(bracket);
+    }
+    dt.array_brackets = brackets;
+    ret .None;
+  }
+
   // Parses a function type, `fun(T1, T2) R`, or with `is_closure` a
   // closure type, `closure(T1, T2) R`. Both keep the parameter types and
   // return type in a `FnTypeSig`; a closure's goes in `closure_sig`, since
@@ -1000,6 +1053,10 @@ impl ParseState {
       let perr = self.parse_datatype(pdt);
       if perr.is_some() {
         ret perr;
+      }
+      let aerr = self._parse_param_type_brackets(pdt);
+      if aerr.is_some() {
+        ret aerr;
       }
       params.push(pdt);
       if !self.next_token_is_operator(",") {
@@ -1224,9 +1281,13 @@ impl ParseState {
       }
     }
 
-    let gerr = self.parse_generic_type_args(dt);
-    if gerr.is_some() {
-      ret gerr;
+    // `x as num < y` compares: a builtin type takes no type arguments.
+    if !self.in_conversion_type ||
+      (dt_token.type == .Identifier && self._type_args_follow()) {
+      let gerr = self.parse_generic_type_args(dt);
+      if gerr.is_some() {
+        ret gerr;
+      }
     }
 
     let ptr_depth = self.parse_get_pointer_depth();
@@ -1426,6 +1487,45 @@ impl ParseState {
         ret saw_any;
       }
       ret false;
+    }
+  }
+
+  // True when the `<` ahead, if there is one, opens type arguments rather
+  // than comparing: only what types are written with stands before the `>`
+  // that closes it.
+  _type_args_follow() flag {
+    num depth = 0;
+    num off = 0;
+    for true {
+      let tok_opt = self.token_peek_n(off);
+      if tok_opt.is_none() {
+        ret false;
+      }
+      let t = tok_opt.unwrap();
+      off = off + 1;
+      if token_is_operator(t, "<") {
+        depth = depth + 1;
+      } elif token_is_operator(t, ">") {
+        depth = depth - 1;
+      } elif token_is_operator(t, ">>") {
+        depth = depth - 2;
+      } elif t.type == .Keyword {
+        fit t.data {
+          .Sval(s) -> {
+            if !keyword_starts_type(s) {
+              ret false;
+            }
+          }
+          _ -> { ret false; }
+        }
+      } elif t.type != .Identifier && !token_is_operator(t, ",") &&
+        !token_is_operator(t, "*") && !token_is_operator(t, ".") &&
+        !token_is_operator(t, "(") && !token_is_symbol(t, ')') {
+        ret false;
+      }
+      if depth <= 0 {
+        ret off > 1;
+      }
     }
   }
 
@@ -5320,6 +5420,16 @@ impl Parser {
         ret dcerr;
       }
     } else {
+      if self.state.next_token_is_operator("::") {
+        self.state.err(
+          format(
+            "'::' goes with an index: write 'for i, {str} ::', or 'for {str} :' without one",
+            item_name,
+            item_name
+          )
+        );
+        ret .Some(.InvalidToken);
+      }
       let cerr = self.state.expect_op(":");
       if cerr.is_some() {
         ret cerr;
@@ -5657,7 +5767,8 @@ impl Parser {
         if nt.type == .Identifier {
           fit self.state.token_peek_n(1) {
             .Some(after) -> {
-              is_legacy = token_is_operator(after, ",") || token_is_operator(after, ":");
+              is_legacy = token_is_operator(after, ",") || token_is_operator(after, ":") ||
+                token_is_operator(after, "::");
             }
             .None -> {}
           }
@@ -14292,6 +14403,24 @@ test "a keyword where a method, a shape's method or an enum's variant is named s
     str wanted = format("'{str}' is a reserved word", words[i]);
     assert contains(st.error_message, wanted), st.error_message;
   }
+}
+
+test "a loop written with '::' and no index says how to write it" {
+  ParseState st = _state_from("fun f() { for x :: 0..3 { } }");
+  st.emit_stderr = false;
+  Parser p = parser_new(&st);
+  assert p.parse_function(false, false).is_some(), "expected an error for '::' without an index";
+  assert contains(st.error_message, "write 'for i, x ::', or 'for x :'"), st.error_message;
+}
+
+test "an array's size in a function type is a whole number or a constant" {
+  ParseState st = _state_from("fun f(fun(num[2 + 1]) num g) { }");
+  st.emit_stderr = false;
+  Parser p = parser_new(&st);
+  assert p.parse_function(false, false).is_some(), "expected an error for a size that's worked out";
+  ParseState named = _state_from("fun f(fun(num[N], num[][4]) num g) { }");
+  Parser q = parser_new(&named);
+  assert q.parse_function(false, false).is_none(), "expected each kind of size read";
 }
 
 test "parse_function rejects a function named after a C reserved word" {

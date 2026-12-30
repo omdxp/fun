@@ -40,7 +40,7 @@ function Is-RunnableFile([string]$path) {
   if ($path -like '*\examples\stdlib\net_http_server.fn') {
     return $false
   }
-  return ((Get-Content -LiteralPath $path -Raw) -match '(?m)^\s*fun\s+main\s*\(')
+  return ((Get-Content -LiteralPath $path -Raw) -match '(?m)^\s*(async\s+)?fun\s+main\s*\(')
 }
 
 function Is-ExpectedFail([string]$relPath) {
@@ -195,6 +195,7 @@ try {
   # Minimal output assertions (only where we have stable strings).
   $expected = @{
     'examples\test.fn'                            = @('The factorial of')
+    'examples\advanced\array_functions.fn'        = @('7', '4', '9', '8 right', '6.5')
     'examples\advanced\array_copies.fn'           = @('0.5 0.5 0.25', '0.5 0.25 5')
     'examples\embed\main.fn'                      = @('Hello from a file', '6 bytes, adding up to 510')
     'examples\advanced\operator_operands.fn'      = @('picked 20', 'lane 3')

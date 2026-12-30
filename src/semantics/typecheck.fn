@@ -2346,16 +2346,16 @@ fun _is_type_param(FunctionNode f, str name) flag {
 }
 
 // What argument `at`'s type `supplied` says its type param stands for:
-// itself, or with the pointers the parameter wraps the param in taken
-// off (`T* items` given a `num*` or a `num[]` stands for `num`).
+// itself, or with the pointers and arrays the parameter wraps the param in
+// taken off (`T* items` and `T[2] items` given a `num*` or a `num[]` stand
+// for `num`).
 fun _through_param_pointers(FnSig* sig, num at, CheckedType supplied) CheckedType {
   if at >= sig.arg_param_pointers.len {
     ret supplied;
   }
   num pointers = sig.arg_param_pointers.get(at);
-  // An array passed for the outermost pointer decays to its element.
-  if pointers > 0 && supplied.pointer_depth < pointers && supplied.is_array &&
-    supplied.array_depth > 0 {
+  // An array passed for the outermost of them is taken as its elements.
+  for pointers > 0 && supplied.is_array && supplied.array_depth > 0 {
     supplied.array_depth = supplied.array_depth - 1;
     supplied.is_array = supplied.array_depth > 0;
     supplied.array_sizes.clear();
@@ -2483,7 +2483,7 @@ fun _signature_of(FunctionNode f) FnSig {
         num pointers = 0;
         if _is_type_param(f, declared.name) {
           written = declared.name;
-          pointers = declared.pointer_depth;
+          pointers = declared.pointer_depth + declared.array_depth;
         }
         sig.arg_params.push(written);
         sig.arg_param_pointers.push(pointers);

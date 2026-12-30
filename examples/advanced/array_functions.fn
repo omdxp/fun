@@ -1,0 +1,55 @@
+// Arrays handed to functions held as values, generic over their elements, and
+// awaited, each as the type its parameter says.
+
+use std.io;
+use std.vec;
+
+const num SIDES = 3;
+
+fun sum(f32[SIDES] v) f32 {
+  ret v[0] + v[1] + v[2];
+}
+
+fun widest(f32[3] v) f32 {
+  f32 most = v[0];
+  for x : v {
+    most = x > most ? x : most;
+  }
+  ret most;
+}
+
+// A function type's parameter is an array of a number's or a constant's size.
+fun measured(fun(f32[SIDES]) f32 how, f32[SIDES] v) f32 {
+  ret how(v);
+}
+
+fun corner(num[2][2] m, fun(num[2][2]) num pick) num {
+  ret pick(m);
+}
+
+fun last_of(num[2][2] m) num {
+  ret m[1][1];
+}
+
+// `T` is what the array holds.
+fun second<T>(T[2] pair) T {
+  ret pair[1];
+}
+
+async fun slowly(f32[SIDES] v, f32 plus = 0.5) f32 {
+  ret sum(v) + plus;
+}
+
+async fun main() {
+  Vec<fun(f32[SIDES]) f32> ways;
+  ways.init(2);
+  defer ways.free();
+  ways.push(sum);
+  ways.push(widest);
+  for way : ways {
+    println_fmt("{f32}", measured(way, [1, 4, 2]));
+  }
+  println_fmt("{num}", corner([[1, 2], [3, 9]], last_of));
+  println_fmt("{num} {str}", second([7, 8]), second(["left", "right"]));
+  println_fmt("{f32}", await slowly([1, 2, 3]));
+}

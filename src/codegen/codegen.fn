@@ -2255,6 +2255,37 @@ impl Codegen {
     ret len(dt.type_str) == 1 && is_upper(dt.type_str[0]);
   }
 
+  // Marks a parameter's arrays in a function type's mangled name: how many
+  // dimensions, and the size of every one but the first, which is all its C
+  // type says of them.
+  _append_param_arrays(StringBuilder* name, DataType* p) {
+    if !p.is_array {
+      ret;
+    }
+    name.append("_arr");
+    for i, bracket :: p.array_brackets {
+      if i == 0 {
+        continue;
+      }
+      name.append("_");
+      fit bracket.kind {
+        .Bracket(size) -> {
+          fit size.kind {
+            .Number(data) -> {
+              fit data {
+                .Num(n) -> { name.append(format_num(n)); }
+                _       -> {}
+              }
+            }
+            .Identifier(named) -> { name.append(named); }
+            _                  -> {}
+          }
+        }
+        _ -> {}
+      }
+    }
+  }
+
   // Synthesizes (and, on first use, emits) the C function-pointer typedef
   // backing a bare function type used as a generic argument, mangled
   // `__Fn__<ret>[_ptrN]__<param1>[_ptrN]...`, or for a closure type
@@ -2311,6 +2342,7 @@ impl Codegen {
         name_sb.append("_ptr");
         name_sb.append(format_num(p_pdepth));
       }
+      self._append_param_arrays(&name_sb, p);
     }
     str mangled_name = name_sb.build();
 
@@ -2355,8 +2387,7 @@ impl Codegen {
         self.state.write(", ");
       }
       first = false;
-      let pt = self.write_type(*p2);
-      if pt.is_none() {
+      if self.write_param_type(*p2, "").is_some() {
         self.state = saved_state;
         ret .None;
       }
@@ -3282,6 +3313,7 @@ impl Codegen {
       }
     }
     self.hoist_insert_pos = qvt_hoist;
+    num q_enums_len = self.state.out.len();
 
     // Forward-declared ahead of the vtable struct, same as `emit_shape_
     // vtable_machinery`'s own identical line: a method can return the
@@ -3344,10 +3376,16 @@ impl Codegen {
     self.type_subst_param_names = prev_params;
     self.type_subst_arg_type_strs = prev_arg_names;
     self.type_subst_arg_is_pointer = prev_arg_ptrs;
+    str q_text = qvt_scratch.out.build();
     if q_write_err {
+      // The vtable is written again once what it names can be. Its enums
+      // already count as written, so they're kept.
+      if q_enums_len > 0 {
+        self.emit_hoisted(substr(q_text, 0, q_enums_len));
+      }
       ret .None;
     }
-    self.emit_hoisted(qvt_scratch.out.build());
+    self.emit_hoisted(q_text);
     self.shape_names.push(q_mangled);
     ret .Some(q_mangled);
   }
@@ -3390,9 +3428,9 @@ impl Codegen {
               self.state.write(", ");
             }
             rfirst = false;
-            let rpt = self.write_type(*rp);
-            if rpt.is_none() {
-              ret .Some(.UnsupportedNode);
+            let rperr = self.write_param_type(*rp, "");
+            if rperr.is_some() {
+              ret rperr;
             }
           }
           self.state.write(");\n");
@@ -3524,7 +3562,7 @@ impl Codegen {
           ret .Some(.InvalidNode);
         }
         self.state.write("static ");
-        let rt = self.write_type(*f.rtype);
+        let rt = self._write_return_type(*f.rtype);
         if rt.is_none() {
           ret .Some(.UnsupportedNode);
         }
@@ -3536,16 +3574,13 @@ impl Codegen {
           for arg : f.args {
             fit arg.kind {
               .Variable(v) -> {
-                if v.var_type.has_fn_sig {
-                  ret .Some(.UnsupportedNode);
-                }
                 if !first {
                   self.state.write(", ");
                 }
                 first = false;
-                let wt = self.write_type(*v.var_type);
-                if wt.is_none() {
-                  ret .Some(.UnsupportedNode);
+                let werr = self.write_param_type(*v.var_type, "");
+                if werr.is_some() {
+                  ret werr;
                 }
               }
               _ -> {}
@@ -8821,13 +8856,14 @@ impl Codegen {
         args.init(0);
         defer args.free();
         self.flatten_call_args(e.right, &args);
-        num i = 0;
-        for arg : args {
+        Vec<DataType*> params = callee_dt.unwrap().fn_sig.params;
+        for i, arg :: args {
           if i > 0 {
             self.state.write(", ");
           }
-          i = i + 1;
-          let aerr = self.emit_expr(*arg);
+          let aerr = i < params.len ? self.emit_expr_as(arg, *params.get(i)) : self.emit_expr(
+            *arg
+          );
           if aerr.is_some() {
             ret aerr;
           }
@@ -9781,6 +9817,16 @@ impl Codegen {
       self.ensure_plain_function_prototype_emitted(callee_name);
     }
     self.state.write(self.emit_callee_name(callee_name, callee_is_alias_qualified));
+    ret self._emit_call_args(template_callee_name, args, generic_inst);
+  }
+
+  // Emits `(args...)` for a call to the function written as `callee`, each
+  // as the parameter it's passed for, those left out as their defaults.
+  _emit_call_args(
+    str                           callee,
+    Vec<Node*>                    args,
+    Option<GenericCallResolution> generic_inst
+  ) Option<CodegenErrorKind> {
     self.state.write("(");
 
     flag first = true;
@@ -9804,7 +9850,7 @@ impl Codegen {
         }
       }
       if ptype.is_none() {
-        let plain_ptype = self.lookup_function_param_type(template_callee_name, arg_idx);
+        let plain_ptype = self.lookup_function_param_type(callee, arg_idx);
         if plain_ptype.is_some() {
           ptype = .Some(*plain_ptype.unwrap());
         }
@@ -9812,7 +9858,7 @@ impl Codegen {
       // A local function value (`fun(Src) num g = plain;`) declares its own
       // parameter types.
       if ptype.is_none() {
-        let local_fn_dt = self.lookup_local_dtype(template_callee_name);
+        let local_fn_dt = self.lookup_local_dtype(callee);
         if local_fn_dt.is_some() && local_fn_dt.unwrap().has_fn_sig &&
           arg_idx < local_fn_dt.unwrap().fn_sig.params.len {
           ptype = .Some(*local_fn_dt.unwrap().fn_sig.params.get(arg_idx));
@@ -9835,9 +9881,9 @@ impl Codegen {
     // default value expression filled in here. A generic call is looked
     // up under the name it was written as, since what the instantiation
     // is called says nothing about the defaults the template declared.
-    let defaults = self.lookup_function_default_values(template_callee_name);
+    let defaults = self.lookup_function_default_values(callee);
     if defaults.is_some() {
-      let dparam_types = self.lookup_function_param_types(template_callee_name);
+      let dparam_types = self.lookup_function_param_types(callee);
       let derr = self.emit_default_trailing_args(
         defaults.unwrap(),
         dparam_types,
@@ -9848,7 +9894,7 @@ impl Codegen {
         ret derr;
       }
     } else {
-      let generic_defaults = self.lookup_generic_default_values(template_callee_name);
+      let generic_defaults = self.lookup_generic_default_values(callee);
       if generic_defaults.is_some() {
         let gderr = self.emit_default_trailing_args(
           generic_defaults.unwrap(),
@@ -11471,11 +11517,18 @@ impl Codegen {
       self.state.write(recv_r.text);
     }
 
+    ret self._emit_method_args(recv_r.type_name, method_name, args);
+  }
+
+  // Emits what follows the receiver in a call to `owner`'s `method`, each
+  // argument as the parameter it's passed for, those left out as their
+  // defaults, and closes the call.
+  _emit_method_args(str owner, str method, Vec<Node*> args) Option<CodegenErrorKind> {
     num arg_idx = 0;
     for arg : args {
       self.state.write(", ");
       // Emitted as the method's parameter type, as a plain call's is.
-      let ptype = self.lookup_impl_method_param_type(recv_r.type_name, method_name, arg_idx);
+      let ptype = self.lookup_impl_method_param_type(owner, method, arg_idx);
       let aerr = ptype.is_some() ? self.emit_expr_as(arg, *ptype.unwrap()) : self.emit_expr(*arg);
       if aerr.is_some() {
         ret aerr;
@@ -11485,11 +11538,11 @@ impl Codegen {
     // The same trailing-default fill-in `emit_call` does for a plain
     // function, keyed by (owner type, bare method name) instead.
     let method_defaults = self.lookup_impl_method_default_values(
-      recv_r.type_name,
-      method_name
+      owner,
+      method
     );
     if method_defaults.is_some() {
-      let mdparam_types = self.lookup_impl_method_param_types(recv_r.type_name, method_name);
+      let mdparam_types = self.lookup_impl_method_param_types(owner, method);
       // A method call has already written its receiver, so a default
       // never starts the list.
       let mderr = self.emit_default_trailing_args(
@@ -11671,6 +11724,25 @@ impl Codegen {
     ret .None;
   }
 
+  // Emits a call to the plain function `name` under `prefix`.
+  _emit_prefixed_call(str name, Node* args_node, str prefix) Option<CodegenErrorKind> {
+    Vec<Node*> args;
+    args.init(0);
+    defer args.free();
+    self.flatten_call_args(args_node, &args);
+    // A generic callee (`async fun id<T>(T x) T`) needs its mangled
+    // instantiation, not the bare template name: the thunk this prefix
+    // builds only exists under `__fun_async_call_<mangled name>`, emitted
+    // as a side effect of `emit_function_named` on the specialized body
+    // `maybe_instantiate_generic_function` produces here.
+    Vec<DataType*> no_explicit;
+    no_explicit.init(0);
+    let generic_inst = self.maybe_instantiate_generic_function(name, args, no_explicit);
+    self.state.write(prefix);
+    self.state.write(generic_inst.is_some() ? generic_inst.unwrap().mangled_name : name);
+    ret self._emit_call_args(name, args, generic_inst);
+  }
+
   // Shared lowering for `await` and `fork` over `f(args...)` or
   // `recv.method(args...)`: both rewrite the call to `<prefix><mangled
   // callee name>(args...)`, with the receiver and self-arg handling an
@@ -11683,55 +11755,28 @@ impl Codegen {
           ret .Some(.UnsupportedNode);
         }
         fit e.left.kind {
-          .Identifier(name) -> {
-            Vec<Node*> args;
-            args.init(0);
-            defer args.free();
-            self.flatten_call_args(e.right, &args);
-            // A generic callee (`async fun id<T>(T x) T`) needs its
-            // mangled instantiation, not the bare template name: the
-            // thunk this prefix builds only exists under
-            // `__fun_async_call_<mangled name>`, emitted as a side
-            // effect of `emit_function_named` on the specialized body
-            // `maybe_instantiate_generic_function` produces here.
-            str callee_name = name;
-            Vec<DataType*> no_explicit_gargs_a;
-            no_explicit_gargs_a.init(0);
-            let generic_inst = self.maybe_instantiate_generic_function(
-              name,
-              args,
-              no_explicit_gargs_a
-            );
-            if generic_inst.is_some() {
-              callee_name = generic_inst.unwrap().mangled_name;
-            }
-            self.state.write(prefix);
-            self.state.write(callee_name);
-            self.state.write("(");
-            flag first = true;
-            for arg : args {
-              if !first {
-                self.state.write(", ");
-              }
-              first = false;
-              let aerr = self.emit_expr(*arg);
-              if aerr.is_some() {
-                ret aerr;
-              }
-            }
-            self.state.write(")");
-            ret .None;
-          }
+          .Identifier(name) -> { ret self._emit_prefixed_call(name, e.right, prefix); }
           .Expression(recv_e) -> {
             if !equals(recv_e.op, ".") || !recv_e.has_left || !recv_e.has_right {
               ret .Some(.UnsupportedNode);
             }
-            let recv_r = self.resolve_field_chain(recv_e.left)?!(.UnsupportedNode);
             str method_name = "";
             fit recv_e.right.kind {
               .Identifier(mname) -> { method_name = mname; }
               _                  -> { ret .Some(.UnsupportedNode); }
             }
+            // `alias.func(args)`, a function of another file's.
+            fit recv_e.left.kind {
+              .Identifier(alias) -> {
+                if self.import_aliases.contains(alias) &&
+                  self.lookup_local_type_name(alias).is_none() {
+                  str named = self.lookup_alias_rename(alias, method_name).unwrap_or(method_name);
+                  ret self._emit_prefixed_call(named, e.right, prefix);
+                }
+              }
+              _ -> {}
+            }
+            let recv_r = self.resolve_field_chain(recv_e.left)?!(.UnsupportedNode);
             // A generic impl method's first call site for this
             // instantiation; see `emit_method_call`.
             let emit_err = self.ensure_generic_impl_method_emitted(
@@ -11762,15 +11807,7 @@ impl Codegen {
             margs.init(0);
             defer margs.free();
             self.flatten_call_args(e.right, &margs);
-            for marg : margs {
-              self.state.write(", ");
-              let maerr = self.emit_expr(*marg);
-              if maerr.is_some() {
-                ret maerr;
-              }
-            }
-            self.state.write(")");
-            ret .None;
+            ret self._emit_method_args(recv_r.type_name, method_name, margs);
           }
           _ -> { ret .Some(.UnsupportedNode); }
         }
@@ -16567,8 +16604,7 @@ impl Codegen {
       }
       .Unary(u) -> {
         // An `await`-wrapped call subject (`fit await self.foo(...)`).
-        // Resolves the callee's return type with the same lookups the
-        // plain `()`-call case below uses, then hoists an `__auto_type
+        // Resolves the callee's return type, then hoists an `__auto_type
         // __fit_subj` temp holding the lowered await call.
         if equals(u.op, "await") {
           ExprNode await_call = expr_node_new();
@@ -16579,31 +16615,8 @@ impl Codegen {
           if !equals(await_call.op, "()") || !await_call.has_left || !await_call.has_right {
             ret .Some(.UnsupportedNode);
           }
-          Option<DataType*> await_rtype = .None;
-          fit await_call.left.kind {
-            .Identifier(fn_name) -> { await_rtype = self.lookup_function_rtype(fn_name); }
-            .Expression(recv_e2) -> {
-              if equals(recv_e2.op, ".") && recv_e2.has_left && recv_e2.has_right {
-                let recv_chain2 = self.resolve_field_chain(recv_e2.left);
-                if recv_chain2.is_some() {
-                  str method_name2 = "";
-                  fit recv_e2.right.kind {
-                    .Identifier(n2) -> { method_name2 = n2; }
-                    _               -> {}
-                  }
-                  if !equals(method_name2, "") {
-                    await_rtype = self.lookup_impl_method_rtype(
-                      recv_chain2.unwrap().type_name,
-                      method_name2
-                    );
-                  }
-                }
-              }
-            }
-            _ -> {}
-          }
           let resolved_await_rtype = self.resolve_type_name(
-            *(await_rtype?!(.UnsupportedNode))
+            self._resolve_call_rtype(await_call)?!(.UnsupportedNode)
           );
           if resolved_await_rtype.is_none() {
             ret .Some(.UnsupportedNode);
@@ -17736,6 +17749,16 @@ impl Codegen {
     }
   }
 
+  // Writes `dt` as C declares a function's return of it, an array as a
+  // pointer to its first element.
+  _write_return_type(DataType dt) Option<str> {
+    let written = self.write_type(dt)?;
+    if dtype_is_array_as_pointer(dt) {
+      self.state.write("*");
+    }
+    ret .Some(written);
+  }
+
   // Writes `dt` as C declares a parameter of it, called `name` unless
   // that's "". An array arrives as a pointer to its first element, or to
   // its first row where it has several dimensions.
@@ -17967,7 +17990,7 @@ impl Codegen {
         // 0. Forward-declare `emit_name`: the entry trampoline and the
         // call helper's sync-fallback path both call it directly, but its
         // definition is emitted after this helper set returns.
-        let fwt = self.write_type(*f.rtype);
+        let fwt = self._write_return_type(*f.rtype);
         if fwt.is_none() {
           ret .Some(.UnsupportedNode);
         }
@@ -17979,9 +18002,9 @@ impl Codegen {
           if fi > 0 {
             self.state.write(", ");
           }
-          let fpt = self.write_type(*arg_dtypes.get(fi));
-          if fpt.is_none() {
-            ret .Some(.UnsupportedNode);
+          let fperr = self.write_param_type(*arg_dtypes.get(fi), "");
+          if fperr.is_some() {
+            ret fperr;
           }
           fi = fi + 1;
         }
@@ -18006,7 +18029,7 @@ impl Codegen {
           StringBuilder fb = string_builder_init(16);
           fb.append("__arg");
           fb.append(format_num(ai));
-          let awt = self.write_named_type(*arg_dtypes.get(ai), fb.build());
+          let awt = self.write_param_type(*arg_dtypes.get(ai), fb.build());
           if awt.is_some() {
             ret awt;
           }
@@ -18015,7 +18038,7 @@ impl Codegen {
         }
         if !is_void {
           self.state.write("  ");
-          let rwt = self.write_type(*f.rtype);
+          let rwt = self._write_return_type(*f.rtype);
           if rwt.is_none() {
             ret .Some(.UnsupportedNode);
           }
@@ -18066,7 +18089,7 @@ impl Codegen {
 
         // 4. Await helper: join, extract the result, free the payload.
         self.state.write("static ");
-        let awt2 = self.write_type(*f.rtype);
+        let awt2 = self._write_return_type(*f.rtype);
         if awt2.is_none() {
           ret .Some(.UnsupportedNode);
         }
@@ -18080,7 +18103,7 @@ impl Codegen {
           self.state.write_line_pinned("  free(__payload);\n", node.pos);
         } else {
           self.state.write("  ");
-          let rwt2 = self.write_type(*f.rtype);
+          let rwt2 = self._write_return_type(*f.rtype);
           if rwt2.is_none() {
             ret .Some(.UnsupportedNode);
           }
@@ -18093,7 +18116,7 @@ impl Codegen {
         // 5. Call helper: what `await expr` lowers to. Degrades to a
         // direct synchronous call on malloc or spawn failure.
         self.state.write("static ");
-        let cwt = self.write_type(*f.rtype);
+        let cwt = self._write_return_type(*f.rtype);
         if cwt.is_none() {
           ret .Some(.UnsupportedNode);
         }
@@ -18105,12 +18128,10 @@ impl Codegen {
           if ai > 0 {
             self.state.write(", ");
           }
-          let pwt = self.write_type(*arg_dtypes.get(ai));
-          if pwt.is_none() {
-            ret .Some(.UnsupportedNode);
+          let perr = self.write_param_type(*arg_dtypes.get(ai), arg_names.get(ai));
+          if perr.is_some() {
+            ret perr;
           }
-          self.state.write(" ");
-          self.state.write(arg_names.get(ai));
           ai = ai + 1;
         }
         if arg_names.len == 0 {
@@ -18223,12 +18244,10 @@ impl Codegen {
             if ai > 0 {
               self.state.write(", ");
             }
-            let fpt = self.write_type(*arg_dtypes.get(ai));
-            if fpt.is_none() {
-              ret .Some(.UnsupportedNode);
+            let perr = self.write_param_type(*arg_dtypes.get(ai), arg_names.get(ai));
+            if perr.is_some() {
+              ret perr;
             }
-            self.state.write(" ");
-            self.state.write(arg_names.get(ai));
             ai = ai + 1;
           }
           if arg_names.len == 0 {
@@ -18347,6 +18366,11 @@ impl Codegen {
         // defers must never bleed into this one.
         self.defer_stack.init(0);
         self.defer_scope_starts.init(0);
+        // What's written of these returns below is thrown away, and with it
+        // any definition naming one brings: it's brought here first.
+        if f.has_rtype && (equals(f.name, "main") || f.rtype.has_fn_sig) {
+          _ = self.resolve_type_name(*f.rtype);
+        }
         // Anchor the function declaration itself to its Fun source position.
         // Without this, cl.exe debug info attributes the signature to whatever line
         // the C preprocessor auto-incremented to from the previous #line,
@@ -18363,8 +18387,7 @@ impl Codegen {
         // text must never reach the output, the signature being forced to
         // `int` below, so it is captured into a throwaway scratch buffer
         // and discarded once `rt` is in hand. `hoist_insert_pos` is
-        // suspended for the swap, so a nested hoisted emission splices
-        // into the real buffer.
+        // suspended for the swap.
         flag is_main = equals(f.name, "main");
         // A function returning a function pointer (`fun name() fun(T)
         // R`) writes a nested C declarator, `R (*name(args))(T)`, built
@@ -18504,9 +18527,9 @@ impl Codegen {
               self.state.write(", ");
             }
             rpfirst = false;
-            let rpt = self.write_type(*rp);
-            if rpt.is_none() {
-              ret .Some(.UnsupportedNode);
+            let rperr = self.write_param_type(*rp, "");
+            if rperr.is_some() {
+              ret rperr;
             }
           }
         }
@@ -20412,8 +20435,9 @@ impl Codegen {
         }
       }
       .Unary(u) -> {
-        // `find()?` is what the call's result holds.
-        if u.is_left_operanded_unary && is_propagation_op(u.op) {
+        // `find()?` is what the call's result holds, `await f()` what `f`
+        // returns.
+        if (u.is_left_operanded_unary && is_propagation_op(u.op)) || equals(u.op, "await") {
           ret self.resolve_type_name(self.infer_let_expr_type(arg)?);
         }
         // Negating, keeping or complementing a value leaves its type alone
@@ -20595,8 +20619,9 @@ impl Codegen {
         ret .None;
       }
       .Unary(u) -> {
-        // `find()?` is what the call's result holds.
-        if u.is_left_operanded_unary && is_propagation_op(u.op) {
+        // `find()?` is what the call's result holds, `await f()` what `f`
+        // returns.
+        if (u.is_left_operanded_unary && is_propagation_op(u.op)) || equals(u.op, "await") {
           ret self.infer_let_expr_type(arg);
         }
         // A negated, kept or complemented value has its operand's type, and
@@ -21439,6 +21464,16 @@ impl Codegen {
                           _ -> {}
                         }
                       }
+                      // An array literal for `T[N]`, `T[]` or `T*` is of its
+                      // elements' type.
+                      Option<ArrayLiteralElemInfo> literal_elem = .None;
+                      if inferred.is_none() &&
+                        (v.var_type.is_array || dtype_is_pointer(*v.var_type)) {
+                        literal_elem = self.infer_array_literal_elem_type_and_depth(arg_node);
+                        if literal_elem.is_some() {
+                          inferred = .Some(literal_elem.unwrap().type_name);
+                        }
+                      }
                       // Several arguments may bind the same param
                       // (`min(1, x)`): a typed one beats a literal, and
                       // among the same kind the wider number wins, as C's
@@ -21471,6 +21506,12 @@ impl Codegen {
                             found_is_pointer = dtype_is_pointer(pointee);
                             found_dtype = .Some(pointee);
                           }
+                        }
+                        if literal_elem.is_some() {
+                          DataType elem_dt = dtype_new();
+                          elem_dt.type_str = inferred.unwrap();
+                          found_is_pointer = false;
+                          found_dtype = .Some(elem_dt);
                         }
                         found = true;
                       }
