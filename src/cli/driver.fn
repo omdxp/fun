@@ -986,7 +986,7 @@ fun _push_c_inputs(Vec<str>* argv_args, str c_path, Vec<str>* objects) {
 // The flag that puts the objects MSVC leaves behind in the folder of the
 // generated C, `c_path`, rather than the one the build runs in. Its slash
 // is a forward one, since a backslash would escape a closing quote.
-fun _msvc_objects_flag(str c_path) str {
+fun msvc_objects_flag(str c_path) str {
   str dir = dirname(c_path);
   // A bare file name has no folder of its own to give.
   if equals(dir, "") || equals(dir, c_path) {
@@ -1027,7 +1027,7 @@ fun _append_compile_args(
       argv_args.push("/LD");
     }
     argv_args.push(format("/Fe:{str}", exe_path));
-    argv_args.push(_msvc_objects_flag(c_path));
+    argv_args.push(msvc_objects_flag(c_path));
     // Windows defaults to a 1 MB stack reserve, which this compiler's own
     // recursive-descent parser and codegen can exhaust while self-compiling
     // its own large, deeply-nested source - not just under `fun test`'s
@@ -1536,7 +1536,7 @@ fun _compile_with_msvc_bat(
       _quoted_args(&bat_sources),
       debug_flag,
       exe_path,
-      _msvc_objects_flag(c_path),
+      msvc_objects_flag(c_path),
       stack_flag,
       _quoted_args(&bat_link)
     )
@@ -2282,7 +2282,7 @@ pub fun executable_path(str path) str {
 // Runs `exe_path` with `args`, inheriting this process's streams, and
 // returns its exit code.
 pub fun run_exe(str exe_path, Vec<str>* args) num {
-  Vec<str> argv_args = _exe_command(exe_path, args);
+  Vec<str> argv_args = exe_command(exe_path, args);
   defer argv_args.free();
   str[] argv = argv_from(&argv_args);
   let code = spawn_inherited(argv);
@@ -2291,7 +2291,7 @@ pub fun run_exe(str exe_path, Vec<str>* args) num {
 }
 
 // The command that runs `exe_path` with `args`.
-fun _exe_command(str exe_path, Vec<str>* args) Vec<str> {
+fun exe_command(str exe_path, Vec<str>* args) Vec<str> {
   Vec<str> argv_args;
   argv_args.init(0);
   // Emscripten's own output (see `exe_suffix`) is a `.js` glue file, not
@@ -4050,6 +4050,24 @@ pub fun apply_manifest_coverage(CoverOptions* cover) {
   }
 }
 
+// The working directory, with forward slashes, found once: the shell's
+// `PWD` isn't set by every shell (not by `cmd.exe` or PowerShell) and goes
+// stale when one that doesn't update it changes directory.
+Once working_dir_found;
+str working_dir_path;
+
+// The directory paths in reports and failures are shown relative to, empty
+// when it can't be found, leaving paths as they came.
+pub fun working_dir() str {
+  if working_dir_found.begin() {
+    str found = current_dir();
+    working_dir_path = replace_char(found, '\\', '/');
+    free(found);
+    working_dir_found.finish();
+  }
+  ret working_dir_path;
+}
+
 // Where the test binary built for `input` writes its raw counts. Absolute
 // when the working directory is known, so a test that changes directory
 // cannot send them somewhere else.
@@ -4160,12 +4178,12 @@ fun _cover_finish(CoverReport* full, CoverOptions* cover) num {
 
 // Runs `input`'s test program `exe` under the live view, which is open:
 // what failed and why stays on screen. Returns its exit code.
-fun _run_tests_live(str input, str exe, Vec<str>* args) num {
-  live_count(args.len > 0 ? 1 : _count_top_level_blocks(input, "test"));
-  _TestOutput output = _test_output_new();
+fun run_tests_live(str input, str exe, Vec<str>* args) num {
+  live_count(args.len > 0 ? 1 : count_top_level_blocks(input, "test"));
+  TestOutput output = test_output_new();
   defer output.free();
-  _TestOutput* reading = &output;
-  Vec<str> command = _exe_command(exe, args);
+  TestOutput* reading = &output;
+  Vec<str> command = exe_command(exe, args);
   defer command.free();
   str[] argv = argv_from(&command);
   let ran = run_lines(argv, fun(str line) {
@@ -4182,8 +4200,8 @@ fun _run_tests_live(str input, str exe, Vec<str>* args) num {
   }
   live_close(
     result_line(
-      _shown_path(input),
-      _run_summary(output.passed, output.failed, code),
+      shown_path(input),
+      run_summary(output.passed, output.failed, code),
       live_ms(),
       code != 0,
       0
@@ -4291,7 +4309,7 @@ pub fun run_tests(
     ret 1;
   }
 
-  let code = live ? _run_tests_live(input, exe, args) : run_exe(exe, args);
+  let code = live ? run_tests_live(input, exe, args) : run_exe(exe, args);
   remove_file(exe);
   if cover.enabled {
     CoverReport report = cover_report_new();
@@ -4550,14 +4568,14 @@ compound _TestSuiteWorkerCtx {
 }
 
 // `path` as the live view names it.
-fun _shown_path(str path) str {
+fun shown_path(str path) str {
   ret starts_with(path, "./") ? substr(path, 2, len(path) - 2) : path;
 }
 
 // A test program's output, read a line at a time for the live view: what
 // passed, what failed and why. Whatever else the tests printed is held
 // back, and shown only when the program died without saying why.
-compound _TestOutput {
+compound TestOutput {
   num passed;
   num failed;
   // Within a failed assertion's message, which may run over several lines.
@@ -4571,23 +4589,23 @@ compound _TestOutput {
 }
 
 // How slow a test must be to be named after a run.
-const num _SLOW_TEST_MS = 1000;
+const num SLOW_TEST_MS = 1000;
 // How much of a crashed program's output is shown.
-const num _HELD_LINES = 30;
+const num HELD_LINES = 30;
 
-fun _test_output_new() _TestOutput {
-  _TestOutput o;
+fun test_output_new() TestOutput {
+  TestOutput o;
   o.passed = 0;
   o.failed = 0;
   o.in_message = false;
   o.why.init(4);
-  o.held.init(_HELD_LINES);
+  o.held.init(HELD_LINES);
   o.slow.init(4);
   ret o;
 }
 
 // The time in a `  2603.0ms  name` line of the slowest tests, or -1.
-fun _slow_line_ms(str line) num {
+fun slow_line_ms(str line) num {
   num at = index_of_str(line, "ms  ");
   if at < 3 || !starts_with(line, "  ") {
     ret -1;
@@ -4605,15 +4623,15 @@ fun _slow_line_ms(str line) num {
 
 // Line `number` of the file at `path` without its indentation, or an empty
 // string when it can't be read.
-fun _source_line(str path, num number) str {
+fun source_line(str path, num number) str {
   str source = read_to_string(path);
   defer free(source);
   Vec<str> lines = split_lines(source);
-  defer _free_strs(&lines);
+  defer free_strs(&lines);
   ret number > 0 && number <= lines.len ? trim(lines.get(number - 1)) : format("");
 }
 
-impl _TestOutput {
+impl TestOutput {
   // Reads `line`: true when it ends a test, `*name` then being its name.
   take(str line, str* name) flag {
     flag passed = ends_with(line, " ... PASS");
@@ -4651,13 +4669,13 @@ impl _TestOutput {
       self.why.push(format("{str}", line));
       ret false;
     }
-    if _slow_line_ms(line) >= 0 {
-      if _slow_line_ms(line) >= _SLOW_TEST_MS {
+    if slow_line_ms(line) >= 0 {
+      if slow_line_ms(line) >= SLOW_TEST_MS {
         self.slow.push(format("{str}", line));
       }
       ret false;
     }
-    if self.held.len == _HELD_LINES {
+    if self.held.len == HELD_LINES {
       free(self.held.remove_at(0));
     }
     self.held.push(format("{str}", line));
@@ -4689,7 +4707,7 @@ impl _TestOutput {
     defer free(number);
     self.why.push(tinted(.Faint, place));
     free(place);
-    str source = _source_line(path, parse_int(number));
+    str source = source_line(path, parse_int(number));
     if !equals(source, "") {
       self.why.push(format("{str} {str}", tinted(.Faint, format("  {str} |", number)), source));
     }
@@ -4718,13 +4736,13 @@ impl _TestOutput {
   }
 
   free() {
-    _free_strs(&self.why);
-    _free_strs(&self.held);
-    _free_strs(&self.slow);
+    free_strs(&self.why);
+    free_strs(&self.held);
+    free_strs(&self.slow);
   }
 }
 
-fun _free_strs(Vec<str>* strs) {
+fun free_strs(Vec<str>* strs) {
   for s : *strs {
     free(s);
   }
@@ -4732,7 +4750,7 @@ fun _free_strs(Vec<str>* strs) {
 }
 
 // What a run that ended with `code` comes to.
-fun _run_summary(num passed, num failed, num code) str {
+fun run_summary(num passed, num failed, num code) str {
   if failed > 0 {
     ret format("{num} of {num} failed", failed, failed + passed);
   }
@@ -4742,19 +4760,19 @@ fun _run_summary(num passed, num failed, num code) str {
 
 // Leaves a finished file's result above the live view, and for one that
 // failed, which tests did and why.
-fun _show_file_result(str path, SuiteTestResult* res, num longest) {
+fun show_file_result(str path, SuiteTestResult* res, num longest) {
   flag failed = res.exit_code != 0;
   live_end(basename(path), failed);
   num ms = res.lower_ms + res.cc_ms + res.run_ms;
   str detail = "did not compile";
   if res.ran {
-    detail = _run_summary(
+    detail = run_summary(
       count(res.captured, " ... PASS"),
       count(res.captured, " ... FAIL"),
       res.exit_code
     );
   }
-  live_say(result_line(_shown_path(path), detail, ms, failed, longest));
+  live_say(result_line(shown_path(path), detail, ms, failed, longest));
   if !failed {
     ret;
   }
@@ -4762,7 +4780,7 @@ fun _show_file_result(str path, SuiteTestResult* res, num longest) {
     live_say(format("        {str}", replace_str(res.captured, "[Error]\n", "")));
     ret;
   }
-  _TestOutput output = _test_output_new();
+  TestOutput output = test_output_new();
   defer output.free();
   Vec<str> lines = split(res.captured, '\n');
   defer lines.free();
@@ -4833,7 +4851,7 @@ fun _test_suite_worker(raw* arg) raw* {
     num n = count(res.captured, " ... PASS");
     ctx.tests += n;
     if ctx.live {
-      _show_file_result(path, &res, ctx.longest_name);
+      show_file_result(path, &res, ctx.longest_name);
     }
     if res.exit_code == 0 {
       ctx.passed = ctx.passed + 1;
@@ -5040,7 +5058,7 @@ pub fun run_test_suite(
   ctx.tests = 0;
   ctx.longest_name = 0;
   for path : test_files {
-    num wide = len(_shown_path(path));
+    num wide = len(shown_path(path));
     if wide > ctx.longest_name {
       ctx.longest_name = wide;
     }
@@ -5132,7 +5150,7 @@ pub fun run_test_suite(
     num j = 0;
     for j < failed_files.len {
       println(
-        format("  {str}", ctx.live ? _shown_path(failed_files.get(j)) : failed_files.get(j))
+        format("  {str}", ctx.live ? shown_path(failed_files.get(j)) : failed_files.get(j))
       );
       j = j + 1;
     }
@@ -5397,11 +5415,11 @@ pub fun run_fuzz_suite(
 // block (`keyword` is `"test"` or `"fuzz"`). Shared scan behind
 // `run_test_suite` and `run_fuzz_suite`'s own filters.
 fun _declares_top_level_block(str path, str keyword) flag {
-  ret _count_top_level_blocks(path, keyword) > 0;
+  ret count_top_level_blocks(path, keyword) > 0;
 }
 
 // How many blocks started by `keyword` the file at `path` declares.
-fun _count_top_level_blocks(str path, str keyword) num {
+fun count_top_level_blocks(str path, str keyword) num {
   if !exists(path) {
     ret 0;
   }
@@ -6963,7 +6981,7 @@ test "the live view reads a failure's message, its place and the source line the
   str dir = _scratch_project("place");
   str path = path_join(dir, "a.fn");
   write_string(path, "test \"x\" {\n  assert 1 == 2;\n}\n");
-  _TestOutput output = _test_output_new();
+  TestOutput output = test_output_new();
   defer output.free();
   str name = "";
   _ = output.take("chatter", &name);
@@ -7392,7 +7410,7 @@ test "an MSVC build leaves its objects beside the generated C" {
   num objects_at = argv.index_of("/Fo:fun-out/bin/");
   assert objects_at >= 0, "expected the objects in the folder of the C";
   assert objects_at < argv.index_of("/link"), "expected the flag given to the compiler";
-  assert equals(_msvc_objects_flag("prog.c"), "/Fo:./"), "expected a bare name to mean this folder";
+  assert equals(msvc_objects_flag("prog.c"), "/Fo:./"), "expected a bare name to mean this folder";
 }
 
 test "an MSVC link takes the application manifest and makes no other" {

@@ -285,7 +285,7 @@ pub fun run_lines(str[] argv, closure(str) void on_line) Result<num, Error> {
     num i = 0;
     for i < n {
       if chunk[i] == '\n' {
-        _hand_line(&line, on_line);
+        hand_line(&line, on_line);
       } else {
         line.append_char(chunk[i]);
       }
@@ -293,7 +293,7 @@ pub fun run_lines(str[] argv, closure(str) void on_line) Result<num, Error> {
     }
   }
   if line.len() > 0 {
-    _hand_line(&line, on_line);
+    hand_line(&line, on_line);
   }
   close(read_end);
   ret .Ok(_wait_exit_code(pid));
@@ -301,7 +301,7 @@ pub fun run_lines(str[] argv, closure(str) void on_line) Result<num, Error> {
 
 // Hands what `line` holds to `on_line`, less a carriage return at its end,
 // and empties it.
-fun _hand_line(StringBuilder* line, closure(str) void on_line) {
+fun hand_line(StringBuilder* line, closure(str) void on_line) {
   str text = line.build();
   num n = len(text);
   if n > 0 && text[n - 1] == '\r' {

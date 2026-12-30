@@ -3,28 +3,28 @@
 
 use std.io;
 
-compound _NotesTo {
+compound NotesTo {
   fun(str) void show;
   flag taken;
 }
 
-_NotesTo _notes_to;
+NotesTo notes_to;
 
 // Has `show` print every note from here on.
 pub fun take_notes(fun(str) void show) {
-  _notes_to.show = show;
-  _notes_to.taken = true;
+  notes_to.show = show;
+  notes_to.taken = true;
 }
 
 // Sends notes to standard error again.
 pub fun leave_notes() {
-  _notes_to.taken = false;
+  notes_to.taken = false;
 }
 
 // Shows `text`, a warning or an error.
 pub fun note(str text) {
-  if _notes_to.taken {
-    _notes_to.show(text);
+  if notes_to.taken {
+    notes_to.show(text);
     ret;
   }
   writeln_to(.Stderr, text);
