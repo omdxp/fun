@@ -184,10 +184,12 @@ pub fun live_close(str closing = "") {
   restore_code_page();
 }
 
-// Prints `text`, above the view's line when it's up.
+// Prints `text`, above the view's line when it's up. It shows at once even
+// in a log, so a run that never ends has shown everything that did.
 pub fun live_say(str text) {
   if !view.live {
     println(text);
+    _ = Sink.Stdout.flush();
     ret;
   }
   view.lock.lock();
