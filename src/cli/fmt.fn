@@ -815,6 +815,15 @@ fun _is_ternary_colon(Vec<Token>* tokens, num idx) flag {
   ret false;
 }
 
+// Whether `t` can start a value: a name, a literal, or an opening
+// parenthesis.
+fun _starts_operand(Token t) flag {
+  fit t.type {
+    .Identifier, .Number, .String, .Boolean -> { ret true; }
+    _ -> { ret equals(token_text(t), "("); }
+  }
+}
+
 // True when the `*` at `idx` spells a pointer type rather than a
 // multiplication. A pointer star follows a type and is followed by a
 // name, a closing generic argument, or the end of a declaration.
@@ -853,6 +862,10 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
       if equals(after_text, ",") || equals(after_text, ")") || equals(after_text, ";") ||
         equals(after_text, "]") || equals(after_text, "}") {
         ret true;
+      }
+      // Before an operand it multiplies what was cast.
+      if _starts_operand(tokens.get(after)) {
+        ret false;
       }
     }
   }
@@ -902,7 +915,7 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
     num before_base = base_idx >= 0 ? _prev_significant(tokens, base_idx) : -1;
     if before_base >= 0 && _is_close_run(token_text(base)) == 0 {
       str bt = token_text(tokens.get(before_base));
-      if _expects_operand(bt) || equals(bt, "ret") {
+      if _expects_operand(bt) || equals(bt, "ret") || _is_ternary_colon(tokens, before_base) {
         ret false;
       }
     }

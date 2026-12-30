@@ -1247,6 +1247,19 @@ test "trailing comments line up through a block's lines without one" {
   );
 }
 
+test "a star after a cast or a ternary's colon multiplies when an operand follows it" {
+  str src = `fun f(f32 a, f32 b) f32 {
+  `  f32 x = a as f32 * b;
+  `  f32 y = a > 1 ? PULL * b : BRAKE * b;
+  `  g(a as u8*, b as f32 * 2, c as Foo*, d as f32 * (a + b));
+  `  u8* p = a as u8*;
+  `  ret (a as f32) * b;
+  `}
+  ``;
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, src), got;
+}
+
 test "a constant's generic type keeps its angle brackets tight" {
   str got = format_source("const Vec<num> A = b;\n", "t.fn").unwrap();
   assert equals(got, "const Vec<num> A = b;\n"), got;
