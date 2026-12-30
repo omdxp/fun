@@ -5150,3 +5150,69 @@ test "an enum a shape's method takes is declared when another method's types com
   str out = run_source(src, "shape_enum_param", "shape enum param");
   assert contains(out, "0 4"), format("expected each method's result, got: {str}", out);
 }
+
+test "a comparison follows a conversion to a builtin or a named type" {
+  str src = `use std.c.io;
+  `use std.c.def;
+  `fun main() num {
+  `  f32 x = 2.5;
+  `  num k = 9;
+  `  size_t z = 2;
+  `  printf("%d %d %d\n", x as num < k ? 1 : 0, x as size_t < z ? 1 : 0, x as num < k && k > 3 ? 1 : 0);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "conversion_compared", "conversion compared");
+  assert contains(out, "1 0 1"), format("expected each comparison's result, got: {str}", out);
+}
+
+test "a function type whose return a function gives keeps its declaration for a later use" {
+  str src = `use std.c.io;
+  `use std.vec;
+  `fun half(f32 v) f32 {
+  `  ret v / 2;
+  `}
+  `fun pick() fun(f32) f32 {
+  `  ret half;
+  `}
+  `fun main() num {
+  `  Vec<fun(f32) f32> all;
+  `  all.init(1);
+  `  all.push(pick());
+  `  printf("%.1f %.1f\n", pick()(3), all.get(0)(5));
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "returned_fn_type", "returned fn type");
+  assert contains(out, "1.5 2.5"), format("expected each call's result, got: {str}", out);
+}
+
+test "an awaited or forked call takes arrays, defaults and shorthands as any other does" {
+  str src = `use std.io;
+  `compound Kit {
+  `  f32 by;
+  `}
+  `impl Kit {
+  `  pub async sum(f32[3] v, f32 plus = 1) f32 {
+  `    ret (v[0] + v[1] + v[2]) * self.by + plus;
+  `  }
+  `}
+  `async fun total(f32[3] v, f32 plus = 10) f32 {
+  `  ret v[0] + v[1] + v[2] + plus;
+  `}
+  `async fun corner(num[2][3] m) num {
+  `  ret m[1][2];
+  `}
+  `async fun same(num[] v) num[] {
+  `  ret v;
+  `}
+  `async fun main() {
+  `  Kit k = Kit{by = 2};
+  `  num[2] pair = [7, 8];
+  `  num[] back = await same(pair);
+  `  println_fmt("{f32} {f32}", await total([1, 2, 3.5]), await k.sum([1, 2, 3]));
+  `  println_fmt("{num} {num}", await corner([[1, 2, 3], [4, 5, 6]]), back[1]);
+  `  fork total([1, 2, 3], 0);
+  `}`;
+  str out = run_source(src, "async_array_args", "async array args");
+  assert contains(out, "16.5 13"), format("expected each sum, got: {str}", out);
+  assert contains(out, "6 8"), format("expected each element, got: {str}", out);
+}

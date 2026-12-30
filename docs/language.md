@@ -1289,7 +1289,8 @@ fun main() {
 - No nested function declarations.
 - `ret value;` returns from a function.
 - Generic functions: `fun id<T>(T x) T { ret x; }`, type arguments
-  inferred from call sites (`num v = id(1);`).
+  inferred from call sites (`num v = id(1);`), through an array or a
+  pointer too: `fun second<T>(T[2] pair) T` given `[7, 8]` returns a `num`.
 
 ### Default parameter values
 
@@ -1348,6 +1349,10 @@ fun main() {
   println_fmt("result={num}", o.op(6, 7)); // 13
 }
 ```
+
+A parameter that's an array is written the same way in the type,
+`fun(f32[3]) f32` or `fun(num[], num) num`, its size a whole number or a
+constant's name.
 
 A function type also declares a global, and an array of function values
 is written with the size after the type, the way any array is. A call
