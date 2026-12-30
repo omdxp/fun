@@ -371,7 +371,7 @@ pub fun resolve_one(Dependency* d, str required_by) Result<ResolvedDep, str> {
       "{str}/.staging-{str}-{str}",
       deps_cache_root(),
       sanitize_url(d.git),
-      staging_ref
+      sanitize_url(staging_ref)
     );
     remove_dir_best_effort(staging);
     make_dir_all(deps_cache_root());

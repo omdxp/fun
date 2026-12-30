@@ -86,7 +86,7 @@ fun windows_columns() num {
 }
 
 fun restore_code_page() {
-  if !equals(TARGET_OS, "windows") || view.code_page == UTF8_CODE_PAGE {
+  if view.code_page == 0 || view.code_page == UTF8_CODE_PAGE {
     ret;
   }
   let kernel = library_open("kernel32.dll");
@@ -132,6 +132,12 @@ pub fun live_open(num total) flag {
   if wide < 40 {
     ret false;
   }
+  start_view(total, wide);
+  ret true;
+}
+
+// Starts the view, `wide` columns across, whatever it's drawn on.
+fun start_view(num total, num wide) {
   view.live = true;
   view.colored = equals(env_or("NO_COLOR", ""), "");
   view.columns = wide;
@@ -156,7 +162,6 @@ pub fun live_open(num total) flag {
       sleep_ms(FRAME_MS);
     }
   });
-  ret true;
 }
 
 // How long the view has been up, in milliseconds.
@@ -347,6 +352,41 @@ pub fun result_line(str name, str detail, num ms, flag failed, num longest) str 
     repeat(" ", gap > 0 ? gap : 0),
     tinted(failed ? .Bad : .Faint, format("{str}  {str}", detail, short_time(ms)))
   );
+}
+
+sequential test "the view counts what ends, says what's told it, and gives notes back when it closes" {
+  start_view(3, 80);
+  live_begin("vec.fn");
+  live_begin("map.fn");
+  live_say("said above it");
+  note("a note while it's up");
+  live_end("vec.fn", false);
+  live_end("map.fn", true);
+  sleep_ms(FRAME_MS * 2);
+  view.lock.lock();
+  num done = view.done;
+  num failed = view.failed;
+  num running = view.running.len;
+  num frames = view.frame;
+  view.lock.unlock();
+  assert done == 2 && failed == 1 && running == 0, "expected two ended, one of them failed";
+  assert frames > 0, "expected it to have been drawn";
+  live_doing("compiling");
+  assert view.total == 0 && view.running.len == 1, "expected no count while something's going on";
+  live_count(5);
+  assert view.total == 5 && view.running.len == 0, "expected a count again";
+  assert live_ms() >= FRAME_MS, "expected the time it's been up";
+  live_close("done");
+  assert !view.live, "expected it closed";
+  live_begin("late.fn");
+  live_end("late.fn", false);
+  assert view.done == 2, "expected nothing counted once it's closed";
+}
+
+test "a result names the file, how it went and how long it took, lined up with the longest" {
+  str line = result_line("a.fn", "2 tests", 640, false, 8);
+  assert contains(line, "a.fn      ") && contains(line, "2 tests  640ms"), line;
+  assert contains(line, "✓") && contains(result_line("a.fn", "x", 1, true, 0), "✗"), line;
 }
 
 test "times read as a person says them" {
