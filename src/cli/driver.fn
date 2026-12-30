@@ -107,7 +107,7 @@ pub compound Options {
   flag fmt_check_all;
   // `fun lint`'s `-summary`: print only the totals, not each warning.
   flag lint_summary;
-  // `-verbose`: `fun test` names every test as it ends.
+  // `-verbose`: `fun test` names every test, not only the failed ones.
   flag verbose;
   // `-check`: `fun upgrade` only reports whether a newer release exists,
   // and `fun doc` only reports whether its pages are current.
@@ -2316,7 +2316,7 @@ pub fun help_text() str {
   `  fun -in <input.fn> [-fmt | -fmt-all | -fmt-diag | -fmt-check | -fmt-check-all] [-out <output>] [-no-exec] [-outf] [-ast] [-g] [-warn-unused] [-warn-unused-lenient] [-D name=value] [-help] [-- <program args>]
   `  fun test <input.fn>      compiles and runs just that file's own test blocks
   `  fun test [<dir>]         runs every test block found under <dir> (default '.')
-  `  fun test [<path>] -verbose    names every test as it ends, in place of the live view a terminal gets
+  `  fun test [<path>] -verbose    names every test, not only the failed ones
   `  fun test [<path>] -cover [-cover-report lcov|cobertura|json|html|text[=file],...] [-cover-min <pct>] [-cover-exclude <path,...>]
   `                           measures code coverage while running the tests
   `  fun test [<path>] -memcheck   runs the tests under the built-in memory checker (leaks, double-frees, use-after-free)
@@ -4561,8 +4561,8 @@ compound _TestSuiteWorkerCtx {
   num total_run_ms;
   flag memcheck;
   flag memcheck_leaks;
-  // Drawing the live view rather than printing a line a step.
-  flag live;
+  // Naming every test, not just the failed ones.
+  flag verbose;
   num tests;
   num longest_name;
 }
@@ -4760,7 +4760,7 @@ fun run_summary(num passed, num failed, num code) str {
 
 // Leaves a finished file's result above the live view, and for one that
 // failed, which tests did and why.
-fun show_file_result(str path, SuiteTestResult* res, num longest) {
+fun show_file_result(str path, SuiteTestResult* res, num longest, flag verbose) {
   flag failed = res.exit_code != 0;
   live_end(basename(path), failed);
   num ms = res.lower_ms + res.cc_ms + res.run_ms;
@@ -4773,7 +4773,7 @@ fun show_file_result(str path, SuiteTestResult* res, num longest) {
     );
   }
   live_say(result_line(shown_path(path), detail, ms, failed, longest));
-  if !failed {
+  if !failed && !verbose {
     ret;
   }
   if !res.ran {
@@ -4786,9 +4786,11 @@ fun show_file_result(str path, SuiteTestResult* res, num longest) {
   defer lines.free();
   str name = "";
   for line : lines {
-    _ = output.take(line, &name);
+    if output.take(line, &name) && verbose && ends_with(line, "PASS") {
+      live_say(format("      {str} {str}", tinted(.Good, "✓"), name));
+    }
   }
-  if output.failed == 0 {
+  if failed && output.failed == 0 {
     output.show_held();
   }
 }
@@ -4813,11 +4815,7 @@ fun _test_suite_worker(raw* arg) raw* {
     }
     ctx.next_index = i + 1;
     str path = ctx.files.get(i);
-    if ctx.live {
-      live_begin(basename(path));
-    } else {
-      println(format("  running {str}", path));
-    }
+    live_begin(basename(path));
     ctx.lock.unlock();
 
     // `i`, not a per-worker id: a worker tag would get reused across
@@ -4848,42 +4846,23 @@ fun _test_suite_worker(raw* arg) raw* {
     ctx.total_lower_ms = ctx.total_lower_ms + res.lower_ms;
     ctx.total_cc_ms = ctx.total_cc_ms + res.cc_ms;
     ctx.total_run_ms = ctx.total_run_ms + res.run_ms;
-    num n = count(res.captured, " ... PASS");
-    ctx.tests += n;
-    if ctx.live {
-      show_file_result(path, &res, ctx.longest_name);
+    ctx.tests += count(res.captured, " ... PASS");
+    show_file_result(path, &res, ctx.longest_name, ctx.verbose);
+    if ctx.timing {
+      live_say(
+        format(
+          "        lower {num}ms, cc {num}ms, run {num}ms",
+          res.lower_ms,
+          res.cc_ms,
+          res.run_ms
+        )
+      );
     }
     if res.exit_code == 0 {
-      ctx.passed = ctx.passed + 1;
-      if ctx.live {
-        // Shown already.
-      } elif ctx.timing {
-        println(
-          format(
-            "  ok  {str}  ({num} tests)  lower {num}ms, cc {num}ms, run {num}ms",
-            path,
-            n,
-            res.lower_ms,
-            res.cc_ms,
-            res.run_ms
-          )
-        );
-      } else {
-        println(format("  ok  {str}  ({num} tests)", path, n));
-      }
+      ctx.passed += 1;
     } else {
-      ctx.failed = ctx.failed + 1;
+      ctx.failed += 1;
       ctx.failed_files.push(path);
-    }
-    if res.exit_code != 0 && !ctx.live {
-      println(format("  FAIL  {str}  (exit code {num})", path, res.exit_code));
-      // Every test reporting PASS but the process still failing means the
-      // run itself broke (a crash or a bad exit status at shutdown), not a
-      // test - say so, rather than leaving it to look like a silent flake.
-      if contains(res.captured, " tests passed") && !contains(res.captured, " ... FAIL") {
-        println("  every test passed, but the test binary exited with a failure status");
-      }
-      print(res.captured);
     }
     ctx.lock.unlock();
   }
@@ -5064,7 +5043,8 @@ pub fun run_test_suite(
     }
   }
   let suite_start_ms = _wall_ms();
-  ctx.live = !verbose && !ctx.timing && live_open(test_files.len);
+  ctx.verbose = verbose;
+  flag live = live_open(test_files.len);
 
   // Each spawned file's own compiled test binary also sizes its OWN pool
   // to the full CPU count by default (see emit_test_runner); on Windows
@@ -5094,7 +5074,7 @@ pub fun run_test_suite(
   let start_rc = pool.start_all(_test_suite_worker, args);
   if start_rc != 0 {
     free(args_mem);
-    if ctx.live {
+    if live {
       live_close();
     }
     println(format("failed to start test worker threads (code {num})", start_rc));
@@ -5106,28 +5086,27 @@ pub fun run_test_suite(
   num passed = ctx.passed;
   num failed = ctx.failed;
 
-  if ctx.live {
-    str tests = _counted(ctx.tests, "test", "tests");
-    str of_files = _counted(passed + failed, "file", "files");
-    str took = short_time(live_ms());
-    live_close(
-      failed == 0 ? format(
-        "\n  {str} {str} in {str} passed in {str}",
-        tinted(.Good, "✓"),
-        tests,
-        of_files,
-        took
-      ) : format(
-        "\n  {str} {num} of {str} failed in {str}, {str} passed",
-        tinted(.Bad, "✗"),
-        failed,
-        of_files,
-        took,
-        tests
-      )
-    );
+  str tests = _counted(ctx.tests, "test", "tests");
+  str of_files = _counted(passed + failed, "file", "files");
+  str took = short_time(_wall_ms() - suite_start_ms);
+  str closing = failed == 0 ? format(
+    "\n  {str} {str} in {str} passed in {str}",
+    tinted(.Good, "✓"),
+    tests,
+    of_files,
+    took
+  ) : format(
+    "\n  {str} {num} of {str} failed in {str}, {str} passed",
+    tinted(.Bad, "✗"),
+    failed,
+    of_files,
+    took,
+    tests
+  );
+  if live {
+    live_close(closing);
   } else {
-    println(format("\n{num}/{num} test files passed", passed, passed + failed));
+    println(closing);
   }
   if ctx.timing {
     println(
@@ -5149,9 +5128,7 @@ pub fun run_test_suite(
     println("\nFailed:");
     num j = 0;
     for j < failed_files.len {
-      println(
-        format("  {str}", ctx.live ? shown_path(failed_files.get(j)) : failed_files.get(j))
-      );
+      println(format("  {str}", shown_path(failed_files.get(j))));
       j = j + 1;
     }
     ret 1;

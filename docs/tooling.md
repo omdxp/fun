@@ -52,9 +52,10 @@ fun main() {
 - **What a run shows**: on a terminal, a live view: a bar with what's
   running now, and above it a line per file as it finishes, `✓` or `✗`
   with its test count and time. A failed test is named there with its
-  message, where it failed and the source line. Off a terminal, in CI, or
-  with `-verbose`, every test is a line of its own instead (`test: <name>
-  ... PASS`), ending in a `N/N test files passed` summary.
+  message, where it failed and the source line. Off a terminal and in CI
+  the lines are the same without the bar, colored in GitHub's and GitLab's
+  logs. `-verbose` names every test. A single file's run through a pipe
+  prints each test as `test: <name> ... PASS` for tools to read.
 
   ```text
     ✗ src/calc.fn  1 of 6 failed  912ms
@@ -590,7 +591,7 @@ plain text in the GitHub UI.
 fun -in <input_file> [-out <output_file>] [-no-exec] [-outf] [-ast] [-g] [-warn-unused] [-warn-unused-lenient] [-D name=value] [-test] [-fuzz] [-fuzz-target <name>] [-memcheck] [-memcheck-leaks] [-help] [-version] [-- <program args>]
 fun test <input_file>   (shorthand for `fun -in <input_file> -test`)
 fun test [<dir>]        (runs every `test` block under <dir>, default '.'; aggregate summary)
-fun test [<path>] -verbose   (names every test as it ends, in place of the live view a terminal gets)
+fun test [<path>] -verbose   (names every test, not only the failed ones)
 fun test [<path>] -cover [-cover-report <format[=path],...>] [-cover-min <pct>] [-cover-exclude <path,...>]
                          (measures code coverage, see Code Coverage)
 fun test [<path>] -memcheck   (runs under the memory checker, see Memory Checker)

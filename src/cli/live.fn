@@ -1,7 +1,7 @@
 // The live view of `fun test` on a terminal: a line at the bottom that
 // says how far the run is and what it's on, with each file's result left
-// above it as it ends. Off a terminal, in CI, or with `-verbose`, `fun
-// test` prints a plain line for each step instead.
+// above it as it ends. Off a terminal and in CI there's no such line, only
+// the results.
 
 use ..parser.notes;
 use std.dynlib;
@@ -123,7 +123,7 @@ fun posix_columns() num {
 }
 
 // Starts the view if standard output is a terminal it can be drawn on,
-// counting to `total`; false when it isn't, and nothing here draws then.
+// counting to `total`; false when it isn't, and results only print then.
 pub fun live_open(num total) flag {
   if !equals(env_or("CI", ""), "") || equals(env_or("TERM", ""), "dumb") {
     ret false;
@@ -179,8 +179,12 @@ pub fun live_close(str closing = "") {
   restore_code_page();
 }
 
-// Prints `text` above the view's line.
+// Prints `text`, above the view's line when it's up.
 pub fun live_say(str text) {
+  if !view.live {
+    println(text);
+    ret;
+  }
   view.lock.lock();
   clear_view();
   println(text);
@@ -190,6 +194,9 @@ pub fun live_say(str text) {
 
 // Says `name` is running.
 pub fun live_begin(str name) {
+  if !view.live {
+    ret;
+  }
   view.lock.lock();
   view.running.push(name);
   view.lock.unlock();
@@ -197,6 +204,9 @@ pub fun live_begin(str name) {
 
 // Says `name` has ended, and whether it failed.
 pub fun live_end(str name, flag failed) {
+  if !view.live {
+    ret;
+  }
   view.lock.lock();
   num at = view.running.index_of(name);
   if at >= 0 {
@@ -240,9 +250,20 @@ fun draw_view() {
   free(line);
 }
 
-// `text` in `tint`, when the view is colored.
+// `text` in `tint`, where colors show.
 pub fun tinted(Tint tint, str text) str {
-  ret tinted_if(view.colored, tint, text);
+  ret tinted_if(view.live ? view.colored : log_has_color(), tint, text);
+}
+
+// Whether output that isn't on a terminal is shown in color all the same,
+// as GitHub's and GitLab's logs are.
+fun log_has_color() flag {
+  for name : ["FORCE_COLOR", "GITHUB_ACTIONS", "GITLAB_CI"] {
+    if !equals(env_or(name, ""), "") {
+      ret equals(env_or("NO_COLOR", ""), "");
+    }
+  }
+  ret false;
 }
 
 fun tinted_if(flag colored, Tint tint, str text) str {
@@ -314,7 +335,7 @@ pub fun short_time(num ms) str {
 pub fun result_line(str name, str detail, num ms, flag failed, num longest) str {
   num wide = longest < NAME_COLUMNS ? longest : NAME_COLUMNS;
   num most = view.columns - RESULT_COLUMNS;
-  if wide > most {
+  if view.live && wide > most {
     wide = most;
   }
   num gap = wide - len(name);
