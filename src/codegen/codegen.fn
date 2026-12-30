@@ -24281,6 +24281,9 @@ impl Codegen {
     if program_uses_std_c_header(self.all_nodes, "clock.fn") {
       self.emit_clock_runtime();
     }
+    if program_uses_std_c_header(self.all_nodes, "term.fn") {
+      self.emit_term_runtime();
+    }
     if program_uses_std_c_header(self.all_nodes, "fsinfo.fn") {
       self.emit_fsinfo_runtime();
     }
@@ -24563,6 +24566,35 @@ impl Codegen {
       `#else
       `#include <time.h>
       `static inline int64_t __fun_monotonic_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000000000LL + (int64_t)t.tv_nsec; }
+      `#endif
+      ``
+    );
+  }
+
+  // `std.c.term`: whether a standard stream is a terminal, how wide it is,
+  // and the two switches a Windows console needs before it shows colors or
+  // UTF-8. A browser's page and WASI count as no terminal.
+  emit_term_runtime() {
+    self.state.write(
+      `#ifdef _WIN32
+      `#include <io.h>
+      `static HANDLE __fun_term_handle(int64_t fd) { return GetStdHandle(fd == 0 ? STD_INPUT_HANDLE : fd == 2 ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE); }
+      `static int64_t __fun_term_is_terminal(int64_t fd) { DWORD mode; return GetConsoleMode(__fun_term_handle(fd), &mode) ? 1 : 0; }
+      `static int64_t __fun_term_enable_escapes(int64_t fd) { HANDLE h = __fun_term_handle(fd); DWORD mode; if (!GetConsoleMode(h, &mode)) return 0; return (mode & 0x0004) || SetConsoleMode(h, mode | 0x0004) ? 1 : 0; }
+      `static int64_t __fun_term_enable_utf8(void) { return GetConsoleOutputCP() == 65001 || SetConsoleOutputCP(65001) ? 1 : 0; }
+      `static int64_t __fun_term_columns(int64_t fd) { CONSOLE_SCREEN_BUFFER_INFO info; return GetConsoleScreenBufferInfo(__fun_term_handle(fd), &info) ? (int64_t)(info.srWindow.Right - info.srWindow.Left + 1) : 0; }
+      `#elif defined(__EMSCRIPTEN__) || defined(__wasi__)
+      `static int64_t __fun_term_is_terminal(int64_t fd) { (void)fd; return 0; }
+      `static int64_t __fun_term_enable_escapes(int64_t fd) { (void)fd; return 0; }
+      `static int64_t __fun_term_enable_utf8(void) { return 1; }
+      `static int64_t __fun_term_columns(int64_t fd) { (void)fd; return 0; }
+      `#else
+      `#include <unistd.h>
+      `#include <sys/ioctl.h>
+      `static int64_t __fun_term_is_terminal(int64_t fd) { return isatty((int)fd) ? 1 : 0; }
+      `static int64_t __fun_term_enable_escapes(int64_t fd) { return isatty((int)fd) ? 1 : 0; }
+      `static int64_t __fun_term_enable_utf8(void) { return 1; }
+      `static int64_t __fun_term_columns(int64_t fd) { struct winsize size; return ioctl((int)fd, TIOCGWINSZ, &size) == 0 ? (int64_t)size.ws_col : 0; }
       `#endif
       ``
     );

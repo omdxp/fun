@@ -1,0 +1,18 @@
+// The terminal a stream is shown on, backing `std.term`, which is what
+// programs use rather than calling these directly. The compiler emits this
+// into the prelude of any program that imports this module. `fd` is a
+// standard stream's number: 0 for input, 1 for output, 2 for errors.
+
+// Whether `fd` is a terminal: 1 or 0.
+pub fun __fun_term_is_terminal(num fd) num;
+
+// Makes the terminal at `fd` act on escape sequences, which Windows
+// consoles only do once asked; 1 when it does.
+pub fun __fun_term_enable_escapes(num fd) num;
+
+// Makes the terminal show output as UTF-8, which Windows consoles only do
+// once asked; 1 when it does.
+pub fun __fun_term_enable_utf8() num;
+
+// How many columns wide the terminal at `fd` is, or 0 when it can't say.
+pub fun __fun_term_columns(num fd) num;

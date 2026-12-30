@@ -1,0 +1,235 @@
+// Colors and styles for text shown in a terminal, and what a program needs
+// to know of the terminal it runs in.
+//
+// ```
+// println(paint(.Green, "done"));
+// println(style(.Red).bold().paint("failed"));
+// ```
+//
+// Text is only colored where it will show: on a terminal that takes colors.
+// Written to a file or a pipe it stays as it was. The usual variables are
+// respected: `NO_COLOR` turns colors off, `FORCE_COLOR` keeps them on
+// through a pipe, and `TERM=dumb` counts as no colors.
+
+use std.c.term;
+use std.io;
+use std.string;
+use std.sys;
+
+// A terminal's own sixteen colors, shown as its theme has them.
+pub enum Color {
+  // The terminal's usual color.
+  Default,
+  Black,
+  Red,
+  Green,
+  Yellow,
+  Blue,
+  Magenta,
+  Cyan,
+  White,
+  Gray,
+  BrightRed,
+  BrightGreen,
+  BrightYellow,
+  BrightBlue,
+  BrightMagenta,
+  BrightCyan,
+  BrightWhite
+}
+
+impl Color {
+  // The number that sets this color for text; ten more sets it behind.
+  code() num {
+    fit *self {
+      .Default -> { ret 39; }
+      .Black -> { ret 30; }
+      .Red -> { ret 31; }
+      .Green -> { ret 32; }
+      .Yellow -> { ret 33; }
+      .Blue -> { ret 34; }
+      .Magenta -> { ret 35; }
+      .Cyan -> { ret 36; }
+      .White -> { ret 37; }
+      .Gray -> { ret 90; }
+      .BrightRed -> { ret 91; }
+      .BrightGreen -> { ret 92; }
+      .BrightYellow -> { ret 93; }
+      .BrightBlue -> { ret 94; }
+      .BrightMagenta -> { ret 95; }
+      .BrightCyan -> { ret 96; }
+      .BrightWhite -> { ret 97; }
+    }
+    ret 39;
+  }
+}
+
+// How text looks: a color, one behind it, and weight. Made with `style` and
+// built up by chaining.
+pub compound Style {
+  Color color;
+  Color behind;
+  flag is_bold;
+  flag is_dim;
+  flag is_italic;
+  flag is_underlined;
+}
+
+// A style of one color.
+pub fun style(Color color = .Default) Style {
+  ret Style{
+    color = color,
+    behind = .Default,
+    is_bold = false,
+    is_dim = false,
+    is_italic = false,
+    is_underlined = false
+  };
+}
+
+impl Style {
+  // The color behind the text; chainable.
+  pub on(Color color) Style {
+    self.behind = color;
+    ret *self;
+  }
+
+  // Heavier text; chainable.
+  pub bold() Style {
+    self.is_bold = true;
+    ret *self;
+  }
+
+  // Fainter text; chainable.
+  pub dim() Style {
+    self.is_dim = true;
+    ret *self;
+  }
+
+  // Slanted text, where the terminal's font has it; chainable.
+  pub italic() Style {
+    self.is_italic = true;
+    ret *self;
+  }
+
+  // A line under the text; chainable.
+  pub underline() Style {
+    self.is_underlined = true;
+    ret *self;
+  }
+
+  // `text` in this style if `sink`, where it's to be written, shows colors,
+  // else a plain copy. The caller owns the string.
+  pub paint(str text, Sink sink = .Stdout) str {
+    ret has_color(sink) ? self.wrap(text) : format("{str}", text);
+  }
+
+  // `text` in this style wherever it goes. The caller owns the string.
+  pub wrap(str text) str {
+    StringBuilder b = string_builder_init(len(text) + 16);
+    self.wrap_into(&b, text);
+    ret b.build();
+  }
+
+  // Appends `text` in this style to `b`.
+  pub wrap_into(StringBuilder* b, str text) {
+    b.append("\x1b[0");
+    if self.is_bold {
+      b.append(";1");
+    }
+    if self.is_dim {
+      b.append(";2");
+    }
+    if self.is_italic {
+      b.append(";3");
+    }
+    if self.is_underlined {
+      b.append(";4");
+    }
+    if self.color != .Default {
+      b.append_char(';');
+      b.append_num(self.color.code());
+    }
+    if self.behind != .Default {
+      b.append_char(';');
+      b.append_num(self.behind.code() + 10);
+    }
+    b.append_char('m');
+    b.append(text);
+    b.append("\x1b[0m");
+  }
+}
+
+// `text` in `color` if `sink`, where it's to be written, shows colors, else
+// a plain copy. The caller owns the string.
+pub fun paint(Color color, str text, Sink sink = .Stdout) str {
+  Style s = style(color);
+  ret s.paint(text, sink);
+}
+
+// The standard stream `sink` is, or -1 for a file.
+fun stream_of(Sink sink) num {
+  fit sink {
+    .Stdin -> { ret 0; }
+    .Stdout -> { ret 1; }
+    .Stderr -> { ret 2; }
+    _ -> { ret -1; }
+  }
+}
+
+// Whether `sink` is a terminal someone is looking at, rather than a file or
+// a pipe.
+pub fun is_terminal(Sink sink = .Stdout) flag {
+  num fd = stream_of(sink);
+  ret fd >= 0 && __fun_term_is_terminal(fd) != 0;
+}
+
+// Whether the variable `name` is set to anything but nothing and "0".
+fun is_set(str name) flag {
+  str value = env_or(name, "");
+  ret !equals(value, "") && !equals(value, "0");
+}
+
+// Whether text written to `sink` should be colored.
+pub fun has_color(Sink sink = .Stdout) flag {
+  if !equals(env_or("NO_COLOR", ""), "") {
+    ret false;
+  }
+  num fd = stream_of(sink);
+  if fd >= 0 && is_set("FORCE_COLOR") {
+    _ = __fun_term_enable_escapes(fd);
+    ret true;
+  }
+  if equals(env_or("TERM", ""), "dumb") {
+    ret false;
+  }
+  ret fd >= 0 && __fun_term_enable_escapes(fd) != 0;
+}
+
+// How many columns wide the terminal at `sink` is, or `fallback` when it
+// isn't one or can't say.
+pub fun columns(Sink sink = .Stdout, num fallback = 80) num {
+  num fd = stream_of(sink);
+  num wide = fd >= 0 ? __fun_term_columns(fd) : 0;
+  ret wide > 0 ? wide : fallback;
+}
+
+// Has the terminal show text beyond ASCII, such as `✓`, as written. Only
+// Windows consoles need asking. False when it won't.
+pub fun use_utf8() flag {
+  ret __fun_term_enable_utf8() != 0;
+}
+
+test "a style wraps text in its colors and weight, and ends them after it" {
+  assert equals(style(.Green).wrap("ok"), "\x1b[0;32mok\x1b[0m"), "expected green";
+  assert equals(style(.BrightRed).on(.Black).bold().wrap("no"), "\x1b[0;1;91;40mno\x1b[0m"), "expected each part in turn";
+  assert equals(style().dim().italic().underline().wrap("x"), "\x1b[0;2;3;4mx\x1b[0m"), "expected no color of its own";
+}
+
+test "text for a file is never colored" {
+  File f = File{handle = nil};
+  Sink sink = Sink.File(f);
+  assert !has_color(sink) && !is_terminal(sink), "expected a file to be no terminal";
+  assert equals(paint(.Red, "plain", sink), "plain"), "expected the text as it was";
+  assert columns(sink, 72) == 72, "expected the fallback";
+}
