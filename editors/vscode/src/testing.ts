@@ -13,8 +13,9 @@ import * as path from "path";
 import { spawn } from "child_process";
 import {
   DiscoveredTest,
-  attachMessages,
-  parseAssertionLine,
+  attachFailures,
+  FailureReader,
+  TestOutcome,
   parseResultLine,
   buildTestArgs,
   countLines,
@@ -308,21 +309,26 @@ export function registerFunTesting(
     }
     const settled = new Set<string>();
     const outcomes: { name: string; passed: boolean }[] = [];
-    const assertions: string[] = [];
+    const assertions = new FailureReader();
     const otherLines: string[] = [];
     const started = Date.now();
 
-    const settle = (
-      outcome: { name: string; passed: boolean; messages: string[] },
-    ) => {
+    const settle = (outcome: TestOutcome) => {
       for (const item of byName.get(outcome.name) ?? []) {
         settled.add(item.id);
         if (outcome.passed) {
           run.passed(item);
         } else {
-          const text = outcome.messages.length > 0 ? outcome.messages.join("\n") : "Test failed";
-          const message = new vscode.TestMessage(text);
-          if (item.range) message.location = new vscode.Location(item.uri!, item.range.start);
+          const message = new vscode.TestMessage(outcome.failure?.message || "Test failed");
+          const place = outcome.failure?.place;
+          if (place) {
+            message.location = new vscode.Location(
+              vscode.Uri.file(path.resolve(root, place.path)),
+              new vscode.Position(place.line - 1, place.column - 1),
+            );
+          } else if (item.range) {
+            message.location = new vscode.Location(item.uri!, item.range.start);
+          }
           run.failed(item, message);
         }
       }
@@ -339,15 +345,13 @@ export function registerFunTesting(
           return;
         }
         outcomes.push(result);
-        // A pass is known at once; a failure waits for its message, which
-        // arrives on the other stream (see attachMessages).
-        if (result.passed) settle({ ...result, messages: [] });
+        // A pass is known at once; a failure waits for its assertion, which
+        // arrives on the other stream (see attachFailures).
+        if (result.passed) settle(result);
       };
       const onStderr = (line: string) => {
         run.appendOutput(line + "\r\n", undefined, only);
-        const assertion = parseAssertionLine(line);
-        if (assertion !== undefined) assertions.push(assertion);
-        else if (line.trim() !== "") otherLines.push(line);
+        if (!assertions.read(line) && line.trim() !== "") otherLines.push(line);
       };
       const out = lineSplitter(onStdout);
       const err = lineSplitter(onStderr);
@@ -365,7 +369,7 @@ export function registerFunTesting(
         out.flush();
         err.flush();
         sub.dispose();
-        for (const outcome of attachMessages(outcomes, assertions)) {
+        for (const outcome of attachFailures(outcomes, assertions.failures)) {
           if (!outcome.passed) settle(outcome);
         }
         const unsettled = targets.filter((t) => !settled.has(t.id));

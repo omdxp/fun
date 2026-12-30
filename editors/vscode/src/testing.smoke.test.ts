@@ -27,7 +27,7 @@ class Range {
   }
 }
 class Location {
-  constructor(public uri: unknown, public range: unknown) {}
+  constructor(public uri: Uri, public range: unknown) {}
 }
 class Uri {
   constructor(public fsPath: string) {}
@@ -39,7 +39,7 @@ class Uri {
   }
 }
 class TestMessage {
-  location?: unknown;
+  location?: Location;
   constructor(public message: string) {}
 }
 class TestCoverageCount {
@@ -88,6 +88,7 @@ class Item {
 
 const events: string[] = [];
 const messages = new Map<string, string>();
+const places = new Map<string, Location | undefined>();
 let captured: {
   root: Collection;
   profiles: Record<string, { run: (r: unknown, t: unknown) => Promise<void>; load?: unknown }>;
@@ -129,6 +130,7 @@ function makeVscode(workspace: string) {
           failed: (i: Item, m: TestMessage) => {
             events.push(`failed ${i.label}`);
             messages.set(i.label, m.message);
+            places.set(i.label, m.location);
           },
           errored: (i: Item, m: TestMessage) => {
             events.push(`errored ${i.label}`);
@@ -229,7 +231,10 @@ test("the Test Explorer integration discovers, runs, reports failures and covera
   await cap.profiles["Run"].run({ include: [file], exclude: [] }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) });
   assert.ok(events.includes("passed halves four"), events.join(" | "));
   assert.ok(events.includes("failed halves wrongly"), events.join(" | "));
-  assert.match(messages.get("halves wrongly") ?? "", /expected three/);
+  assert.strictEqual(messages.get("halves wrongly"), "expected three");
+  const place = places.get("halves wrongly");
+  assert.strictEqual(path.basename(place?.uri.fsPath ?? ""), "calc.fn");
+  assert.deepStrictEqual(place?.range, new Position(13, 2), "expected the marker on the assertion");
 
   // One test on its own, with coverage.
   events.length = 0;

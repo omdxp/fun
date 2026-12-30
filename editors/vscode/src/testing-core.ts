@@ -73,18 +73,27 @@ function findBlockEnd(lines: string[], start: number): number {
   return start;
 }
 
+/** A failed assertion as `fun test` printed it. */
+export interface Failure {
+  /** What it said, over as many lines as it took. Empty when it has none. */
+  message: string;
+  /** Where it is, when the compiler says: a path, and one-based numbers. */
+  place?: { path: string; line: number; column: number };
+}
+
 /** One test's outcome as `fun test` printed it. */
 export interface TestOutcome {
   name: string;
   passed: boolean;
-  /** Assertion messages printed for it. Empty for a pass. */
-  messages: string[];
+  /** The failed assertion. Undefined for a pass. */
+  failure?: Failure;
 }
 
 // `test: <name> ... PASS` / `... FAIL`. The name is everything up to the last
 // " ... " so a name that itself contains dots survives.
 const resultRe = /^test: (.*) \.\.\. (PASS|FAIL)\s*$/;
-const assertionRe = /^Assertion failed: (.*)$/;
+const assertionRe = /^Assertion failed(?:: (.*))?$/;
+const placeRe = /^  at (.+):(\d+):(\d+)$/;
 
 /** Reads a line of standard output as a test result, if it is one. */
 export function parseResultLine(
@@ -95,30 +104,51 @@ export function parseResultLine(
   return { name: m[1], passed: m[2] === "PASS" };
 }
 
-/** Reads a line of standard error as an assertion message, if it is one. */
-export function parseAssertionLine(line: string): string | undefined {
-  const m = assertionRe.exec(line.replace(/\r$/, ""));
-  return m ? m[1] : undefined;
+/** Collects failed assertions from standard error, a line at a time. */
+export class FailureReader {
+  readonly failures: Failure[] = [];
+  private open: Failure | undefined;
+
+  /** Reads `line`: false when it is no part of a failed assertion. */
+  read(line: string): boolean {
+    const text = line.replace(/\r$/, "");
+    const started = assertionRe.exec(text);
+    if (started) {
+      this.open = { message: started[1] ?? "" };
+      this.failures.push(this.open);
+      return true;
+    }
+    // Compilers before 0.119.0 give no place to end the message with.
+    if (text === "[Error]") this.open = undefined;
+    if (!this.open) return false;
+    const place = placeRe.exec(text);
+    if (place) {
+      this.open.place = { path: place[1], line: Number(place[2]), column: Number(place[3]) };
+      this.open = undefined;
+    } else {
+      this.open.message += "\n" + text;
+    }
+    return true;
+  }
 }
 
 /**
- * Pairs each failed test with its assertion message. Results go to standard
- * output and assertion messages to standard error, and the two streams reach
- * the editor in no guaranteed order, so they cannot be matched by arrival. A
- * failing test stops at its first failed assertion, which prints exactly one
- * message, so the k-th message belongs to the k-th failure. That holds when
- * tests run one at a time, which is why the editor asks for that
- * (FUN_TEST_INTRA_JOBS=1). A failure with no message gets an empty list.
+ * Pairs each failed test with its assertion. Results go to standard output
+ * and failed assertions to standard error, and the two streams reach the
+ * editor in no guaranteed order, so they cannot be matched by arrival. A
+ * failing test stops at its first failed assertion, so the k-th assertion
+ * belongs to the k-th failed test. That holds when tests run one at a time,
+ * which is why the editor asks for that (FUN_TEST_INTRA_JOBS=1).
  */
-export function attachMessages(
+export function attachFailures(
   outcomes: { name: string; passed: boolean }[],
-  messages: string[],
+  failures: Failure[],
 ): TestOutcome[] {
   let next = 0;
   return outcomes.map((o) => ({
     name: o.name,
     passed: o.passed,
-    messages: o.passed ? [] : next < messages.length ? [messages[next++]] : [],
+    failure: o.passed ? undefined : failures[next++],
   }));
 }
 

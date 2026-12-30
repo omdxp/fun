@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import * as assert from "node:assert";
 import {
-  attachMessages,
-  parseAssertionLine,
+  attachFailures,
+  FailureReader,
   parseResultLine,
   buildTestArgs,
   countLines,
@@ -65,13 +65,29 @@ test("parseResultLine reads results, including names with dots and CRLF", () => 
   assert.strictEqual(parseResultLine("Assertion failed: x"), undefined);
 });
 
-test("parseAssertionLine reads assertion messages only", () => {
-  assert.strictEqual(parseAssertionLine("Assertion failed: expected 3"), "expected 3");
-  assert.strictEqual(parseAssertionLine("Assertion failed: with CR\r"), "with CR");
-  assert.strictEqual(parseAssertionLine("[Error]"), undefined);
+test("FailureReader reads messages and where they are", () => {
+  const reader = new FailureReader();
+  assert.strictEqual(reader.read("[Error]"), false);
+  for (const line of [
+    "Assertion failed: expected 3\r",
+    "  at src/a.fn:12:5\r",
+    "Assertion failed",
+    "  at C:/w/b.fn:3:1",
+    "Assertion failed: one line",
+    "and another",
+    "  at a b.fn:9:2",
+  ]) {
+    assert.strictEqual(reader.read(line), true, line);
+  }
+  assert.strictEqual(reader.read("something else"), false);
+  assert.deepStrictEqual(reader.failures, [
+    { message: "expected 3", place: { path: "src/a.fn", line: 12, column: 5 } },
+    { message: "", place: { path: "C:/w/b.fn", line: 3, column: 1 } },
+    { message: "one line\nand another", place: { path: "a b.fn", line: 9, column: 2 } },
+  ]);
 });
 
-test("attachMessages pairs the k-th message with the k-th failure", () => {
+test("attachFailures pairs the k-th assertion with the k-th failed test", () => {
   const outcomes = [
     { name: "a", passed: true },
     { name: "b", passed: false },
@@ -79,11 +95,11 @@ test("attachMessages pairs the k-th message with the k-th failure", () => {
     { name: "d", passed: false },
     { name: "e", passed: false },
   ];
-  const paired = attachMessages(outcomes, ["msg b", "msg d"]);
-  assert.deepStrictEqual(paired.map((o) => o.messages), [[], ["msg b"], [], ["msg d"], []]);
-  assert.deepStrictEqual(attachMessages([{ name: "x", passed: false }], []), [
-    { name: "x", passed: false, messages: [] },
-  ]);
+  const paired = attachFailures(outcomes, [{ message: "msg b" }, { message: "msg d" }]);
+  assert.deepStrictEqual(
+    paired.map((o) => o.failure?.message),
+    [undefined, "msg b", undefined, "msg d", undefined],
+  );
 });
 
 const report = (files: Record<string, [number, number][]>) =>
