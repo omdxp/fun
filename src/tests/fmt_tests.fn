@@ -140,6 +140,22 @@ test "a constant times a name after an operator multiplies, never declares" {
   assert equals(got, format("{str}\n", want)), "expected each star spaced as multiplication";
 }
 
+test "a product passed to a call, grouped or held in a literal is spaced as one" {
+  str src = `const num SIZE = 2;
+  `const num MORE = 3;
+  `fun f(num a, Node* b) num {
+  `  let c = fun(Node* n) num { ret 1; };
+  `  let d = fun[&c](Node* n) num { ret 1; };
+  `  num[2] e = [SIZE*MORE, SIZE*a];
+  `  ret g(SIZE*MORE, (SIZE*a)) + (SIZE*MORE) as num;
+  `}`;
+  str got = format_source(src, "t.fn").unwrap();
+  for want : ["fun(Node* n)", "fun[&c](Node* n)", "[SIZE * MORE, SIZE * a]",
+    "g(SIZE * MORE, (SIZE * a)) + (SIZE * MORE) as num", "Node* b)"] {
+    assert contains(got, want), format("expected `{str}` in {str}", want, got);
+  }
+}
+
 test "groups imports at top, leaving every other top-level statement where it was written" {
   str src = `fun main() num{ret 0;}
   `use std.c.io;
