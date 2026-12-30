@@ -1463,6 +1463,16 @@ test "a closure capturing by reference stored in a field or a collection is noti
   );
 }
 
+test "every warning is written in `allow` by the name it's reported under" {
+  str names = "return_local_ptr,fit_non_exhaustive,fit_unreachable_branch,unreachable_code,assert_constant,unused_variable,unused_import,unused_function,unused_compound,unused_type_alias,missing_return,blocking_fork_deadlock,shared_mutable_capture_race,closure_captures_escaping_pointer,escaping_ref_capture,integer_literal_out_of_range,channel_capacity_overflow,no_cover";
+  Vec<str> each = split(names, ',');
+  defer each.free();
+  for name : each {
+    let id = warning_id_from_string(name);
+    assert id.is_some() && equals(warning_id_name(id.unwrap()), name), name;
+  }
+}
+
 test "returning an array that lives on the function's own stack is noticed" {
   notices(
     `fun names() str[] {
