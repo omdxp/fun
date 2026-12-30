@@ -1209,7 +1209,9 @@ pub fun manifest_const_node(str name, str value) Node {
   v.is_const = true;
   v.is_destructure = false;
   v.destructure_names.init(0);
-  ret node_new(.Variable(v));
+  Node n = node_new(.Variable(v));
+  n.flags.is_public = true;
+  ret n;
 }
 
 test "parses a package with a single executable" {
