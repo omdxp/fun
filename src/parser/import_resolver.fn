@@ -700,6 +700,14 @@ pub fun parse_program_cached(
   // `Pos.filename` too - still referenced by `merged`, part of what
   // this function returns, long after `visited` itself is done with it.
   defer visited.free();
+  str std_root = stdlib_root(entry_path);
+  str std_path = path_join(std_root, "std");
+  free(std_root);
+  str std_dir = _normalize_path(std_path);
+  free(std_path);
+  StdImports std_imports = std_imports_new(format("{str}/", std_dir));
+  free(std_dir);
+  defer std_imports.free();
   str symbols_key = _symbols_key(&global_symbols);
   // Deliberately never freed: on the path where a file's own parse
   // gets cached (see _parse_and_merge_source's own ParsedFile.symbols_key
@@ -719,7 +727,8 @@ pub fun parse_program_cached(
     &rename_keys,
     &rename_targets,
     cache,
-    symbols_key
+    symbols_key,
+    &std_imports
   );
   if err.is_some() {
     if keep_symbols {
@@ -747,6 +756,9 @@ pub fun parse_program_cached(
   // Two files may each keep a private name to themselves; see
   // `separate_private_names`.
   separate_private_names(&merged, normalized_entry_path);
+  // A module of the standard library's the program never imports itself
+  // gives its names up to the program's own.
+  yield_std_names(&merged, &std_imports);
   let cached_entry = cache.files.at(normalized_entry_path);
   if cached_entry.is_some() {
     ParsedFile held_entry = cached_entry.unwrap();
@@ -1355,7 +1367,8 @@ fun _parse_and_merge(
   Vec<str>*    rename_keys,
   Vec<str>*    rename_targets,
   ImportCache* cache,
-  str          symbols_key
+  str          symbols_key,
+  StdImports*  std_imports
 ) Option<str> {
   ret _parse_and_merge_source(
     path,
@@ -1368,7 +1381,8 @@ fun _parse_and_merge(
     rename_keys,
     rename_targets,
     cache,
-    symbols_key
+    symbols_key,
+    std_imports
   );
 }
 
@@ -1384,7 +1398,8 @@ fun _parse_and_merge_source(
   Vec<str>*    rename_keys,
   Vec<str>*    rename_targets,
   ImportCache* cache,
-  str          symbols_key
+  str          symbols_key,
+  StdImports*  std_imports
 ) Option<str> {
   path = _normalize_path(path);
   if visited.has(path) {
@@ -1537,6 +1552,7 @@ fun _parse_and_merge_source(
           free(resolved);
           ret missing;
         }
+        std_imports.note(path, _normalize_path(resolved));
         let ierr = _parse_and_merge(
           resolved,
           merged,
@@ -1547,7 +1563,8 @@ fun _parse_and_merge_source(
           rename_keys,
           rename_targets,
           cache,
-          symbols_key
+          symbols_key,
+          std_imports
         );
         // Passed by value: `_parse_and_merge_source`'s own internal
         // `path = _normalize_path(path);` only rebinds its own copy,

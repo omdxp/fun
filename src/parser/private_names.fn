@@ -178,6 +178,107 @@ pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
   }
 }
 
+// Which of the standard library's files the program imports itself, rather
+// than through another of them.
+pub compound StdImports {
+  // The library's directory, ending in a slash.
+  str      dir;
+  Set<str> direct;
+}
+
+pub fun std_imports_new(str dir) StdImports {
+  ret StdImports{dir = dir, direct = set_init<str>("", 16)};
+}
+
+impl StdImports {
+  pub has_file(str file) flag {
+    ret starts_with(file, self.dir);
+  }
+
+  // Notes that `from` imports `file`, which is this table's to free.
+  pub note(str from, str file) {
+    if !self.has_file(from) && self.has_file(file) && !self.direct.has(file) {
+      self.direct.add(file);
+    } else {
+      free(file);
+    }
+  }
+
+  pub free() {
+    for file : self.direct {
+      free(file);
+    }
+    self.direct.free();
+    free(self.dir);
+  }
+}
+
+// Whether the compiler itself knows the standard library's `name`, by that
+// spelling, so it can't be given up.
+fun is_compiler_known(str name) flag {
+  if starts_with(name, "fmt_") {
+    ret true;
+  }
+  fit name {
+    "Option", "Result", "Vec", "Error", "ErrorKind", "Iterator", "Range", "StringBuilder",
+    "Sized", "Display", "To", "From", "Clonable", "format", "print_fmt", "println_fmt", "len" -> {
+      ret true;
+    }
+    _ -> { ret false; }
+  }
+}
+
+// Gives the standard library's public names up to the program's, where both
+// declare one and the program doesn't import the library's file itself:
+// `std.log` brings `std.term` along, which mustn't keep a program from a
+// `Color` of its own. The library's gets its file's name added, in every
+// file of the library's. Imported by the program, the two clash as any two
+// public names do.
+pub fun yield_std_names(Vec<Node>* nodes, StdImports* imports) {
+  Set<str> own = set_init<str>("", 64);
+  defer own.free();
+  for n : *nodes {
+    flag is_type = false;
+    flag binding = false;
+    let name = declared_name(&n, &is_type, &binding);
+    if name.is_some() && n.has_pos && n.flags.is_public && !imports.has_file(n.pos.filename) {
+      own.add(name.unwrap());
+    }
+  }
+  if own.len() == 0 {
+    ret;
+  }
+  num i = 0;
+  for i < nodes.len() {
+    Node n = nodes.get(i);
+    i += 1;
+    flag is_type = false;
+    flag binding = false;
+    let declared = declared_name(&n, &is_type, &binding);
+    if declared.is_none() || !n.has_pos || !n.flags.is_public || binding {
+      continue;
+    }
+    str name = declared.unwrap();
+    str file = n.pos.filename;
+    if !own.has(name) || !imports.has_file(file) || imports.direct.has(file) ||
+      is_compiler_known(name) {
+      continue;
+    }
+    str tag = file_tag_base(file);
+    str renamed = format("{str}__std_{str}", name, tag);
+    free(tag);
+    num j = 0;
+    for j < nodes.len() {
+      Node cur = nodes.get(j);
+      if cur.has_pos && imports.has_file(cur.pos.filename) {
+        rename_in(&cur, name, renamed, is_type);
+        nodes.set(j, cur);
+      }
+      j += 1;
+    }
+  }
+}
+
 // Renames `old` to `new` in `dt` and every type nested inside it.
 fun rename_dtype(DataType* dt, str old, str new) {
   if dt == nil {

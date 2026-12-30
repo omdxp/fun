@@ -2048,6 +2048,13 @@ fun main() {
   name added (`near__clock`). A file's own private name also wins over a public
   one of the same name from another file. A public name is still one
   name for the whole program, so two `pub` declarations of it conflict.
+- **A standard module the program doesn't import itself keeps out of its
+  way.** `std.log` uses `std.term`, which declares a public `Color`; a
+  program that imports only `std.log` can still declare a `pub compound
+  Color` of its own, and each side uses its own. Import `std.term` too and
+  the two conflict, as any two public names do. The few types the
+  compiler itself relies on, such as `Option`, `Vec` and `Error`, can't be
+  declared again.
 
 ## C Interop
 
