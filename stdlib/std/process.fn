@@ -246,6 +246,72 @@ pub fun run(str[] argv) Result<ProcessResult, Error> {
   ret .Ok(result);
 }
 
+// Runs `argv[0]` (searched via PATH) with the arguments `argv`, handing
+// `on_line` each line it writes as it's written, output and errors in the
+// order they came, without the line's end. Returns its exit code once it
+// has exited, or `Err` if it couldn't be started. A line is only `on_line`'s
+// until it returns.
+pub fun run_lines(str[] argv, closure(str) void on_line) Result<num, Error> {
+  num read_end = 0;
+  num write_end = 0;
+  if _open_pipe(&read_end, &write_end) != 0 {
+    ret err_kind(.System, "process.run_lines: pipe failed", -1);
+  }
+  _ = fflush(nil);
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, write_end, 1);
+  posix_spawn_file_actions_adddup2(&fa, write_end, 2);
+  posix_spawn_file_actions_addclose(&fa, read_end);
+  posix_spawn_file_actions_addclose(&fa, write_end);
+  pid_t pid = 0;
+  str[] envp = _child_env();
+  let spawn_rc = posix_spawnp(&pid, argv[0], &fa, nil, argv, envp);
+  free(envp);
+  posix_spawn_file_actions_destroy(&fa);
+  close(write_end);
+  if spawn_rc != 0 {
+    close(read_end);
+    ret err_kind(.System, "process.run_lines: spawn failed", -1);
+  }
+  StringBuilder line = string_builder_init(256);
+  defer line.free();
+  chr[4096] chunk;
+  for true {
+    num n = read(read_end, chunk, 4096);
+    if n <= 0 {
+      break;
+    }
+    num i = 0;
+    for i < n {
+      if chunk[i] == '\n' {
+        _hand_line(&line, on_line);
+      } else {
+        line.append_char(chunk[i]);
+      }
+      i += 1;
+    }
+  }
+  if line.len() > 0 {
+    _hand_line(&line, on_line);
+  }
+  close(read_end);
+  ret .Ok(_wait_exit_code(pid));
+}
+
+// Hands what `line` holds to `on_line`, less a carriage return at its end,
+// and empties it.
+fun _hand_line(StringBuilder* line, closure(str) void on_line) {
+  str text = line.build();
+  num n = len(text);
+  if n > 0 && text[n - 1] == '\r' {
+    text[n - 1] = '\0';
+  }
+  on_line(text);
+  free(text);
+  line.clear();
+}
+
 // Spawns `argv[0]` (searched via PATH) with the given NULL-terminated
 // argument vector and inherited stdio (stdin/stdout/stderr all pass
 // straight through to the caller's own, unlike `run`), waits for it to
@@ -377,4 +443,20 @@ test "the program finds its own file and the directory it runs in" {
   assert is_abs(exe) && exists(exe), "expected the running program's absolute path";
   str dir = current_dir();
   assert is_abs(dir) && is_dir(dir), "expected the working directory's absolute path";
+}
+
+test "run_lines hands over each line a program writes, then its exit code" {
+  str program = exe_path();
+  defer free(program);
+  // This test binary, asked for a test it doesn't have, says so and fails.
+  str[] argv = [program, "no such test", nil];
+  Vec<str> lines;
+  lines.init(4);
+  Vec<str>* seen = &lines;
+  let code = run_lines(argv, fun(str line) {
+    seen.push(substr(line, 0, len(line)));
+  });
+  assert code.is_ok() && code.unwrap() == 1, "expected the program's own exit code";
+  assert lines.len == 1, "expected its one line";
+  assert equals(lines.get(0), "no test named \"no such test\" found"), "expected the line without its end";
 }
