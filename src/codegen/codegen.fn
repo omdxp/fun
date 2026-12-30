@@ -12498,6 +12498,19 @@ impl Codegen {
         // An overloaded operator as the receiver (`(a + b).scale(2)`): it
         // is a call to `op_add` in all but spelling, resolved the same
         // type-first, render-once way an operator's own nested operand
+  // The type a conditional's branches share, from whichever says one.
+  _ternary_dtype(TernaryNode t) Option<DataType> {
+    let of_then = self.infer_arg_dtype(t.then_val);
+    if of_then.is_some() {
+      ret of_then;
+    }
+    let of_else = self.infer_arg_dtype(t.else_val);
+    if of_else.is_some() {
+      ret of_else;
+    }
+    ret self.infer_let_expr_type(t.then_val);
+  }
+
         // already is - left unhandled, the receiver had no type at all
         // and the method call failed outright.
         // `[]` keeps its own dedicated case just below (it maps to
@@ -12533,6 +12546,25 @@ impl Codegen {
                   if edt.is_array {
                     // A real array's own element star (if any) survives
                     // indexing unchanged; the array-ness is what decays.
+      // `(up ? a.next() : a.prev()).scale(2)`: typed by its branches and
+      // rendered once, as a call's result is.
+      .Ternary(t) -> {
+        let pick = self.resolve_operator_operand(recv);
+        if pick.is_some() {
+          ChainResolution picked = self.materialize_operator_operand(pick.unwrap(), recv)?;
+          picked.text = format("({str})", picked.text);
+          ret .Some(picked);
+        }
+        let pick_dt = self._ternary_dtype(t)?;
+        ChainResolution r;
+        r.type_name = self.resolve_type_name(pick_dt)?;
+        str pick_text = self._render_once(recv, t.cond)?;
+        r.text = format("({str})", pick_text);
+        r.is_pointer = dtype_is_pointer(pick_dt);
+        r.dtype = .Some(pick_dt);
+        r.is_call_result = true;
+        ret .Some(r);
+      }
                     elem_is_pointer = dtype_is_pointer(edt);
                     elem_dtype = .Some(_one_level_array_decay(edt));
                   } else {
