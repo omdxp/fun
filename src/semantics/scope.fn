@@ -8,9 +8,9 @@ use std.c.mem;
 // A single declared name (variable, parameter, loop binding, ...) visible
 // within a Scope.
 pub compound ScopeEntity {
-  flag on_stack;
+  flag  on_stack;
   Node* node;
-  flag has_node;
+  flag  has_node;
   // True only when `node` is also the exact pointer a `Parser.create_node`
   // call copied *by value* into `state.nodes` for this same declaration
   // (currently just a plain `let`/variable declaration, `parse_variable`) -
@@ -19,7 +19,7 @@ pub compound ScopeEntity {
   // may free what they point to. Freeing this entity's own `node` still
   // frees `node` itself (the wrapper `malloc(sizeof(Node))` this struct
   // alone owns), just never recurses into its contents.
-  flag node_is_shared;
+  flag  node_is_shared;
   // True only when `node` is the exact same pointer already owned by
   // something else entirely - currently just `self`, pushed into a
   // method's own `args: Vec<Node*>` by that identical pointer, not a
@@ -30,16 +30,16 @@ pub compound ScopeEntity {
   // synthetic `vargs`, a `fit`-arm binding, ...) is registered in
   // scope but never copied or shared anywhere else, so it alone owns
   // what it points to, wrapper and contents both.
-  flag node_is_borrowed;
-  str name;
+  flag  node_is_borrowed;
+  str   name;
   // For multi-dimensional array elements: the root array name used to
   // compute sizeof chain bounds for nested for-iter loops. Empty for
   // non-multidim entities.
-  str multidim_root;
-  flag has_multidim_root;
+  str   multidim_root;
+  flag  has_multidim_root;
   // How many dimensions deep this element is from multidim_root (0 = root
   // itself).
-  num multidim_depth;
+  num   multidim_depth;
 }
 
 pub fun scope_entity_new(str name) ScopeEntity {
@@ -60,8 +60,8 @@ pub fun scope_entity_new(str name) ScopeEntity {
 // the names declared directly in it and a link to its enclosing scope.
 pub compound Scope {
   Vec<ScopeEntity*> entities;
-  Scope* parent;
-  flag has_parent;
+  Scope*            parent;
+  flag              has_parent;
 }
 
 pub fun scope_new() Scope {

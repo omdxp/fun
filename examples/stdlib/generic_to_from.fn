@@ -16,8 +16,8 @@ use std.shapes;
 use std.result;
 
 pub compound Config {
-  str name;
-  dec version;
+  str  name;
+  dec  version;
   flag stable;
 }
 

@@ -44,8 +44,8 @@ fun describe(HasSize s) str {
     // `Single` has exactly one instantiation implementing `HasSize`, so
     // the bare generic name resolves to `Single<num>` without needing
     // `<num>` spelled out.
-    Single(s2) -> { out = format("Single<num>, size {num}", s2.size()); }
-    _ -> {}
+    Single(s2)  -> { out = format("Single<num>, size {num}", s2.size()); }
+    _           -> {}
   }
   ret out;
 }

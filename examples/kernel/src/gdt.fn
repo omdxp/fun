@@ -3,10 +3,10 @@
 packed compound GdtEntry {
   u16 limit_low;
   u16 base_low;
-  u8 base_mid;
-  u8 access;
-  u8 granularity;
-  u8 base_high;
+  u8  base_mid;
+  u8  access;
+  u8  granularity;
+  u8  base_high;
 }
 
 packed compound GdtPointer {
@@ -21,12 +21,12 @@ GdtPointer gdt_ptr;
 
 fun gdt_set_gate(num i, u32 base, u32 limit, u8 access, u8 gran) {
   gdt[i] = GdtEntry{
-    limit_low = (limit & 0xFFFF) as u16,
-    base_low = (base & 0xFFFF) as u16,
-    base_mid = ((base >> 16) & 0xFF) as u8,
-    access = access,
+    limit_low   = (limit & 0xFFFF) as u16,
+    base_low    = (base & 0xFFFF) as u16,
+    base_mid    = ((base >> 16) & 0xFF) as u8,
+    access      = access,
     granularity = (((limit >> 16) & 0x0F) | (gran & 0xF0)) as u8,
-    base_high = ((base >> 24) & 0xFF) as u8
+    base_high   = ((base >> 24) & 0xFF) as u8
   };
 }
 

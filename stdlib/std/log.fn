@@ -23,9 +23,9 @@ pub enum LogLevel {
   // Verbose diagnostic logging.
   Debug = 10,
   // General informational messages.
-  Info = 20,
+  Info  = 20,
   // Warning conditions.
-  Warn = 30,
+  Warn  = 30,
   // Error conditions.
   Error = 40,
   // Unrecoverable errors; the emitter flushes after a Fatal record.
@@ -67,7 +67,7 @@ pub enum FieldVal {
 // An ordered key/value pair attached to a log record.
 pub compound Field {
   // The field's own name.
-  str key;
+  str      key;
   // The field's own value.
   FieldVal val;
 }
@@ -109,30 +109,30 @@ pub fun fflag(str k, flag v) Field {
 // Logger configuration. Cheap to copy; the fluent setters return a new Logger.
 pub compound Logger {
   // Minimum severity to emit.
-  LogLevel level;
+  LogLevel  level;
   // Output rendering format.
   LogFormat format;
   // Destination.
-  Sink sink;
+  Sink      sink;
   // Prefix each record with a timestamp.
-  flag with_timestamp;
+  flag      with_timestamp;
   // Optional logger name (empty = none).
-  str name;
+  str       name;
   // When true, Warn/Error/Fatal go to stderr even if `sink` is stdout.
-  flag route_err;
+  flag      route_err;
   // Whether text records are colored.
-  LogColor color;
+  LogColor  color;
 }
 
 // Creates a Text logger writing to stdout with timestamps on, filtering below `level`.
 pub fun logger_init(
-  LogLevel level,
-  LogFormat format = .Text,
-  Sink sink = .Stdout,
-  flag with_timestamp = true,
-  str name = "",
-  flag route_err = false,
-  LogColor color = .Auto
+  LogLevel  level,
+  LogFormat format         = .Text,
+  Sink      sink           = .Stdout,
+  flag      with_timestamp = true,
+  str       name           = "",
+  flag      route_err      = false,
+  LogColor  color          = .Auto
 ) Logger {
   Logger l;
   l.level = level;
@@ -157,8 +157,8 @@ pub fun level_name(LogLevel level) str {
   fit level {
     .Trace -> { ret "TRACE"; }
     .Debug -> { ret "DEBUG"; }
-    .Info -> { ret "INFO"; }
-    .Warn -> { ret "WARN"; }
+    .Info  -> { ret "INFO"; }
+    .Warn  -> { ret "WARN"; }
     .Error -> { ret "ERROR"; }
     .Fatal -> { ret "FATAL"; }
   }
@@ -170,8 +170,8 @@ fun level_style(LogLevel level) Style {
   fit level {
     .Trace -> { ret style(.Gray); }
     .Debug -> { ret style(.BrightBlue); }
-    .Info -> { ret style(.Green); }
-    .Warn -> { ret style(.Yellow).bold(); }
+    .Info  -> { ret style(.Green); }
+    .Warn  -> { ret style(.Yellow).bold(); }
     .Error -> { ret style(.Red).bold(); }
     .Fatal -> { ret style(.BrightWhite).on(.Red).bold(); }
   }
@@ -217,9 +217,9 @@ fun json_escape_into(StringBuilder* b, str s) {
 // Append a FieldVal to `b` in Text form (`value`), no key.
 fun field_val_text_into(StringBuilder* b, FieldVal* v) {
   fit *v {
-    .Str(s) -> { text_value_into(b, s); }
-    .Num(n) -> { b.append_num(n); }
-    .Dec(d) -> { b.append_dec(d, 6); }
+    .Str(s)  -> { text_value_into(b, s); }
+    .Num(n)  -> { b.append_num(n); }
+    .Dec(d)  -> { b.append_dec(d, 6); }
     .Flag(x) -> { b.append(format_flag(x)); }
   }
 }
@@ -268,8 +268,8 @@ fun field_val_json_into(StringBuilder* b, FieldVal* v) {
       json_escape_into(b, s);
       b.append_char('"');
     }
-    .Num(n) -> { b.append_num(n); }
-    .Dec(d) -> { b.append_dec(d, 6); }
+    .Num(n)  -> { b.append_num(n); }
+    .Dec(d)  -> { b.append_dec(d, 6); }
     .Flag(x) -> { b.append(format_flag(x)); }
   }
 }
@@ -280,29 +280,29 @@ fun field_val_json_into(StringBuilder* b, FieldVal* v) {
 // is below the logger threshold, so every builder method and `emit()` are no-ops.
 pub compound LogRecord {
   // Severity this record was opened at.
-  LogLevel level;
+  LogLevel   level;
   // Record message.
-  str msg;
+  str        msg;
   // Structured fields attached via the builder methods.
   Vec<Field> fields;
   // Copied logger config so `emit()` is self-contained.
-  LogLevel min;
+  LogLevel   min;
   // Copied from the logger: the wire format to emit as.
-  LogFormat format;
+  LogFormat  format;
   // Copied from the logger: where `emit()` writes to.
-  Sink sink;
+  Sink       sink;
   // Copied from the logger: whether to stamp a timestamp field.
-  flag with_timestamp;
+  flag       with_timestamp;
   // Copied from the logger: the logger's own name field, if any.
-  str name;
+  str        name;
   // Copied from the logger: whether an `Error`/`Fatal` record also
   // goes to stderr, even when `sink` points elsewhere.
-  flag route_err;
+  flag       route_err;
   // Copied from the logger: whether a text record is colored.
-  LogColor color;
+  LogColor   color;
   // False when this record is below the logger's threshold; every builder
   // method and `emit()` become no-ops so filtered-out logging stays cheap.
-  flag live;
+  flag       live;
 }
 
 impl LogRecord {
@@ -657,7 +657,7 @@ fun _test_logger(str path, LogLevel level, LogFormat format) Logger {
 fun _test_output(Logger l, str path) str {
   fit l.sink {
     .File(f) -> { f.close(); }
-    _ -> {}
+    _        -> {}
   }
   str out = read_all(path);
   remove_file(path);

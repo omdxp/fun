@@ -29,8 +29,8 @@ enum CTokKind {
 
 compound CTok {
   CTokKind kind;
-  str text;
-  num line;
+  str      text;
+  num      line;
 }
 
 fun ctok(CTokKind kind, str text, num line) CTok {
@@ -183,29 +183,29 @@ fun c_tokenize(str src) Vec<CTok> {
 // with its arguments).
 compound Macro {
   Vec<CTok> body;
-  flag function_like;
+  flag      function_like;
 }
 
 // The header as the preprocessor leaves it: the tokens of every branch
 // taken, macros expanded, and the object-like macros defined at the top
 // level in the order they were written.
 compound Preprocessed {
-  Vec<CTok> tokens;
+  Vec<CTok>       tokens;
   Map<str, Macro> macros;
-  Vec<str> defined_order;
+  Vec<str>        defined_order;
 }
 
 // Evaluates a constant integer expression over tokens, the language of
 // `#if`, enumerator values and array sizes.
 compound ExprEval {
-  Vec<CTok>* toks;
-  num pos;
+  Vec<CTok>*       toks;
+  num              pos;
   Map<str, Macro>* macros;
-  Map<str, num>* names;
+  Map<str, num>*   names;
   // In an `#if`, an unknown name is 0, as the preprocessor treats it;
   // anywhere else it makes the expression not constant.
-  flag in_directive;
-  flag failed;
+  flag             in_directive;
+  flag             failed;
 }
 
 fun number_value(str text, flag* is_float) num {
@@ -382,21 +382,21 @@ fun apply_binary(str op, num a, num b, flag* failed) num {
   fit op {
     "||" -> { ret (a != 0 || b != 0) ? 1 : 0; }
     "&&" -> { ret (a != 0 && b != 0) ? 1 : 0; }
-    "|" -> { ret a | b; }
-    "^" -> { ret a ^ b; }
-    "&" -> { ret a & b; }
+    "|"  -> { ret a | b; }
+    "^"  -> { ret a ^ b; }
+    "&"  -> { ret a & b; }
     "==" -> { ret a == b ? 1 : 0; }
     "!=" -> { ret a != b ? 1 : 0; }
-    "<" -> { ret a < b ? 1 : 0; }
-    ">" -> { ret a > b ? 1 : 0; }
+    "<"  -> { ret a < b ? 1 : 0; }
+    ">"  -> { ret a > b ? 1 : 0; }
     "<=" -> { ret a <= b ? 1 : 0; }
     ">=" -> { ret a >= b ? 1 : 0; }
     "<<" -> { ret a << b; }
     ">>" -> { ret a >> b; }
-    "+" -> { ret a + b; }
-    "-" -> { ret a - b; }
-    "*" -> { ret a * b; }
-    _ -> {}
+    "+"  -> { ret a + b; }
+    "-"  -> { ret a - b; }
+    "*"  -> { ret a * b; }
+    _    -> {}
   }
   if b == 0 {
     *failed = true;
@@ -413,16 +413,16 @@ fun eval_tokens(
   Macro>* macros,
   Map<str,
   num>* names,
-  flag in_directive,
+  flag  in_directive,
   flag* ok
 ) num {
   ExprEval e = ExprEval{
-    toks = toks,
-    pos = 0,
-    macros = macros,
-    names = names,
+    toks         = toks,
+    pos          = 0,
+    macros       = macros,
+    names        = names,
     in_directive = in_directive,
-    failed = false
+    failed       = false
   };
   num v = e.ternary();
   *ok = !e.failed && e.pos == toks.len;
@@ -447,7 +447,7 @@ fun all_active(Vec<CondFrame>* stack) flag {
 fun expand_into(
   Vec<CTok>* out,
   Vec<CTok>* src,
-  num* at,
+  num*       at,
   Map<str,
   Macro>* macros,
   Set<str>* expanding
@@ -582,8 +582,8 @@ fun preprocess(Vec<CTok>* toks, Vec<str>* defines, str* error) Preprocessed {
       flag now = top.parent_active && !top.taken && cond;
       stack.push(
         CondFrame{
-          active = now,
-          taken = top.taken || now,
+          active        = now,
+          taken         = top.taken || now,
           parent_active = top.parent_active
         }
       );
@@ -634,20 +634,20 @@ fun preprocess(Vec<CTok>* toks, Vec<str>* defines, str* error) Preprocessed {
 // sizes after a declarator, and for a function or function pointer its
 // signature.
 compound CType {
-  str base;
-  num ptr;
+  str      base;
+  num      ptr;
   Vec<num> arrays;
-  flag is_fn;
+  flag     is_fn;
   // How many pointers point at the function: 0 for a function type
   // (`typedef void F(int)`), 1 for a function pointer.
-  num fn_ptr;
-  CSig* sig;
+  num      fn_ptr;
+  CSig*    sig;
 }
 
 compound CSig {
-  CType ret_type;
+  CType      ret_type;
   Vec<CType> params;
-  flag variadic;
+  flag       variadic;
 }
 
 fun ctype_named(str base) CType {
@@ -672,7 +672,7 @@ enum DeclKind {
 }
 
 compound Field {
-  str name;
+  str   name;
   CType ctype;
 }
 
@@ -690,16 +690,16 @@ compound Enumerator {
 }
 
 compound Decl {
-  DeclKind kind;
-  str name;
+  DeclKind        kind;
+  str             name;
   // Alias: the aliased type; Function: its signature as a function type.
-  CType ctype;
-  Vec<Field> fields;
+  CType           ctype;
+  Vec<Field>      fields;
   Vec<Enumerator> items;
   // Const: the Fun type and the literal.
-  str const_type;
-  str const_value;
-  num line;
+  str             const_type;
+  str             const_value;
+  num             line;
 }
 
 fun decl_new(DeclKind kind, str name, num line) Decl {
@@ -717,22 +717,22 @@ fun decl_new(DeclKind kind, str name, num line) Decl {
 
 // Reads declarations off the preprocessed tokens.
 compound DeclParser {
-  Vec<CTok>* toks;
-  num pos;
+  Vec<CTok>*       toks;
+  num              pos;
   Map<str, Macro>* macros;
   // Enumerators and numeric macros seen so far, for the expressions
   // that follow.
-  Map<str, num> names;
-  Vec<Decl> decls;
+  Map<str, num>    names;
+  Vec<Decl>        decls;
   // Struct and enum tags to the typedef name that names them.
-  Map<str, str> tags;
-  Vec<str> skipped;
-  Vec<Nested> nested;
-  num anon_count;
+  Map<str, str>    tags;
+  Vec<str>         skipped;
+  Vec<Nested>      nested;
+  num              anon_count;
   // The tag of a body read in the declaration being parsed, which a
   // typedef in that same declaration names.
-  str body_tag;
-  str error;
+  str              body_tag;
+  str              error;
 }
 
 fun is_qualifier(str s) flag {
@@ -747,7 +747,7 @@ fun is_basic_word(str s) flag {
   fit s {
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
     "bool" -> { ret true; }
-    _ -> { ret false; }
+    _      -> { ret false; }
   }
 }
 
@@ -1206,10 +1206,10 @@ impl DeclParser {
 
 // Everything the header declares, in the order it declares it.
 compound Header {
-  Vec<Decl> decls;
+  Vec<Decl>     decls;
   Map<str, str> tags;
-  Vec<str> skipped;
-  Vec<Nested> nested;
+  Vec<str>      skipped;
+  Vec<Nested>   nested;
 }
 
 fun parse_header(str src, Vec<str>* defines) Result<Header, str> {
@@ -1260,10 +1260,10 @@ fun parse_header(str src, Vec<str>* defines) Result<Header, str> {
 // Fills `c` with the Fun type and literal for a macro whose body is a
 // constant number; false for any other macro.
 fun macro_constant(
-  Macro* m,
+  Macro*           m,
   Map<str, Macro>* macros,
-  Map<str, num>* names,
-  Decl* c
+  Map<str, num>*   names,
+  Decl*            c
 ) flag {
   Vec<CTok> body;
   body.init(m.body.len);
@@ -1384,35 +1384,35 @@ fun hex_literal(num v) str {
 // What a run of bindgen is asked for.
 pub compound BindgenOptions {
   // The compound holding the functions, and the stem of its loader.
-  str name;
+  str      name;
   // Taken off each function's name to make its field's.
-  str prefix;
+  str      prefix;
   Vec<str> defines;
-  str header_name;
+  str      header_name;
   // A function the library lacks is left nil rather than failing the
   // load, for a library built with only some of what its header declares.
-  flag allow_missing;
+  flag     allow_missing;
 }
 
 // Turns C types into Fun ones for one header.
 compound TypeMap {
-  Header* header;
+  Header*         header;
   // Names the generated file declares.
-  Set<str> declared;
+  Set<str>        declared;
   // Typedefs of a function type rather than a pointer to one.
-  Set<str> fn_typedefs;
+  Set<str>        fn_typedefs;
   // Typedefs naming an enum, which C sizes as an int.
-  Set<str> enum_types;
+  Set<str>        enum_types;
   // Types used but declared nowhere, emitted as opaque.
-  Set<str> opaque;
-  Vec<str> opaque_order;
+  Set<str>        opaque;
+  Vec<str>        opaque_order;
   // Structs, unions, enums and typedefs by the name they're emitted
   // under, as indexes into the header's declarations.
-  Map<str, num> by_name;
+  Map<str, num>   by_name;
   // Typedefs of a pointer, which a Fun alias can't be: each is written
   // out as the pointer where it's used.
   Map<str, CType> pointer_typedefs;
-  str error;
+  str             error;
 }
 
 impl TypeMap {
@@ -1432,11 +1432,11 @@ impl TypeMap {
     str ft = self.fun_type(plain, context);
     num size = 0;
     fit ft {
-      "i8", "u8", "chr", "flag" -> { size = 1; }
-      "i16", "u16" -> { size = 2; }
-      "i32", "u32", "f32" -> { size = 4; }
+      "i8", "u8", "chr", "flag"  -> { size = 1; }
+      "i16", "u16"               -> { size = 2; }
+      "i32", "u32", "f32"        -> { size = 4; }
       "i64", "u64", "f64", "str" -> { size = 8; }
-      _ -> {}
+      _                          -> {}
     }
     if ends_with(ft, "*") || starts_with(ft, "fun(") {
       size = 8;
@@ -1529,25 +1529,25 @@ impl TypeMap {
         }
         ret equals(b, "char") ? "chr" : "i8";
       }
-      "unsigned char" -> { ret "u8"; }
+      "unsigned char"               -> { ret "u8"; }
       "short", "short int", "signed short", "signed short int" -> { ret "i16"; }
       "unsigned short", "unsigned short int", "short unsigned int" -> { ret "u16"; }
       "int", "signed", "signed int" -> { ret "i32"; }
-      "unsigned", "unsigned int" -> { ret "u32"; }
+      "unsigned", "unsigned int"    -> { ret "u32"; }
       "long long", "long long int", "signed long long", "signed long long int" -> { ret "i64"; }
       "unsigned long long", "unsigned long long int" -> { ret "u64"; }
-      "float" -> { ret "f32"; }
-      "double" -> { ret "f64"; }
-      "bool", "_Bool" -> { ret "flag"; }
-      "int8_t" -> { ret "i8"; }
-      "int16_t" -> { ret "i16"; }
-      "int32_t" -> { ret "i32"; }
+      "float"                       -> { ret "f32"; }
+      "double"                      -> { ret "f64"; }
+      "bool", "_Bool"               -> { ret "flag"; }
+      "int8_t"                      -> { ret "i8"; }
+      "int16_t"                     -> { ret "i16"; }
+      "int32_t"                     -> { ret "i32"; }
       "int64_t", "intptr_t", "ptrdiff_t", "ssize_t", "intmax_t" -> { ret "i64"; }
-      "uint8_t" -> { ret "u8"; }
-      "uint16_t" -> { ret "u16"; }
-      "uint32_t" -> { ret "u32"; }
+      "uint8_t"                     -> { ret "u8"; }
+      "uint16_t"                    -> { ret "u16"; }
+      "uint32_t"                    -> { ret "u32"; }
       "uint64_t", "uintptr_t", "size_t", "uintmax_t" -> { ret "u64"; }
-      _ -> {}
+      _                             -> {}
     }
     if contains(b, "long") || equals(b, "wchar_t") {
       if equals(self.error, "") {
@@ -1700,8 +1700,8 @@ pub fun bindgen_source(str src, BindgenOptions* opts) Result<str, str> {
   for d : h.decls {
     fit d.kind {
       .Struct -> { tm.declared.add(d.name); }
-      .Union -> { tm.declared.add(d.name); }
-      .Enum -> { tm.declared.add(d.name); }
+      .Union  -> { tm.declared.add(d.name); }
+      .Enum   -> { tm.declared.add(d.name); }
       .Alias -> {
         if d.ctype.ptr > 0 && !d.ctype.is_fn {
           tm.pointer_typedefs.put(d.name, d.ctype);
@@ -2058,11 +2058,11 @@ fun read_with_includes(str path, Set<str>* seen) str {
 // writes the bindings to `output`, or prints them when it is empty, and
 // reports anything left out on stderr.
 pub fun bindgen_command(
-  str input,
-  str output,
-  str name,
-  str prefix,
-  flag allow_missing,
+  str       input,
+  str       output,
+  str       name,
+  str       prefix,
+  flag      allow_missing,
   Vec<str>* defines
 ) num {
   if equals(input, "") {
@@ -2082,10 +2082,10 @@ pub fun bindgen_command(
   }
   str src = bindgen_read_header(input);
   BindgenOptions opts = BindgenOptions{
-    name = equals(name, "") ? bindgen_default_name(input) : name,
-    prefix = prefix,
-    defines = *defines,
-    header_name = basename(input),
+    name          = equals(name, "") ? bindgen_default_name(input) : name,
+    prefix        = prefix,
+    defines       = *defines,
+    header_name   = basename(input),
     allow_missing = allow_missing
   };
   let generated = bindgen_source(src, &opts);

@@ -4,8 +4,8 @@ use std.rand as r;
 use std.option;
 
 compound Person<T> {
-  T name;
-  num age;
+  T           name;
+  num         age;
   Option<str> nickname;
 }
 

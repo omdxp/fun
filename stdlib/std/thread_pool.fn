@@ -17,9 +17,9 @@ pub compound ThreadPool {
   // Contiguous worker thread handles.
   Thread[] workers;
   // Number of worker slots.
-  num size;
+  num      size;
   // True when worker storage is usable.
-  flag has_storage;
+  flag     has_storage;
 }
 
 // Creates a thread pool with `size` worker handles (negative values become

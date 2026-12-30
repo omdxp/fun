@@ -29,10 +29,10 @@ pub compound WaitGroup {
   // the other's update. That let `wait()` observe a stale, too-low count
   // and return before every task had actually finished, letting the
   // caller (often `main`) tear down state forked tasks were still using.
-  num expected;
+  num          expected;
   // Guards `expected` (not `signals`, which is already internally
   // synchronized on its own).
-  Mutex mu;
+  Mutex        mu;
 }
 
 // Creates a WaitGroup expecting `n` tasks to each call `done()` once;

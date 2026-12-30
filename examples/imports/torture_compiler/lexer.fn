@@ -73,7 +73,7 @@ impl Lexer {
       '(' -> { ret Token.LParen; }
       ')' -> { ret Token.RParen; }
       ',' -> { ret Token.Comma; }
-      _ -> { ret Token.Eof; }
+      _   -> { ret Token.Eof; }
     }
   }
 }
@@ -87,7 +87,7 @@ pub fun tokenize(str src) Vec<Token> {
     out.push(t);
     fit t {
       Token.Eof -> { ret out; }
-      _ -> {}
+      _         -> {}
     }
   }
   ret out;

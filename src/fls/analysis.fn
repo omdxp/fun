@@ -41,11 +41,11 @@ fun _debug_imports() flag {
 pub compound Analyzed {
   // False when the text could not be lexed or its imports could not be
   // resolved, which is ordinary while a reader is typing.
-  flag lexed;
-  flag parsed;
-  num version;
-  Vec<Token> tokens;
-  ProgramMergeResult program;
+  flag                  lexed;
+  flag                  parsed;
+  num                   version;
+  Vec<Token>            tokens;
+  ProgramMergeResult    program;
   // Every public symbol this revision's own imports carry, handed back
   // by `parse_program_cached` instead of being freed there - kept here
   // so the next edit's own fast-reparse attempt (see `_try_fast_reparse`
@@ -53,7 +53,7 @@ pub compound Analyzed {
   // context a full parse would have given it, without re-walking the
   // whole import graph just to rebuild it.
   GlobalSymbolsSnapshot symbols;
-  flag has_symbols;
+  flag                  has_symbols;
   // The real reason this revision's imports failed to resolve (e.g.
   // "import not found: stdlib/std/log.fn"), kept so `diagnose()` can show
   // it instead of a generic placeholder. Empty, but still a real
@@ -61,7 +61,7 @@ pub compound Analyzed {
   // is true or `lexed` is false - the only case this is ever non-empty is
   // a lexable file whose own text parses standalone but whose imports did
   // not resolve.
-  str import_error;
+  str                   import_error;
 }
 
 // A top-level declaration's own identity: its kind and the name(s)
@@ -74,10 +74,10 @@ pub compound Analyzed {
 // `_try_fast_reparse`'s own header comment).
 compound DeclIdentity {
   flag valid;
-  str kind_tag;
-  str name;
+  str  kind_tag;
+  str  name;
   // Impl's own shape_name, when it has one; empty otherwise.
-  str extra;
+  str  extra;
 }
 
 // `Node*` version, for scanning a stored `entry_nodes` in place
@@ -231,12 +231,12 @@ pub compound AnalysisCache {
   Map<str, Analyzed> entries;
   // What every file the open documents import last parsed as. An edit
   // changes one file, so the rest are reused rather than read again.
-  ImportCache imports;
+  ImportCache        imports;
   // What `TARGET_OS`/`TARGET_ARCH` say in every document: this machine's
   // OS, and its CPU once the server that owns this cache asks the system,
   // which only a native one can.
-  str target_os;
-  str target_arch;
+  str                target_os;
+  str                target_arch;
 }
 
 pub fun analysis_cache_new() AnalysisCache {

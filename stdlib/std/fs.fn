@@ -646,10 +646,10 @@ pub fun set_file_mode(str path, num mode) Result<flag, Error> {
 // on success, -1 on an open/read/write/flush failure or null src/dst, -2 if
 // the copy buffer can't be allocated, and -3 if cancelled.
 pub async fun copy_file_progress_async(
-  str src,
-  str dst,
-  num chunk_size,
-  Channel<num>* progress_updates,
+  str                 src,
+  str                 dst,
+  num                 chunk_size,
+  Channel<num>*       progress_updates,
   ChannelCancelToken* cancel_token
 ) num {
   if src == nil || dst == nil {
@@ -724,9 +724,9 @@ pub async fun copy_file_progress_async(
 // between lines. Returns the number of lines sent on success, -1 on invalid
 // args or a file open/read failure, and -3 if cancelled.
 pub async fun read_lines_into_channel_async(
-  str path,
-  num max_len,
-  Channel<str>* out_lines,
+  str                 path,
+  num                 max_len,
+  Channel<str>*       out_lines,
   ChannelCancelToken* cancel_token
 ) num {
   if path == nil || out_lines == nil || max_len <= 1 {

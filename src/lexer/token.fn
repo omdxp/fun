@@ -45,13 +45,13 @@ pub compound Pos {
 
 // A single lexical token: its kind, value, and source span.
 pub compound Token {
-  TokKind type;
+  TokKind   type;
   TokenData data;
-  Pos pos;
+  Pos       pos;
   // True when whitespace (space/tab) follows the token, as opposed to the
   // next token being immediately adjacent. This is what tells `Vec<T>`
   // and `Type*` apart from a comparison or a multiplication.
-  flag whitespace;
+  flag      whitespace;
   // True for a backtick-delimited raw string literal (`` `...` ``). Unlike
   // an ordinary `"..."` string (whose `.Sval` data keeps escape sequences
   // verbatim, ready for direct re-embedding in C), a raw string's data
@@ -59,7 +59,7 @@ pub compound Token {
   // must escape this content when emitting the C string literal, and the
   // formatter must reproduce the backtick spelling verbatim rather than
   // requoting the buffer.
-  flag is_raw_string;
+  flag      is_raw_string;
 }
 
 // Frees `t`'s own heap-allocated content: `Sval`'s string, the only
@@ -69,7 +69,7 @@ pub compound Token {
 fun free_token_contents(Token* t) {
   fit t.data {
     .Sval(s) -> { free(s); }
-    _ -> {}
+    _        -> {}
   }
 }
 
@@ -93,7 +93,7 @@ pub fun free_token_vec(Vec<Token>* tokens) {
 pub fun token_is_operator(Token t, str val) flag {
   fit t.data {
     .Sval(s) -> { ret t.type == .Operator && equals(s, val); }
-    _ -> { ret false; }
+    _        -> { ret false; }
   }
 }
 
@@ -101,7 +101,7 @@ pub fun token_is_operator(Token t, str val) flag {
 pub fun token_is_keyword(Token t, str val) flag {
   fit t.data {
     .Sval(s) -> { ret t.type == .Keyword && equals(s, val); }
-    _ -> { ret false; }
+    _        -> { ret false; }
   }
 }
 
@@ -109,7 +109,7 @@ pub fun token_is_keyword(Token t, str val) flag {
 pub fun token_is_symbol(Token t, chr val) flag {
   fit t.data {
     .Cval(c) -> { ret t.type == .Symbol && c == val; }
-    _ -> { ret false; }
+    _        -> { ret false; }
   }
 }
 

@@ -350,7 +350,7 @@ impl NetAddr {
 // One datagram received: how many bytes landed in the buffer, and who
 // sent it.
 pub compound Datagram {
-  num len;
+  num     len;
   NetAddr from;
 }
 
@@ -430,19 +430,19 @@ impl UdpSocket {
 }
 
 compound TcpRoundtripOffloadJob {
-  num fd;
-  str send_buf;
-  str recv_buf;
-  num recv_len;
+  num                 fd;
+  str                 send_buf;
+  str                 recv_buf;
+  num                 recv_len;
   ChannelCancelToken* cancel_token;
-  num result_rc;
+  num                 result_rc;
 }
 
 fun _tcp_roundtrip_core(
-  num fd,
-  str send_buf,
-  str recv_buf,
-  num recv_len,
+  num                 fd,
+  str                 send_buf,
+  str                 recv_buf,
+  num                 recv_len,
   ChannelCancelToken* cancel_token
 ) num {
   if recv_buf == nil || recv_len <= 0 {
@@ -495,10 +495,10 @@ fun _tcp_roundtrip_offload_worker(raw* arg) raw* {
 // already-connected socket. Returns bytes read on success, -1 on invalid
 // args or a write/read failure, and -3 if cancelled.
 pub async fun tcp_roundtrip_async(
-  num fd,
-  str send_buf,
-  str recv_buf,
-  num recv_len,
+  num                 fd,
+  str                 send_buf,
+  str                 recv_buf,
+  num                 recv_len,
   ChannelCancelToken* cancel_token
 ) num {
   ret _tcp_roundtrip_core(fd, send_buf, recv_buf, recv_len, cancel_token);
@@ -508,10 +508,10 @@ pub async fun tcp_roundtrip_async(
 // thread so it doesn't block the caller. Returns the same codes, or a thread
 // start/join error code when spawn/join fails.
 pub async fun tcp_roundtrip_offload_async(
-  num fd,
-  str send_buf,
-  str recv_buf,
-  num recv_len,
+  num                 fd,
+  str                 send_buf,
+  str                 recv_buf,
+  num                 recv_len,
   ChannelCancelToken* cancel_token
 ) num {
   if recv_buf == nil || recv_len <= 0 {
@@ -550,8 +550,8 @@ pub async fun tcp_roundtrip_offload_async(
 // the channel is closed, -1 on invalid args or a malformed URL, -2 if
 // request allocation fails, and -3 if cancelled.
 pub async fun build_http_get_to_channel_async(
-  str raw_url,
-  Channel<str>* out_requests,
+  str                 raw_url,
+  Channel<str>*       out_requests,
   ChannelCancelToken* cancel_token
 ) num {
   if raw_url == nil || out_requests == nil {

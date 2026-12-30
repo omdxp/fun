@@ -16,8 +16,8 @@ use std.c.mem;
 // declared in an imported file, not just one already declared earlier
 // in the same file.
 pub compound GlobalSymbolInfo {
-  str symbol_name;
-  str file_path;
+  str  symbol_name;
+  str  file_path;
   flag is_function;
   flag is_public;
   flag is_compound;
@@ -39,12 +39,12 @@ pub compound ParseState {
   // Token stream and read cursor. `pindex` is the index of the next token a
   // peek/advance will return.
   Vec<Token> tokens;
-  num pindex;
+  num        pindex;
 
   // The most recently peeked/advanced-to token, used by `err` to attach a
   // precise source span to a diagnostic.
   Token current_token;
-  flag has_current_token;
+  flag  has_current_token;
 
   // Diagnostic position used when no `current_token` is available yet (e.g.
   // before the first token is read).
@@ -59,15 +59,15 @@ pub compound ParseState {
 
   // Scope tracking.
   Scope* scope_root;
-  flag has_scope_root;
+  flag   has_scope_root;
   Scope* scope_current;
-  flag has_scope_current;
+  flag   has_scope_current;
 
   // The symbol table currently receiving new declarations, plus every table
   // created so far during this parse (one per module/import, mirroring the
   // original).
-  SymbolTable* active_table;
-  flag has_active_table;
+  SymbolTable*      active_table;
+  flag              has_active_table;
   Vec<SymbolTable*> tables;
 
   // Cross-module duplicate-symbol detection (see `register_symbol`).
@@ -78,7 +78,7 @@ pub compound ParseState {
   // `Name{...}` initializer can forward-reference a type declared later
   // in the same file. See `prescan_forward_type_names`.
   Map<str, flag> forward_type_names;
-  flag forward_type_names_scanned;
+  flag           forward_type_names_scanned;
   // Every top-level variable and function name in this file, found by
   // the same scan, so a function can read a global or name a function
   // declared further down.
@@ -89,7 +89,7 @@ pub compound ParseState {
   // True while reading the target type of `value as T`, where a `*`
   // followed by an operand (`x as u8 * 2`) is multiplication, not a
   // pointer star.
-  flag in_conversion_type;
+  flag           in_conversion_type;
 
   // Gates `err()`'s stderr output; set false by tests that expect a clean
   // parse failure without polluting test output.
@@ -100,8 +100,8 @@ pub compound ParseState {
   // The last error reported, kept as data. A caller that is not a
   // terminal, such as a language server, reads it from here rather than
   // scraping what was printed.
-  str error_message;
-  Pos error_pos;
+  str  error_message;
+  Pos  error_pos;
   flag has_error;
 }
 

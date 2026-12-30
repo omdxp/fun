@@ -8,7 +8,7 @@ use std.c.io;
 
 // A singly-linked list node whose `next` is nil at the tail.
 compound Node {
-  num val;
+  num   val;
   Node* next;
 }
 

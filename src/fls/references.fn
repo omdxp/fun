@@ -20,7 +20,7 @@ use std.c.mem;
 
 // One place a name is written.
 pub compound Occurrence {
-  str document_uri;
+  str  document_uri;
   Span span;
 }
 
@@ -68,10 +68,10 @@ pub fun document_highlights(AnalysisCache* cache, Document doc, num line, num ch
 // client is sent.
 pub fun references(
   AnalysisCache* cache,
-  Documents* docs,
-  Document doc,
-  num line,
-  num character
+  Documents*     docs,
+  Document       doc,
+  num            line,
+  num            character
 ) str {
   str name = name_at(cache, doc, line, character);
   if equals(name, "") {
@@ -113,10 +113,10 @@ pub fun references(
 // same program doesn't just shadow it, it breaks the build the moment
 // both declarations sit in one merged program together.
 fun _collides_with_existing(
-  AnalysisCache* cache,
-  Documents* docs,
+  AnalysisCache*   cache,
+  Documents*       docs,
   Vec<Occurrence>* found,
-  str new_name
+  str              new_name
 ) flag {
   Vec<str> checked;
   checked.init(4);
@@ -150,11 +150,11 @@ fun _collides_with_existing(
 // is refused rather than applied.
 pub fun rename_symbol(
   AnalysisCache* cache,
-  Documents* docs,
-  Document doc,
-  num line,
-  num character,
-  str new_name
+  Documents*     docs,
+  Document       doc,
+  num            line,
+  num            character,
+  str            new_name
 ) str {
   if !is_identifier(new_name) {
     ret "null";
@@ -247,7 +247,7 @@ pub fun name_at(AnalysisCache* cache, Document doc, num line, num character) str
   Token t = found.unwrap();
   fit t.type {
     .Identifier -> { ret token_word(t); }
-    _ -> {}
+    _           -> {}
   }
   ret "";
 }
@@ -278,11 +278,11 @@ pub fun is_identifier(str s) flag {
 
 // Every place `name` is written, across the documents a client holds.
 pub fun _collect_occurrences(
-  AnalysisCache* cache,
-  Documents* docs,
-  str name,
+  AnalysisCache*      cache,
+  Documents*          docs,
+  str                 name,
   Option<Declaration> target,
-  Vec<Occurrence>* out
+  Vec<Occurrence>*    out
 ) {
   Vec<str> uris = docs.all_uris();
   defer uris.free();
@@ -326,10 +326,10 @@ fun _same_declaration(Declaration a, Declaration b) flag {
 // nothing resolves, since a file that doesn't parse right now still
 // spells the name.
 fun _occurrence_matches(
-  AnalysisCache* cache,
-  Document d,
-  Vec<Token>* tokens,
-  Token tok,
+  AnalysisCache*      cache,
+  Document            d,
+  Vec<Token>*         tokens,
+  Token               tok,
   Option<Declaration> target
 ) flag {
   if target.is_none() {
@@ -348,12 +348,12 @@ fun _occurrence_matches(
 
 // Every place `name` is written in `d` alone that belongs with `target`.
 fun _occurrences_in_doc(
-  AnalysisCache* cache,
-  Document d,
-  str document_uri,
-  str name,
+  AnalysisCache*      cache,
+  Document            d,
+  str                 document_uri,
+  str                 name,
   Option<Declaration> target,
-  Vec<Occurrence>* out
+  Vec<Occurrence>*    out
 ) {
   Analyzed read = cache.of(d);
   if !read.lexed {

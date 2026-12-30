@@ -79,7 +79,7 @@ pub fun keywords() Vec<str> {
 pub fun is_boolean_keyword(str s) flag {
   fit s {
     "true", "false" -> { ret true; }
-    _ -> { ret false; }
+    _               -> { ret false; }
   }
 }
 
@@ -89,7 +89,7 @@ pub fun is_boolean_keyword(str s) flag {
 pub fun op_treated_as_one(chr op) flag {
   fit op {
     '(', '[', ',', '*', '?' -> { ret true; }
-    _ -> { ret false; }
+    _                       -> { ret false; }
   }
 }
 
@@ -111,6 +111,6 @@ pub fun op_valid(str op) flag {
     "<<", "<<=", ">", "<", ">=", "<=", "||", "&&", "|", "&", "++", "--", "=", "!=", "==", "(",
     "[", ",", ".", "..", "...", ":", "::", "~", "<-", "%", "->", "#", "$", "?", "?!",
     "!?" -> { ret true; }
-    _ -> { ret false; }
+    _    -> { ret false; }
   }
 }

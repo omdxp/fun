@@ -18,10 +18,10 @@ pub enum SymbolKind {
 
 // A named entry in a SymbolTable.
 pub compound Symbol {
-  SymbolKind kind;
-  str name;
+  SymbolKind   kind;
+  str          name;
   SymbolTable* symbol_table;
-  flag has_symbol_table;
+  flag         has_symbol_table;
 }
 
 pub fun symbol_new(str name) Symbol {
@@ -36,7 +36,7 @@ pub fun symbol_new(str name) Symbol {
 // Maps names to symbols within one module/scope.
 pub compound SymbolTable {
   Vec<Symbol> symbols;
-  str name;
+  str         name;
 }
 
 pub fun symbol_table_new(str name) SymbolTable {
@@ -50,6 +50,6 @@ pub fun symbol_table_new(str name) SymbolTable {
 pub fun get_node_symbol(Symbol s) Option<Node> {
   fit s.kind {
     .NodeSym(n) -> { ret .Some(n); }
-    _ -> { ret .None; }
+    _           -> { ret .None; }
   }
 }

@@ -27,7 +27,7 @@ use std.ctype;
 use std.c.mem;
 
 // What a client is told when there is nothing to say.
-const str NO_HOVER = "null";
+const str NO_HOVER    = "null";
 const str NO_LOCATION = "[]";
 
 // The hover for the position `line`/`character` in `doc`, as the result
@@ -69,7 +69,7 @@ compound _ActiveGenericScope {
   // go-to-definition can jump there, the same way hovering it shows its
   // bound.
   Vec<Pos> positions;
-  num body_depth;
+  num      body_depth;
 }
 
 // The number of leading angle characters `s` is made entirely of, or 0
@@ -482,7 +482,7 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
         fit t.data {
           .Num(_) -> { is_chain_num = true; }
           .Dec(_) -> { is_chain_num = true; }
-          _ -> {}
+          _       -> {}
         }
         if is_chain_num && _preceded_by_dot(&tokens, t) {
           let chained = _resolve_chained_tuple_hover(
@@ -499,10 +499,10 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
         }
       }
       fit t.data {
-        .Num(n) -> { ret _hover_result(_int_literal_doc(n), span_of(t, doc.text)); }
-        .Dec(d) -> { ret _hover_result(_dec_literal_doc(d), span_of(t, doc.text)); }
+        .Num(n)  -> { ret _hover_result(_int_literal_doc(n), span_of(t, doc.text)); }
+        .Dec(d)  -> { ret _hover_result(_dec_literal_doc(d), span_of(t, doc.text)); }
         .Cval(c) -> { ret _hover_result(_char_literal_doc(c), span_of(t, doc.text)); }
-        _ -> { ret NO_HOVER; }
+        _        -> { ret NO_HOVER; }
       }
     }
     .Identifier -> {
@@ -1152,12 +1152,12 @@ fun _file_start_location_result(str target_path) str {
 // walking the workspace root for files nobody's opened yet is
 // `_ensure_workspace_indexed`'s own job, done by the caller first.
 pub fun definition_workspace_wide(
-  AnalysisCache* cache,
-  Documents* docs,
+  AnalysisCache*        cache,
+  Documents*            docs,
   WorkspaceSymbolTable* symbols,
-  Document doc,
-  num line,
-  num character
+  Document              doc,
+  num                   line,
+  num                   character
 ) str {
   str local = definition(cache, doc, line, character);
   if !equals(local, NO_LOCATION) {
@@ -1176,7 +1176,7 @@ pub fun definition_workspace_wide(
   Token t = found.unwrap();
   fit t.type {
     .Identifier -> {}
-    _ -> { ret NO_LOCATION; }
+    _           -> { ret NO_LOCATION; }
   }
   str name = token_word(t);
   if !equals(import_target(&tokens, doc.path, line, character), "") {
@@ -1299,7 +1299,7 @@ pub fun type_definition(AnalysisCache* cache, Document doc, num line, num charac
   Token t = found.unwrap();
   fit t.type {
     .Identifier -> {}
-    _ -> { ret NO_LOCATION; }
+    _           -> { ret NO_LOCATION; }
   }
 
   let declared = resolve_at(cache, doc, &tokens, t, line);
@@ -1308,11 +1308,11 @@ pub fun type_definition(AnalysisCache* cache, Document doc, num line, num charac
   }
   Declaration d = declared.unwrap();
   fit d.kind {
-    .Compound -> { ret _location_result(doc, d); }
-    .Enum -> { ret _location_result(doc, d); }
-    .Shape -> { ret _location_result(doc, d); }
+    .Compound  -> { ret _location_result(doc, d); }
+    .Enum      -> { ret _location_result(doc, d); }
+    .Shape     -> { ret _location_result(doc, d); }
     .TypeAlias -> { ret _location_result(doc, d); }
-    _ -> {}
+    _          -> {}
   }
 
   // A variant's type is the enum it belongs to, however it was written
@@ -1356,10 +1356,10 @@ pub fun type_definition(AnalysisCache* cache, Document doc, num line, num charac
 // something the program declares.
 pub fun resolve_at(
   AnalysisCache* cache,
-  Document doc,
-  Vec<Token>* tokens,
-  Token t,
-  num line
+  Document       doc,
+  Vec<Token>*    tokens,
+  Token          t,
+  num            line
 ) Option<Declaration> {
   str name = token_word(t);
   if equals(name, "") {
@@ -1641,7 +1641,7 @@ fun _receiver_of(Vec<Token>* tokens, Token t) str {
   Token b = before.unwrap();
   fit b.type {
     .Identifier -> { ret token_word(b); }
-    _ -> {}
+    _           -> {}
   }
   ret "";
 }
@@ -1699,8 +1699,8 @@ fun _preceded_by_dot(Vec<Token>* tokens, Token t) flag {
     // for instance) - `bd` being numeric here is exactly what makes
     // `t` (`this` function's own argument) a THIRD-OR-DEEPER hop rather
     // than the chain's first.
-    .Number -> { ret true; }
-    _ -> {}
+    .Number     -> { ret true; }
+    _           -> {}
   }
   // `?!(err)`'s own case falls out of the `)` check above for free
   // (it doesn't care which call/group the paren closes, just that
@@ -1785,7 +1785,7 @@ pub fun is_return_value(Vec<Token>* tokens, Token t) flag {
     }
     fit tok.type {
       .Keyword -> { ret equals(token_word(tok), "ret"); }
-      _ -> {}
+      _        -> {}
     }
     i = i - 1;
   }
@@ -1805,10 +1805,10 @@ pub fun is_return_value(Vec<Token>* tokens, Token t) flag {
 // none of them apply.
 fun _dot_shorthand_context_type(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Token t,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Token       t,
+  str         file,
+  num         line
 ) str {
   num dot_idx = index_of_token(tokens, t) - 1;
   for dot_idx >= 0 && !token_is_operator(tokens.get(dot_idx), ".") {
@@ -1823,10 +1823,10 @@ fun _dot_shorthand_context_type(
 // dot itself, before any of the variant's own name has been typed.
 pub fun dot_shorthand_context_type_at(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  num dot_idx,
-  str file,
-  num line
+  Vec<Node>*  program,
+  num         dot_idx,
+  str         file,
+  num         line
 ) str {
   num i = dot_idx - 1;
   for i >= 0 && tokens.get(i).type == .NewLine {
@@ -2026,10 +2026,10 @@ fun _error_slot_type(Vec<Node>* program, str file, num line) str {
 // and inlay_hints.fn already share for this exact job.
 fun _call_arg_expected_type(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  num dot_idx,
-  str file,
-  num line
+  Vec<Node>*  program,
+  num         dot_idx,
+  str         file,
+  num         line
 ) str {
   num depth = 0;
   num i = dot_idx - 1;
@@ -2500,9 +2500,9 @@ fun _float_type_doc(str w) str {
 // of one per request.
 fun _fresh_module_declaration(
   AnalysisCache* cache,
-  str from_file,
-  str import_path,
-  str word
+  str            from_file,
+  str            import_path,
+  str            word
 ) Option<Declaration> {
   str module_path = resolve_import_path(from_file, import_path);
   if !exists(module_path) {
@@ -2708,9 +2708,9 @@ fun _reversed_num_vec(Vec<num> v) Vec<num> {
 // Empty when `t` itself isn't numeric-chain-shaped.
 fun _chained_tuple_hops(
   Vec<Token>* tokens,
-  Token t,
-  str source_text,
-  Token* out_base_hop
+  Token       t,
+  str         source_text,
+  Token*      out_base_hop
 ) Vec<num> {
   Vec<num> hops;
   hops.init(4);
@@ -2765,11 +2765,11 @@ fun _chained_tuple_hops(
 // resolve to a tuple, or any hop is out of its own element's range.
 fun _resolve_chained_tuple_hover(
   Vec<Token>* tokens,
-  Token t,
-  Vec<Node>* program,
-  str file,
-  num source_line,
-  str source_text
+  Token       t,
+  Vec<Node>*  program,
+  str         file,
+  num         source_line,
+  str         source_text
 ) str {
   Token base_hop = t;
   let hops = _chained_tuple_hops(tokens, t, source_text, &base_hop);
@@ -2918,7 +2918,7 @@ fun _escaped_char_display(chr c) str {
     '\0' -> { ret substr(`\0`, 0, 2); }
     '\\' -> { ret substr(`\\`, 0, 2); }
     '\'' -> { ret substr(`\'`, 0, 2); }
-    _ -> { ret format("{chr}", c); }
+    _    -> { ret format("{chr}", c); }
   }
 }
 

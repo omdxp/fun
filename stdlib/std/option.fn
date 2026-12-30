@@ -39,7 +39,7 @@ impl Option<T> {
   pub is_some() flag {
     fit *self {
       .Some(v) -> { ret true; }
-      .None -> { ret false; }
+      .None    -> { ret false; }
     }
     ret false;
   }
@@ -48,7 +48,7 @@ impl Option<T> {
   pub is_none() flag {
     fit *self {
       .Some(v) -> { ret false; }
-      .None -> { ret true; }
+      .None    -> { ret true; }
     }
     ret true;
   }
@@ -57,7 +57,7 @@ impl Option<T> {
   pub unwrap_or(T fallback) T {
     fit *self {
       .Some(v) -> { ret v; }
-      .None -> { ret fallback; }
+      .None    -> { ret fallback; }
     }
     ret fallback;
   }
@@ -71,7 +71,7 @@ impl Option<T> {
   pub unwrap() T {
     fit *self {
       .Some(v) -> { ret v; }
-      .None -> { ret panic("called unwrap() on a None value"); }
+      .None    -> { ret panic("called unwrap() on a None value"); }
     }
   }
 
@@ -79,7 +79,7 @@ impl Option<T> {
   pub or(Option<T> other) Option<T> {
     fit *self {
       .Some(v) -> { ret .Some(v); }
-      .None -> { ret other; }
+      .None    -> { ret other; }
     }
     ret other;
   }
@@ -88,7 +88,7 @@ impl Option<T> {
   pub and(Option<T> other) Option<T> {
     fit *self {
       .Some(v) -> { ret other; }
-      .None -> { ret .None; }
+      .None    -> { ret .None; }
     }
     ret .None;
   }
@@ -111,7 +111,7 @@ impl Option<T> {
   pub map<U>(closure(T) U f) Option<U> {
     fit *self {
       .Some(v) -> { ret .Some(f(v)); }
-      .None -> { ret .None; }
+      .None    -> { ret .None; }
     }
     ret .None;
   }

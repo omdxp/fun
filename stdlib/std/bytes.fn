@@ -108,10 +108,10 @@ impl ByteWriter {
 
 // Reads values back from `len` bytes, in the order they were written.
 pub compound ByteReader {
-  u8* data;
-  num len;
+  u8*  data;
+  num  len;
   // The next byte to read.
-  num at;
+  num  at;
   // Set once a read ran past the end.
   flag failed;
 }

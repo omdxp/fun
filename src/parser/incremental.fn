@@ -96,7 +96,7 @@ fun _back_over_trivia(Vec<Token>* tokens, num at) num {
     }
     fit tokens.get(i).type {
       .Comment -> { first = i; }
-      _ -> {}
+      _        -> {}
     }
     i = i - 1;
   }
@@ -180,14 +180,14 @@ fun _ends_without_brace(Vec<Token>* tokens, num started, num at) flag {
 fun _starts_declaration(Token t) flag {
   fit t.type {
     .Keyword -> {}
-    _ -> { ret false; }
+    _        -> { ret false; }
   }
   fit t.data {
     .Sval(word) -> {
       fit word {
         "use", "pub", "fun", "async", "compound", "enum", "shape", "impl", "const", "test",
         "fuzz" -> { ret true; }
-        _ -> { ret false; }
+        _      -> { ret false; }
       }
     }
     _ -> {}
@@ -211,7 +211,7 @@ fun _is_trivia(Token t) flag {
   fit t.type {
     .Comment -> { ret true; }
     .NewLine -> { ret true; }
-    _ -> {}
+    _        -> {}
   }
   ret false;
 }

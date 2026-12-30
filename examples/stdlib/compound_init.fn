@@ -3,8 +3,8 @@
 use std.io;
 
 compound User {
-  str name;
-  num age;
+  str  name;
+  num  age;
   flag active;
 }
 

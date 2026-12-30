@@ -10,7 +10,7 @@ use std.c.mem;
 // Parsed command-line arguments.
 pub compound CliArgs {
   // parsed --key/--key=value flags
-  Map<str, str> opts;
+  Map<str, str>      opts;
   // Every value a repeatable flag (`-D name=value`, given more than
   // once) was seen with, in order - `opts` alone only ever keeps the
   // last one, a real and otherwise silent data-loss bug for any flag
@@ -20,12 +20,12 @@ pub compound CliArgs {
   // additional way to read every occurrence.
   Map<str, Vec<str>> all_opts;
   // non-flag arguments
-  Vec<str> positionals;
+  Vec<str>           positionals;
   // Set by cli_parse_flags when a value flag was the last argument, with
   // nothing following it to take as its value.
-  flag missing_value;
+  flag               missing_value;
   // Which flag was missing its value, when `missing_value` is set.
-  str missing_value_flag;
+  str                missing_value_flag;
 }
 
 // Records `value` under `key` in `m`, alongside whatever `key` already

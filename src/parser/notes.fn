@@ -5,7 +5,7 @@ use std.io;
 
 compound NotesTo {
   fun(str) void show;
-  flag taken;
+  flag          taken;
 }
 
 NotesTo notes_to;

@@ -41,7 +41,7 @@ pub fun spawn(closure() void task) RuntimeAsyncTask {
 // Where a `spawn_value` thread leaves its result. Shared by the thread
 // and the handle; whichever lets go of it last frees it.
 compound SpawnSlot<T> {
-  T result;
+  T           result;
   Atomic<num> refs;
 }
 
@@ -57,7 +57,7 @@ fun release_slot<T>(SpawnSlot<T>* slot) {
 // the thread and its result slot.
 pub compound Spawned<T> {
   RuntimeAsyncTask task;
-  SpawnSlot<T>* slot;
+  SpawnSlot<T>*    slot;
 }
 
 // Runs `task` on a new OS thread and returns a handle to join for its

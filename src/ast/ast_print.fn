@@ -78,14 +78,14 @@ pub fun print_node(Node* node, num depth) {
       fit data {
         .Num(n) -> { _line(depth + 1, format("Value: {num}", n)); }
         .Dec(d) -> { _line(depth + 1, format("Value: {dec}", d)); }
-        _ -> {}
+        _       -> {}
       }
     }
     .Identifier(name) -> { _line(depth + 1, format("Name: {str}", name)); }
-    .String(s) -> { _line(depth + 1, format("Value: \"{str}\"", s)); }
-    .Character(c) -> { _line(depth + 1, format("Value: '{chr}'", c)); }
-    .Boolean(v) -> { _line(depth + 1, format("Value: {str}", fmt_flag(v))); }
-    .Nil -> {}
+    .String(s)        -> { _line(depth + 1, format("Value: \"{str}\"", s)); }
+    .Character(c)     -> { _line(depth + 1, format("Value: '{chr}'", c)); }
+    .Boolean(v)       -> { _line(depth + 1, format("Value: {str}", fmt_flag(v))); }
+    .Nil              -> {}
     .Panic(msg) -> {
       _line(depth + 1, "Message:");
       print_node(msg, depth + 2);
@@ -219,7 +219,7 @@ pub fun print_node(Node* node, num depth) {
         }
       }
     }
-    .StatementBreak -> {}
+    .StatementBreak    -> {}
     .StatementContinue -> {}
     .StatementAssert(a) -> {
       _line(depth + 1, "Condition:");

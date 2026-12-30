@@ -14,7 +14,7 @@ pub compound Guarded<T> {
   Mutex __lock;
   // The protected value itself - never touched directly, only through
   // this compound's own `get`/`set`/`lock` methods.
-  T __value;
+  T     __value;
 }
 
 // Creates a guarded value holding `initial`. A bare `Guarded<T> g;` also

@@ -15,38 +15,38 @@ use std.thread_spawn;
 use std.time;
 use std.vec;
 
-const num FRAME_MS = 80;
-const num BAR_CELLS = 24;
+const num FRAME_MS       = 80;
+const num BAR_CELLS      = 24;
 // Room at the end of a file's line for its count and time.
 const num RESULT_COLUMNS = 26;
 // How wide a file's name is given, at most.
-const num NAME_COLUMNS = 64;
+const num NAME_COLUMNS   = 64;
 const num UTF8_CODE_PAGE = 65001;
 
 pub enum Tint {
-  Good = 32,
-  Bad = 31,
-  Busy = 36,
+  Good  = 32,
+  Bad   = 31,
+  Busy  = 36,
   Faint = 90
 }
 
 compound LiveView {
-  flag live;
-  flag colored;
-  num columns;
+  flag             live;
+  flag             colored;
+  num              columns;
   // The Windows console's code page before the view, put back after it.
-  num code_page;
-  Mutex lock;
+  num              code_page;
+  Mutex            lock;
   RuntimeAsyncTask ticker;
-  num started_ns;
-  num frame;
+  num              started_ns;
+  num              frame;
   // What the run counts, and how many of them have ended and failed. A
   // total of 0 shows no bar.
-  num total;
-  num done;
-  num failed;
+  num              total;
+  num              done;
+  num              failed;
   // What is running now, oldest first.
-  Vec<str> running;
+  Vec<str>         running;
 }
 
 LiveView view;

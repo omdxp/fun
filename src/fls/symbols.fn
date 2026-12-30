@@ -40,18 +40,18 @@ pub enum DeclarationKind {
 // A name's declaration: what it is, how to spell it back to a reader,
 // and where it was written.
 pub compound Declaration {
-  str name;
+  str             name;
   DeclarationKind kind;
   // The declaration as a reader would write it, e.g. `fun len(str s) num`
   // or `Vec<str>* data`.
-  str detail;
-  Pos pos;
+  str             detail;
+  Pos             pos;
   // The compound/enum this was found on (a field, a method, a
   // variant); empty for anything declared at the top level. A field
   // typed `num` has no type name of its own to link from its
   // `detail`, but "See also: its own compound" is still worth
   // showing.
-  str container;
+  str             container;
   // Whether this declaration was written `pub`. Meaningful for the
   // top-level kinds a cross-file lookup can actually reach (Function,
   // Compound, Enum, Shape, Global) and, matching `check_visibility`'s
@@ -59,7 +59,7 @@ pub compound Declaration {
   // for everything else (a field, a local, a parameter, a variant),
   // which this language has no independent `pub`/private concept for
   // at all.
-  flag is_public;
+  flag            is_public;
 }
 
 // Whether `d` is visible from `current_file`: always, from the same
@@ -78,7 +78,7 @@ pub fun declaration_visible_from(Declaration d, str current_file) flag {
 pub fun token_word(Token t) str {
   fit t.data {
     .Sval(s) -> { ret s; }
-    _ -> {}
+    _        -> {}
   }
   ret "";
 }
@@ -234,13 +234,13 @@ fun _base_type_name(DataType* dt) str {
   }
   fit dt.kind {
     .Void -> { ret substr("void", 0, 4); }
-    .Raw -> { ret substr("raw", 0, 3); }
-    .Chr -> { ret substr("chr", 0, 3); }
-    .Str -> { ret substr("str", 0, 3); }
-    .Dec -> { ret substr("dec", 0, 3); }
-    .Num -> { ret substr("num", 0, 3); }
-    .Bin -> { ret substr("flag", 0, 4); }
-    _ -> {}
+    .Raw  -> { ret substr("raw", 0, 3); }
+    .Chr  -> { ret substr("chr", 0, 3); }
+    .Str  -> { ret substr("str", 0, 3); }
+    .Dec  -> { ret substr("dec", 0, 3); }
+    .Num  -> { ret substr("num", 0, 3); }
+    .Bin  -> { ret substr("flag", 0, 4); }
+    _     -> {}
   }
   ret _demangled_alias_type_name(dt.type_str);
 }
@@ -302,10 +302,10 @@ pub fun render_function(FunctionNode f) str {
 // `T: dec | num` rather than the bare name. nil or an empty entry at a
 // given index renders that param bare, as before.
 fun _append_type_params(
-  StringBuilder* b,
-  flag has_type_params,
-  Vec<str>* type_params,
-  Vec<Vec<str>>* type_param_constraints,
+  StringBuilder*  b,
+  flag            has_type_params,
+  Vec<str>*       type_params,
+  Vec<Vec<str>>*  type_param_constraints,
   Vec<DataType*>* type_param_defaults
 ) {
   if !has_type_params || type_params.len == 0 {
@@ -516,12 +516,12 @@ fun _literal_value_text(Node* val) str {
         flag left_is_blank = false;
         fit e.left.kind {
           .Blank -> { left_is_blank = true; }
-          _ -> {}
+          _      -> {}
         }
         if left_is_blank {
           fit e.right.kind {
             .Identifier(name) -> { ret format(".{str}", name); }
-            _ -> {}
+            _                 -> {}
           }
         }
       }
@@ -533,10 +533,10 @@ fun _literal_value_text(Node* val) str {
     .Identifier(s) -> { ret substr(s, 0, len(s)); }
     .Number(d) -> {
       fit d {
-        .Num(n) -> { ret format_num(n); }
-        .Dec(x) -> { ret format_dec(x, 6); }
+        .Num(n)  -> { ret format_num(n); }
+        .Dec(x)  -> { ret format_dec(x, 6); }
         .Cval(c) -> { ret format("'{chr}'", c); }
-        _ -> { ret substr("", 0, 0); }
+        _        -> { ret substr("", 0, 0); }
       }
     }
     .String(s) -> {
@@ -625,13 +625,13 @@ fun _infer_global_const_type_depth(Node* val, Vec<Node>* program, num depth) str
   fit val.kind {
     .Number(d) -> {
       fit d {
-        .Dec(_) -> { ret "dec"; }
+        .Dec(_)  -> { ret "dec"; }
         .Cval(_) -> { ret "chr"; }
-        _ -> { ret "num"; }
+        _        -> { ret "num"; }
       }
     }
-    .String(_) -> { ret "str"; }
-    .Boolean(_) -> { ret "flag"; }
+    .String(_)    -> { ret "str"; }
+    .Boolean(_)   -> { ret "flag"; }
     .Character(_) -> { ret "chr"; }
     .Identifier(name) -> {
       // `pub const MID_X = BASE_X;`: a bare reference to another
@@ -1348,10 +1348,10 @@ pub fun _field_type_from_tokens(Vec<Token>* tokens, str type_name, str field_nam
 // (navigation.fn) can reach it without importing a module that
 // already imports navigation itself.
 pub fun chain_tail_type_from_tokens(
-  Vec<Token>* tokens,
-  str doc_path,
+  Vec<Token>*    tokens,
+  str            doc_path,
   AnalysisCache* cache,
-  num idx
+  num            idx
 ) str {
   Token tok = tokens.get(idx);
   if tok.type != .Identifier {
@@ -1717,9 +1717,9 @@ pub fun resolve_type_alias(Vec<Node>* program, str name, Vec<str>* args) str {
 
 pub fun lookup_field(
   Vec<Node>* program,
-  str type_name,
-  str field,
-  Vec<str> concrete_args
+  str        type_name,
+  str        field,
+  Vec<str>   concrete_args
 ) Option<Declaration> {
   // An alias's fields are the type it names.
   Vec<str> alias_args;
@@ -1797,12 +1797,12 @@ fun _names_compound(Vec<Node>* program, str name) flag {
 // `CompoundInitField` carries no position of its own to look up by.
 pub fun compound_literal_field_context(
   Vec<Token>* tokens,
-  Token field_tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  str* out_name,
-  Vec<str>* out_args
+  Token       field_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  str*        out_name,
+  Vec<str>*   out_args
 ) flag {
   *out_name = "";
   out_args.init(2);
@@ -1940,9 +1940,9 @@ pub fun compound_literal_field_context(
 // signature exactly as declared, template params included.
 pub fun lookup_method(
   Vec<Node>* program,
-  str type_name,
-  str method_name,
-  Vec<str> concrete_args
+  str        type_name,
+  str        method_name,
+  Vec<str>   concrete_args
 ) Option<Declaration> {
   // An alias's methods are the type it names.
   Vec<str> alias_args;
@@ -2074,9 +2074,9 @@ pub fun lookup_method(
 // signature instead.
 pub fun shape_method_declaration(
   Vec<Node>* program,
-  str shape_name,
-  str method_name,
-  Vec<str> concrete_args
+  str        shape_name,
+  str        method_name,
+  Vec<str>   concrete_args
 ) Option<Declaration> {
   num i = 0;
   for i < program.len {
@@ -2154,9 +2154,9 @@ pub fun render_shape_method(ShapeMethodSig m) str {
 // complete. The added entries are fresh strings, so a caller that wants
 // them freed drops everything past `concrete_args.len`.
 pub fun fill_default_args(
-  Vec<str>* type_params,
+  Vec<str>*       type_params,
   Vec<DataType*>* defaults,
-  Vec<str> concrete_args
+  Vec<str>        concrete_args
 ) Vec<str> {
   if concrete_args.len == 0 || concrete_args.len >= type_params.len {
     ret concrete_args;
@@ -2220,7 +2220,7 @@ pub fun fill_default_args(
 // the caller frees them all. `written` alone (cloned) when a default is
 // missing for some omitted parameter.
 fun _complete_generic_args(
-  Vec<str>* type_params,
+  Vec<str>*       type_params,
   Vec<DataType*>* defaults,
   Vec<DataType*>* written
 ) Vec<DataType*> {
@@ -2248,10 +2248,10 @@ fun _complete_generic_args(
 // otherwise `_complete_generic_args`'s fresh list, with `*completed` set so
 // the caller knows to free it.
 fun _args_with_defaults(
-  Vec<str>* type_params,
+  Vec<str>*       type_params,
   Vec<DataType*>* defaults,
   Vec<DataType*>* written,
-  flag* completed
+  flag*           completed
 ) Vec<DataType*> {
   *completed = false;
   if written.len == 0 || written.len >= type_params.len {
@@ -2279,8 +2279,8 @@ fun _free_completed_args(Vec<DataType*> args, flag completed) {
 // does. `concrete_args` comes back unchanged when the type has none.
 pub fun fill_default_args_for_type(
   Vec<Node>* program,
-  str type_name,
-  Vec<str> concrete_args
+  str        type_name,
+  Vec<str>   concrete_args
 ) Vec<str> {
   num i = 0;
   for i < program.len {
@@ -2520,10 +2520,10 @@ pub fun _param_type_from_piece(str piece) str {
 // for the bare type name.
 pub fun local_generic_args(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  str name,
-  str file,
-  num line
+  Vec<Node>*  program,
+  str         name,
+  str         file,
+  num         line
 ) Vec<str> {
   let found = _lookup_local(tokens, program, name, file, line);
   if found.is_none() {
@@ -2831,10 +2831,10 @@ pub fun detail_is_unresolved_let_infer(str detail) flag {
 // `inlay_hints.fn` uses to display it.
 pub fun type_name_of_local(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  str name,
-  str file,
-  num line
+  Vec<Node>*  program,
+  str         name,
+  str         file,
+  num         line
 ) str {
   let found = _lookup_local(tokens, program, name, file, line);
   if found.is_none() {
@@ -3345,8 +3345,8 @@ pub fun local_fn_declaration_from_tokens(Vec<Token>* tokens, str text, str path,
 // when no local `impl type_name` declares `method_name` this way.
 pub fun local_method_return_type_from_tokens(
   Vec<Token>* tokens,
-  str type_name,
-  str method_name
+  str         type_name,
+  str         method_name
 ) str {
   num i = 0;
   for i < tokens.len {
@@ -3438,9 +3438,9 @@ pub fun local_method_return_type_from_tokens(
 // method.
 pub fun local_method_signature_from_tokens(
   Vec<Token>* tokens,
-  str text,
-  str type_name,
-  str method_name
+  str         text,
+  str         type_name,
+  str         method_name
 ) str {
   // Same "look through to the element" `_members_from_tokens`/
   // `member_declaration_from_tokens` already give an array's own
@@ -3566,10 +3566,10 @@ pub fun local_method_signature_from_tokens(
 // builds its own result rather than pointing into something that
 // already exists.
 pub fun let_call_return_type_from_tokens(
-  Vec<Token>* tokens,
-  str doc_path,
+  Vec<Token>*    tokens,
+  str            doc_path,
   AnalysisCache* cache,
-  str name
+  str            name
 ) str {
   str callee = let_call_callee_from_tokens(tokens, name);
   if equals(callee, "") {
@@ -3590,10 +3590,10 @@ pub fun let_call_return_type_from_tokens(
 // without this document parsing: each resolved import parsed on its
 // own, first match wins. None when no import declares `name`.
 pub fun imported_fn_declaration_from_tokens(
-  Vec<Token>* tokens,
-  str doc_path,
+  Vec<Token>*    tokens,
+  str            doc_path,
   AnalysisCache* cache,
-  str name
+  str            name
 ) Option<Declaration> {
   Vec<str> import_paths = resolved_import_paths(tokens, doc_path);
   defer import_paths.free();
@@ -3643,11 +3643,11 @@ pub fun imported_fn_declaration_from_tokens(
 // used from a third) - the same precision ceiling every other lookup
 // in this fallback tier already accepts.
 pub fun member_declaration_from_tokens(
-  Vec<Token>* tokens,
-  str doc_path,
+  Vec<Token>*    tokens,
+  str            doc_path,
   AnalysisCache* cache,
-  str type_name,
-  str member_name
+  str            type_name,
+  str            member_name
 ) Option<Declaration> {
   // Same "look through to the element" `_members_from_tokens`
   // (completion.fn) already gives an array's own declared type
@@ -3764,8 +3764,8 @@ fun full_return_type_from_detail(str signature) str {
 // own arguments skipped over), whose type comes from the callee's
 // declared return type rather than a field lookup.
 compound ChainSeg {
-  str name;
-  flag is_call;
+  str   name;
+  flag  is_call;
   // The segment's own name token, needed only when `is_call` and it's
   // the chain's first segment (`chain_receiver`'s `first.is_call`
   // branch), to locate its own argument list in `tokens` for generic
@@ -3782,8 +3782,8 @@ compound ChainSeg {
   // parenthesized group's own closing `)` ends the leftward walk -
   // whatever precedes its matching `(` (a keyword like `await`,
   // another operator, or nothing) is not part of this chain.
-  flag is_paren_group;
-  flag paren_is_call;
+  flag  is_paren_group;
+  flag  paren_is_call;
   // Set for a `?`/`!`-propagated operand used directly as a receiver
   // (`get()?.field`, `x?.field`), with no intermediate `let`. Same
   // "always the chain's own first segment" contract as `is_paren_
@@ -3792,12 +3792,12 @@ compound ChainSeg {
   // whether that's a call, both needed to resolve the operand's own
   // type through `chain_ending_receiver` before unwrapping one level
   // (`Option<T>`/`Result<T, E>` to `T`) for the rest of the chain.
-  flag is_propagation;
-  flag propagation_is_call;
+  flag  is_propagation;
+  flag  propagation_is_call;
   // Set for a compound literal used directly as a receiver
   // (`Quat{v = x}.normalize()`): `name` is the type it's written with,
   // and the chain's own first segment, like `is_paren_group`.
-  flag is_literal;
+  flag  is_literal;
   // How many trailing `[...]` index ops directly followed this
   // segment's own base before the next `.` (`arr[i].field`'s `arr`,
   // `matrix[i][j].field`'s `matrix` at 2) - 0 for a segment with no
@@ -3806,7 +3806,7 @@ compound ChainSeg {
   // count: a real fixed-size C array unwraps its own bracket suffix,
   // anything else goes through its `op_index` method the same way an
   // ordinary method-call segment already does.
-  num index_count;
+  num   index_count;
 }
 
 // The index of the `(` matching the `)` at `rparen_idx`, scanning
@@ -3955,11 +3955,11 @@ fun _strip_index_ops(Vec<Token>* tokens, Token tok, num* out_count) Option<Token
 // "stop the chain" dead end every other shape here already hits.
 fun _apply_chain_index_unwraps(
   Vec<Node>* program,
-  str* type_ref,
-  Vec<str>* args_ref,
-  num count,
-  flag pointer_base = false,
-  str written = ""
+  str*       type_ref,
+  Vec<str>*  args_ref,
+  num        count,
+  flag       pointer_base = false,
+  str        written      = ""
 ) flag {
   num level = 0;
   // The type as written (`Vec<num>[2]`, `Cell*`) indexes textually while
@@ -4052,7 +4052,7 @@ pub fun chain_receiver_identifier_index_from_tokens(Vec<Token>* tokens, num memb
   }
   fit bd.type {
     .Identifier -> { ret index_of_token(tokens, bd); }
-    _ -> {}
+    _           -> {}
   }
   if !token_is_symbol(bd, ')') {
     ret -1;
@@ -4067,7 +4067,7 @@ pub fun chain_receiver_identifier_index_from_tokens(Vec<Token>* tokens, num memb
   }
   fit callee.unwrap().type {
     .Identifier -> { ret index_of_token(tokens, callee.unwrap()); }
-    _ -> { ret -1; }
+    _           -> { ret -1; }
   }
 }
 
@@ -4133,7 +4133,7 @@ fun _bare_return_type(str detail) str {
 // bare type name alone loses the specialization a further method
 // call on it would need.
 pub compound ChainReceiver {
-  str type_name;
+  str      type_name;
   Vec<str> generic_args;
   // `type_name`, but with a pointer star kept when the resolved
   // field/return type has one. `type_name` itself must stay bare,
@@ -4142,7 +4142,7 @@ pub compound ChainReceiver {
   // that wants to display the type instead (an inlay hint, a hover)
   // wants this one. Equal to `type_name` everywhere the two don't
   // differ.
-  str full_type_name;
+  str      full_type_name;
 }
 
 // Continues a chain forward from `from_idx` (the last token already
@@ -4160,11 +4160,11 @@ pub compound ChainReceiver {
 // nothing follows. "" on any hop that doesn't resolve.
 fun _walk_forward_chain(
   Vec<Token>* tokens,
-  num from_idx,
-  str start_type,
-  Vec<Node>* program,
-  num* out_end_idx,
-  Vec<str>* out_args
+  num         from_idx,
+  str         start_type,
+  Vec<Node>*  program,
+  num*        out_end_idx,
+  Vec<str>*   out_args
 ) str {
   str current_type = bare_type_expr(start_type);
   Vec<str> current_args = generic_args_of_detail(start_type);
@@ -4182,7 +4182,7 @@ fun _walk_forward_chain(
     }
     fit member_opt.unwrap().type {
       .Identifier -> {}
-      _ -> { ret ""; }
+      _           -> { ret ""; }
     }
     str member_name = token_word(member_opt.unwrap());
     num member_idx = index_of_token(tokens, member_opt.unwrap());
@@ -4397,11 +4397,11 @@ fun _compose_type_text(str base, Vec<str>* args) str {
 // split in two. "" when it doesn't resolve.
 fun _infer_full_type(
   Vec<Token>* tokens,
-  Token tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  num depth
+  Token       tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth
 ) str {
   Vec<str> args;
   args.init(2);
@@ -4494,12 +4494,12 @@ pub fun call_paren_is_declaration(Vec<Token>* tokens, num name_idx, num lparen_i
 fun _bind_call_type_params(
   Vec<Token>* tokens,
   Declaration f,
-  Token name_tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  num depth,
-  Vec<str>* out_type_params
+  Token       name_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth,
+  Vec<str>*   out_type_params
 ) Vec<str> {
   Vec<str> resolved;
   resolved.init(2);
@@ -4611,14 +4611,14 @@ fun _bind_call_type_params(
 fun _call_return_type(
   Vec<Token>* tokens,
   Declaration f,
-  Token name_tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  num depth,
-  flag* out_substituted,
-  Vec<str>* out_resolved_args,
-  str* out_full_type
+  Token       name_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth,
+  flag*       out_substituted,
+  Vec<str>*   out_resolved_args,
+  str*        out_full_type
 ) str {
   *out_substituted = false;
   str rtype = _bare_return_type(f.detail);
@@ -4766,11 +4766,11 @@ fun _call_return_type(
 pub fun specialized_call_signature(
   Vec<Token>* tokens,
   Declaration f,
-  Token name_tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  num depth
+  Token       name_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth
 ) str {
   if depth > MAX_LET_INFER_DEPTH {
     ret substr(f.detail, 0, len(f.detail));
@@ -4867,10 +4867,10 @@ pub fun specialized_call_signature(
 pub fun inferred_call_type_args(
   Vec<Token>* tokens,
   Declaration f,
-  Token name_tok,
-  Vec<Node>* program,
-  str file,
-  num line
+  Token       name_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) Vec<str> {
   Vec<str> bound_params;
   Vec<str> resolved = _bind_call_type_params(
@@ -4892,10 +4892,10 @@ pub fun inferred_call_type_args(
 // `b` resolves to on `a`'s declared type, not just `a`'s own type.
 pub fun chain_receiver_type(
   Vec<Token>* tokens,
-  Token t,
-  Vec<Node>* program,
-  str file,
-  num line
+  Token       t,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) str {
   ret chain_receiver(tokens, t, program, file, line, 0).type_name;
 }
@@ -4914,11 +4914,11 @@ pub fun chain_receiver_type(
 // `chain_receiver_type` above, that isn't).
 pub fun chain_receiver(
   Vec<Token>* tokens,
-  Token t,
-  Vec<Node>* program,
-  str file,
-  num line,
-  num depth
+  Token       t,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth
 ) ChainReceiver {
   ChainReceiver empty;
   empty.type_name = "";
@@ -5014,7 +5014,7 @@ pub fun chain_receiver(
       if callee.is_some() {
         fit callee.unwrap().type {
           .Identifier -> { callee_is_ident = true; }
-          _ -> {}
+          _           -> {}
         }
       }
       if callee_is_ident {
@@ -5051,7 +5051,7 @@ pub fun chain_receiver(
           if inner_callee.is_some() {
             fit inner_callee.unwrap().type {
               .Identifier -> { inner_callee_is_ident = true; }
-              _ -> {}
+              _           -> {}
             }
           }
           if !inner_callee_is_ident {
@@ -5103,7 +5103,7 @@ pub fun chain_receiver(
     } else {
       fit seg_tok.type {
         .Identifier -> {}
-        _ -> { break; }
+        _           -> { break; }
       }
     }
     ChainSeg seg;
@@ -5326,11 +5326,11 @@ pub fun chain_receiver(
 // or bare local read.
 pub fun chain_ending_type(
   Vec<Token>* tokens,
-  Token last_tok,
-  flag last_is_call,
-  Vec<Node>* program,
-  str file,
-  num line
+  Token       last_tok,
+  flag        last_is_call,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) str {
   ret chain_ending_receiver(tokens, last_tok, last_is_call, program, file, line, 0).type_name;
 }
@@ -5342,12 +5342,12 @@ pub fun chain_ending_type(
 // `chain_receiver`.
 pub fun chain_ending_receiver(
   Vec<Token>* tokens,
-  Token last_tok,
-  flag last_is_call,
-  Vec<Node>* program,
-  str file,
-  num line,
-  num depth
+  Token       last_tok,
+  flag        last_is_call,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth
 ) ChainReceiver {
   ChainReceiver empty;
   empty.type_name = "";
@@ -5629,10 +5629,10 @@ const num MAX_LET_INFER_DEPTH = 8;
 
 pub fun infer_let_local_type(
   Vec<Token>* tokens,
-  num name_idx,
-  Vec<Node>* program,
-  str file,
-  num line
+  num         name_idx,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) str {
   Vec<str> args;
   args.init(2);
@@ -5666,11 +5666,11 @@ fun _without_value_volatile(str type_text) str {
 // `infer_let_local_type` itself for the bare type name.
 pub fun infer_let_local_type_with_args(
   Vec<Token>* tokens,
-  num name_idx,
-  Vec<Node>* program,
-  str file,
-  num line,
-  Vec<str>* out_args
+  num         name_idx,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  Vec<str>*   out_args
 ) str {
   let eq_tok_opt = token_after(tokens, name_idx + 1);
   if eq_tok_opt.is_none() || !token_is_operator(eq_tok_opt.unwrap(), "=") {
@@ -5689,7 +5689,7 @@ fun _number_kind(str name) num {
   fit name {
     "num", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64" -> { ret 1; }
     "dec", "f32", "f64" -> { ret 2; }
-    _ -> { ret 0; }
+    _                   -> { ret 0; }
   }
 }
 
@@ -5778,12 +5778,12 @@ fun _looks_like_ternary_question(Vec<Token>* tokens, num q_idx) flag {
 // above); `out_args`: see `infer_let_local_type_with_args`.
 fun _infer_type(
   Vec<Token>* tokens,
-  Token val_tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  Vec<str>* out_args,
-  num depth
+  Token       val_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  Vec<str>*   out_args,
+  num         depth
 ) str {
   if depth > MAX_LET_INFER_DEPTH {
     ret "";
@@ -6026,14 +6026,14 @@ fun _enum_type_params_by_name(Vec<Node>* program, str enum_name) Vec<str> {
 // bare type param, or its own type can't be inferred.
 fun _fill_enum_variant_generic_args_from_payload(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  str file,
-  num line,
-  str enum_name,
-  str variant_name,
-  num open_paren_idx,
-  num depth,
-  Vec<str>* out_args
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  str         enum_name,
+  str         variant_name,
+  num         open_paren_idx,
+  num         depth,
+  Vec<str>*   out_args
 ) {
   Vec<str> type_params = _enum_type_params_by_name(program, enum_name);
   if type_params.len == 0 {
@@ -6194,13 +6194,13 @@ fun _collect_generic_arg_texts(Vec<Token>* tokens, num open_idx, num* close_idx)
 // than guessing wrong.
 fun _infer_type_primary(
   Vec<Token>* tokens,
-  Token val_tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  Vec<str>* out_args,
-  num depth,
-  num* out_end_idx
+  Token       val_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  Vec<str>*   out_args,
+  num         depth,
+  num*        out_end_idx
 ) str {
   fit val_tok.type {
     .Number -> {
@@ -6210,9 +6210,9 @@ fun _infer_type_primary(
       // has to be a real, freeable allocation, literals included.
       *out_end_idx = index_of_token(tokens, val_tok);
       fit val_tok.data {
-        .Dec(_) -> { ret substr("dec", 0, 3); }
+        .Dec(_)  -> { ret substr("dec", 0, 3); }
         .Cval(_) -> { ret substr("chr", 0, 3); }
-        _ -> { ret substr("num", 0, 3); }
+        _        -> { ret substr("num", 0, 3); }
       }
     }
     .String -> {
@@ -6853,7 +6853,7 @@ fun _infer_type_primary(
         }
         fit member_opt.unwrap().type {
           .Identifier -> {}
-          _ -> { break; }
+          _           -> { break; }
         }
         last_tok = member_opt.unwrap();
         last_is_call = false;
@@ -7256,10 +7256,10 @@ fun _parameter_at(FunctionNode f, Token t) Option<Declaration> {
 // A parameter or local of the function containing `line` in `file`.
 fun _lookup_local(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  str name,
-  str file,
-  num line
+  Vec<Node>*  program,
+  str         name,
+  str         file,
+  num         line
 ) Option<Declaration> {
   num i = 0;
   for i < program.len {
@@ -7498,12 +7498,12 @@ fun _lookup_in_shape_method(ShapeNode q, str name, str file, num line) Option<De
 // (which are `FunctionNode`s just the same, only nested one level
 // deeper in the program's own node list).
 fun _lookup_in_function(
-  Vec<Token>* tokens,
+  Vec<Token>*  tokens,
   FunctionNode f,
-  str name,
-  Vec<Node>* program,
-  str file,
-  num line
+  str          name,
+  Vec<Node>*   program,
+  str          file,
+  num          line
 ) Option<Declaration> {
   num a = 0;
   for a < f.args.len {
@@ -7832,13 +7832,13 @@ fun _literal_elem_type_text(Node* el) str {
     .Number(td) -> {
       fit td {
         .Dec(_) -> { ret "dec"; }
-        _ -> { ret "num"; }
+        _       -> { ret "num"; }
       }
     }
-    .String(_) -> { ret "str"; }
+    .String(_)    -> { ret "str"; }
     .Character(_) -> { ret "chr"; }
-    .Boolean(_) -> { ret "flag"; }
-    _ -> { ret ""; }
+    .Boolean(_)   -> { ret "flag"; }
+    _             -> { ret ""; }
   }
 }
 
@@ -7894,11 +7894,11 @@ fun _tuple_member_at(str rendered_type, num idx) str {
 // the usual "find `=` right after the name" scan on.
 fun infer_destructure_elem_type(
   Vec<Token>* tokens,
-  Pos open_paren_pos,
-  Vec<Node>* program,
-  str file,
-  num line,
-  num idx
+  Pos         open_paren_pos,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         idx
 ) str {
   num i = 0;
   num open_idx = -1;
@@ -7948,13 +7948,13 @@ fun infer_destructure_elem_type(
 // later reference to them at all, not just imprecisely - a real,
 // previously-undiscovered gap this fixes for both forms uniformly.
 fun _destructure_binding_detail(
-  Vec<Token>* tokens,
+  Vec<Token>*  tokens,
   VariableNode v,
-  num idx,
-  Vec<Node>* program,
-  str file,
-  num line,
-  Pos var_pos
+  num          idx,
+  Vec<Node>*   program,
+  str          file,
+  num          line,
+  Pos          var_pos
 ) str {
   if v.var_type != nil && v.var_type.is_tuple && idx < v.var_type.tuple_members.len {
     str elem_type_text = render_type(v.var_type.tuple_members.get(idx));
@@ -7989,11 +7989,11 @@ fun _destructure_binding_detail(
 // block, since a name is in scope for everything that follows it.
 fun _lookup_in_body(
   Vec<Token>* tokens,
-  Node* body,
-  str name,
-  Vec<Node>* program,
-  str file,
-  num line
+  Node*       body,
+  str         name,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) Option<Declaration> {
   if body == nil {
     ret .None;
@@ -8151,11 +8151,11 @@ fun _nested_spans_line(Node* stmt, Node* nested, num line) flag {
 // the expression `expr` whose body spans `line`.
 fun _lookup_in_closures(
   Vec<Token>* tokens,
-  Node* expr,
-  str name,
-  Vec<Node>* program,
-  str file,
-  num line
+  Node*       expr,
+  str         name,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) Option<Declaration> {
   if expr == nil {
     ret .None;
@@ -8240,10 +8240,10 @@ fun _lookup_in_closures(
 // instead of leaving it unresolved.
 fun _for_iter_declared_detail(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* iterable,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       iterable,
+  str         file,
+  num         line
 ) str {
   str detail = _for_iter_detail_from_tree(tokens, program, iterable, file, line);
   if !equals(detail, "") {
@@ -8258,10 +8258,10 @@ fun _for_iter_declared_detail(
 // indexes lead to it. "" when that can't be told either.
 fun _for_iter_detail_from_tokens(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* iterable,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       iterable,
+  str         file,
+  num         line
 ) str {
   if tokens == nil || iterable == nil || !iterable.has_pos {
     ret "";
@@ -8317,10 +8317,10 @@ fun _for_iter_detail_from_tokens(
 // types directly.
 fun _for_iter_detail_from_tree(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* iterable,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       iterable,
+  str         file,
+  num         line
 ) str {
   if iterable == nil {
     ret "";
@@ -8442,7 +8442,7 @@ fun _for_iter_detail_from_tree(
             str method_name = "";
             fit callee.right.kind {
               .Identifier(m) -> { method_name = m; }
-              _ -> {}
+              _              -> {}
             }
             if equals(method_name, "") {
               ret "";
@@ -8493,10 +8493,10 @@ fun _for_iter_detail_from_tree(
 // read.
 pub fun _for_iter_item_type(
   Vec<Token>* tokens,
-  Node* iterable,
-  Vec<Node>* program,
-  str file,
-  num line
+  Node*       iterable,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) str {
   str detail = _for_iter_declared_detail(tokens, program, iterable, file, line);
   if equals(detail, "") {
@@ -8624,9 +8624,9 @@ pub compound ForBinding {
 pub fun for_iter_bindings(
   Vec<Token>* tokens,
   ForIterNode fi,
-  Vec<Node>* program,
-  str file,
-  num line
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) Vec<ForBinding> {
   Vec<ForBinding> out;
   out.init(2);
@@ -8678,10 +8678,10 @@ pub fun for_iter_bindings(
 // resolution just entered from a different AST shape one level up.
 fun _propagated_operand_type(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* operand,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       operand,
+  str         file,
+  num         line
 ) str {
   fit operand.kind {
     .Identifier(name) -> {
@@ -8705,7 +8705,7 @@ fun _propagated_operand_type(
               str method_name2 = "";
               fit callee.right.kind {
                 .Identifier(m) -> { method_name2 = m; }
-                _ -> {}
+                _              -> {}
               }
               if !equals(method_name2, "") {
                 let m2 = _method_call_target(tokens, program, callee, file, line);
@@ -8733,10 +8733,10 @@ fun _propagated_operand_type(
 // anything else.
 fun _expr_generic_args(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* expr,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       expr,
+  str         file,
+  num         line
 ) Vec<str> {
   Vec<str> empty;
   empty.init(0);
@@ -8777,10 +8777,10 @@ fun _expr_generic_args(
 // concrete generic args, so its return type is concrete too.
 fun _method_call_target(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  ExprNode callee,
-  str file,
-  num line
+  Vec<Node>*  program,
+  ExprNode    callee,
+  str         file,
+  num         line
 ) Option<Declaration> {
   if !callee.has_left || callee.left == nil || !callee.has_right || callee.right == nil {
     ret .None;
@@ -8788,7 +8788,7 @@ fun _method_call_target(
   str method_name = "";
   fit callee.right.kind {
     .Identifier(m) -> { method_name = m; }
-    _ -> {}
+    _              -> {}
   }
   if equals(method_name, "") {
     ret .None;
@@ -8816,10 +8816,10 @@ fun _method_call_target(
 // statement carries, not a token stream.
 fun _expr_type_name(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* expr,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       expr,
+  str         file,
+  num         line
 ) str {
   if expr == nil {
     ret "";
@@ -8894,10 +8894,10 @@ fun _expr_type_name(
 // channel's element type. Anything else yields "".
 pub fun fit_subject_type(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* subject,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       subject,
+  str         file,
+  num         line
 ) str {
   if subject == nil {
     ret "";
@@ -8936,7 +8936,7 @@ pub fun fit_subject_type(
           str method_name = "";
           fit callee.right.kind {
             .Identifier(m) -> { method_name = m; }
-            _ -> {}
+            _              -> {}
           }
           if equals(method_name, "") {
             ret "";
@@ -8992,7 +8992,7 @@ pub fun fit_subject_type(
       if u.has_indirection && u.operand != nil {
         fit u.operand.kind {
           .Identifier(s) -> { ret type_name_of_local(tokens, program, s, file, line); }
-          _ -> {}
+          _              -> {}
         }
       }
     }
@@ -9009,10 +9009,10 @@ pub fun fit_subject_type(
 // `local_generic_args` itself only resolves for a bare identifier.
 pub fun fit_subject_generic_args(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  Node* subject,
-  str file,
-  num line
+  Vec<Node>*  program,
+  Node*       subject,
+  str         file,
+  num         line
 ) Vec<str> {
   Vec<str> empty;
   empty.init(0);
@@ -9052,7 +9052,7 @@ pub fun fit_subject_generic_args(
           str method_name = "";
           fit callee.right.kind {
             .Identifier(m) -> { method_name = m; }
-            _ -> {}
+            _              -> {}
           }
           if equals(method_name, "") || equals(method_name, "try_recv") {
             ret empty;
@@ -9216,8 +9216,8 @@ pub fun closure_bodies(Node* n, Vec<Node*>* out) {
       }
     }
     .ExpressionParenthesis(inner) -> { closure_bodies(inner, out); }
-    .Unary(u) -> { closure_bodies(u.operand, out); }
-    .StatementReturn(value) -> { closure_bodies(value, out); }
+    .Unary(u)                     -> { closure_bodies(u.operand, out); }
+    .StatementReturn(value)       -> { closure_bodies(value, out); }
     .CompoundInit(ci) -> {
       for fld : ci.fields {
         closure_bodies(fld.value, out);
@@ -9324,7 +9324,7 @@ fun _find_covering_fit(Node* body, num line) Option<Node*> {
 // to collect every local in scope, not just look one up.
 pub fun for_body(ForKind fk) Node* {
   fit fk {
-    .Cond(c) -> { ret c.body; }
+    .Cond(c)  -> { ret c.body; }
     .Iter(it) -> { ret it.body; }
   }
 }
@@ -9353,12 +9353,12 @@ pub fun single_nested_body(Node* node) Option<Node*> {
     ret .None;
   }
   fit node.kind {
-    .StatementIf(s) -> { ret .Some(s.body); }
-    .StatementElseIf(ein) -> { ret .Some(ein.body); }
-    .StatementElse(inner) -> { ret .Some(inner); }
+    .StatementIf(s)        -> { ret .Some(s.body); }
+    .StatementElseIf(ein)  -> { ret .Some(ein.body); }
+    .StatementElse(inner)  -> { ret .Some(inner); }
     .StatementDefer(inner) -> { ret .Some(inner); }
-    .StatementFor(fk) -> { ret .Some(for_body(fk)); }
-    _ -> { ret .None; }
+    .StatementFor(fk)      -> { ret .Some(for_body(fk)); }
+    _                      -> { ret .None; }
   }
 }
 
@@ -9367,9 +9367,9 @@ pub fun single_nested_body(Node* node) Option<Node*> {
 // or with its payload types in parens).
 pub fun enum_variant_declaration(
   Vec<Node>* program,
-  str enum_name,
-  str variant_name,
-  Vec<str> concrete_args
+  str        enum_name,
+  str        variant_name,
+  Vec<str>   concrete_args
 ) Option<Declaration> {
   num i = 0;
   for i < program.len {
@@ -9548,8 +9548,8 @@ fun _variant_ordinal(EnumDeclNode e, num index) num {
 // name found in `type_params` (positional match). Renders as-is
 // otherwise.
 fun _substituted_payload_type(
-  DataType* payload,
-  Vec<str> type_params,
+  DataType*      payload,
+  Vec<str>       type_params,
   Vec<DataType*> concrete_args
 ) str {
   if payload == nil {
@@ -9573,10 +9573,10 @@ fun _substituted_payload_type(
 // type.
 pub fun lookup_fit_variant(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  str name,
-  str file,
-  num line
+  Vec<Node>*  program,
+  str         name,
+  str         file,
+  num         line
 ) Option<Declaration> {
   fit covering_fit(program, file, line)?.kind {
     .StatementFit(f) -> {
@@ -9609,7 +9609,7 @@ pub fun branch_variant_name(FitBranch br) str {
       if equals(e.op, ".") && e.has_right && e.right != nil {
         fit e.right.kind {
           .Identifier(s) -> { ret s; }
-          _ -> {}
+          _              -> {}
         }
       }
     }
@@ -9622,10 +9622,10 @@ pub fun branch_variant_name(FitBranch br) str {
 // `variant_name`, rendered as a reader would write it.
 pub fun variant_payload_type(
   Vec<Node>* program,
-  str enum_name,
-  str variant_name,
-  num idx,
-  Vec<str> concrete_args
+  str        enum_name,
+  str        variant_name,
+  num        idx,
+  Vec<str>   concrete_args
 ) Option<str> {
   num i = 0;
   for i < program.len {
@@ -9686,9 +9686,9 @@ pub fun variant_payload_type(
 // instantiated `Option`'s own type param as.
 pub fun variant_payload_type_typed(
   Vec<Node>* program,
-  DataType* dt,
-  str variant_name,
-  num idx
+  DataType*  dt,
+  str        variant_name,
+  num        idx
 ) Option<str> {
   if dt == nil {
     ret .None;
@@ -9834,8 +9834,8 @@ fun _fls_is_generic_compound(Vec<Node>* program, str name) flag {
 // Anything else about `type_name` passes through unchanged.
 pub fun _fls_auto_resolve_bare_generic_shape_target(
   Vec<Node>* program,
-  str type_name,
-  str shape_name
+  str        type_name,
+  str        shape_name
 ) str {
   if !_fls_is_generic_compound(program, type_name) {
     ret type_name;
@@ -10024,11 +10024,11 @@ pub fun shape_instantiation_args(Vec<Node>* program, str shape_name, str mangled
 
 fun _lookup_fit_binding(
   Vec<Token>* tokens,
-  Node* body,
-  str name,
-  Vec<Node>* program,
-  str file,
-  num line
+  Node*       body,
+  str         name,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) Option<Declaration> {
   if body == nil {
     ret .None;
@@ -10106,7 +10106,7 @@ fun _lookup_fit_binding(
             str shape_type_name = "";
             fit br.condition.kind {
               .Identifier(sname) -> { shape_type_name = sname; }
-              _ -> {}
+              _                  -> {}
             }
             if !equals(shape_type_name, "") {
               // A bare generic name (`Box(b)`, no `<Args>`) parses to
@@ -10480,7 +10480,7 @@ pub fun closure_capture_mode(Vec<Node>* program, str file, num line, str name) s
         }
       }
       .Test(t) -> { _capture_mode_in(t.body, line, name, &mode); }
-      _ -> {}
+      _        -> {}
     }
   }
   ret mode;
@@ -10520,8 +10520,8 @@ fun _capture_mode_in(Node* node, num line, str name, str* mode) {
       }
     }
     .ExpressionParenthesis(inner) -> { _capture_mode_in(inner, line, name, mode); }
-    .Unary(u) -> { _capture_mode_in(u.operand, line, name, mode); }
-    .StatementReturn(value) -> { _capture_mode_in(value, line, name, mode); }
+    .Unary(u)                     -> { _capture_mode_in(u.operand, line, name, mode); }
+    .StatementReturn(value)       -> { _capture_mode_in(value, line, name, mode); }
     .StatementIf(ifn) -> {
       _capture_mode_in(ifn.condition, line, name, mode);
       _capture_mode_in(ifn.body, line, name, mode);
@@ -10533,7 +10533,7 @@ fun _capture_mode_in(Node* node, num line, str name, str* mode) {
     .StatementElse(b) -> { _capture_mode_in(b, line, name, mode); }
     .StatementFor(kind) -> {
       fit kind {
-        .Cond(c) -> { _capture_mode_in(c.body, line, name, mode); }
+        .Cond(c)  -> { _capture_mode_in(c.body, line, name, mode); }
         .Iter(it) -> { _capture_mode_in(it.body, line, name, mode); }
       }
     }

@@ -12,7 +12,7 @@ fun main() num {
 
   Result<str, Error> c = try_change_ext("/tmp/file.txt", ".log");
   fit c {
-    Result.Ok(p) -> { printf("changed ext: %s\n", p); }
+    Result.Ok(p)  -> { printf("changed ext: %s\n", p); }
     Result.Err(e) -> { printf("change ext failed: %s\n", e.message); }
   }
   ret 0;

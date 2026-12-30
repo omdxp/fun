@@ -126,9 +126,9 @@ pub fun span_of_pos(Pos p, num name_length, str text) Span {
 fun _can_be_in_type_args(Token t) flag {
   fit t.type {
     .Identifier -> { ret true; }
-    .Keyword -> { ret true; }
-    .Number -> { ret true; }
-    _ -> {}
+    .Keyword    -> { ret true; }
+    .Number     -> { ret true; }
+    _           -> {}
   }
   for mark : ["<", ">", ">>", ",", "*", "(", "[", "."] {
     if token_is_operator(t, mark) {
@@ -217,9 +217,9 @@ pub fun index_of_token(Vec<Token>* tokens, Token t) num {
 // the depth its own `{` opened at, and where `async ` would go (empty
 // when the function already is async, nothing left to fix).
 compound FnAsyncScope {
-  num body_depth;
+  num  body_depth;
   flag has_insert;
-  Pos insert_pos;
+  Pos  insert_pos;
 }
 
 // Where to insert `async ` to make the function enclosing
@@ -350,7 +350,7 @@ fun _is_trivia(Token t) flag {
   fit t.type {
     .Comment -> { ret true; }
     .NewLine -> { ret true; }
-    _ -> {}
+    _        -> {}
   }
   ret false;
 }

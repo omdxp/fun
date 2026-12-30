@@ -12,30 +12,30 @@ use std.c.wd;
 
 // Time-unit conversion factors used by the absolute-deadline math below.
 const num MS_PER_SEC = 1_000;
-const num NS_PER_MS = 1_000_000;
+const num NS_PER_MS  = 1_000_000;
 const num NS_PER_SEC = 1_000_000_000;
 
 // Bounded blocking channel implemented as a ring buffer.
 pub compound Channel<T> {
   // Channel mutex.
-  Mutex mu;
+  Mutex   mu;
   // Signaled when buffer transitions from full to not-full.
   CondVar can_send;
   // Signaled when buffer transitions from empty to not-empty.
   CondVar can_recv;
 
   // Ring buffer storage.
-  T[] data;
+  T[]  data;
   // True when ring storage is allocated.
   flag has_buffer;
   // Buffer capacity.
-  num cap;
+  num  cap;
   // Read cursor.
-  num head;
+  num  head;
   // Write cursor.
-  num tail;
+  num  tail;
   // Number of queued values.
-  num count;
+  num  count;
 
   // True once close() is called.
   flag closed;
@@ -362,15 +362,15 @@ fun channel_cancel_token_flag_ptr(ChannelCancelToken* token) num* {
 
 // Shared channel return codes. Some APIs intentionally alias meanings to
 // the same numeric code.
-pub const num CHANNEL_RC_OK = 0;
+pub const num CHANNEL_RC_OK     = 0;
 // The channel has been closed.
 pub const num CHANNEL_RC_CLOSED = 1;
 // A timed operation's own deadline passed before it completed.
 pub const num CHANNEL_RC_TIMEOUT = 2;
 // A non-blocking send found no room in the channel's own buffer.
-pub const num CHANNEL_RC_FULL = 2;
+pub const num CHANNEL_RC_FULL   = 2;
 // A non-blocking receive found nothing ready.
-pub const num CHANNEL_RC_EMPTY = 2;
+pub const num CHANNEL_RC_EMPTY  = 2;
 // A select's own `_default` variant fired because nothing else was ready.
 pub const num CHANNEL_RC_DEFAULT = 3;
 // The operation's own cancellation token fired.
@@ -730,8 +730,8 @@ impl Channel<T> {
 
   // Await-friendly wrapper for send_timeout_with_token.
   pub async send_timeout_with_token_async(
-    T value,
-    num timeout_ms,
+    T                   value,
+    num                 timeout_ms,
     ChannelCancelToken* cancel_token
   ) num {
     ret self.send_timeout_with_token(value, timeout_ms, cancel_token);
@@ -1039,8 +1039,8 @@ impl Channel<T> {
 
   // Await-friendly wrapper for recv_timeout_into_with_token.
   pub async recv_timeout_into_with_token_async(
-    T* out,
-    num timeout_ms,
+    T*                  out,
+    num                 timeout_ms,
     ChannelCancelToken* cancel_token
   ) num {
     ret self.recv_timeout_into_with_token(out, timeout_ms, cancel_token);
@@ -1109,7 +1109,7 @@ impl Channel<T> {
 
   // Await-friendly wrapper for recv_result_timeout_with_token.
   pub async recv_result_timeout_with_token_async(
-    num timeout_ms,
+    num                 timeout_ms,
     ChannelCancelToken* cancel_token
   ) RecvResult<T> {
     ret self.recv_result_timeout_with_token(timeout_ms, cancel_token);
@@ -1130,8 +1130,8 @@ impl Channel<T> {
   // Send within `timeout_ms` with token cancellation, as a SendResult
   // (Ok/Closed/Full/Cancelled/Error).
   pub send_result_timeout_with_token(
-    T value,
-    num timeout_ms,
+    T                   value,
+    num                 timeout_ms,
     ChannelCancelToken* cancel_token
   ) SendResult {
     ret self.send_result_from_rc(
@@ -1163,8 +1163,8 @@ impl Channel<T> {
 
   // Await-friendly wrapper for send_result_timeout_with_token.
   pub async send_result_timeout_with_token_async(
-    T value,
-    num timeout_ms,
+    T                   value,
+    num                 timeout_ms,
     ChannelCancelToken* cancel_token
   ) SendResult {
     ret self.send_result_timeout_with_token(value, timeout_ms, cancel_token);
@@ -1313,12 +1313,12 @@ impl Channel<T> {
   // -1 if any pointer is null, or another nonzero code on sync failure.
   pub select_recv_timeout_with_tuning_cancel(
     Channel<T>* other,
-    T* out,
-    num* out_index,
-    num timeout_ms = -1,
-    num wait_slice_ms = -1,
-    num backoff_steps = -1,
-    num* cancel_flag = nil
+    T*          out,
+    num*        out_index,
+    num         timeout_ms    = -1,
+    num         wait_slice_ms = -1,
+    num         backoff_steps = -1,
+    num*        cancel_flag   = nil
   ) num {
     if other == nil || out == nil || out_index == nil {
       ret CHANNEL_RC_NULL_ARG;
@@ -1426,12 +1426,12 @@ impl Channel<T> {
   // explicit wait tuning and optional token cancellation. Same return
   // codes as select_recv_timeout_with_tuning_cancel.
   pub select_recv_timeout_with_tuning_token(
-    Channel<T>* other,
-    T* out,
-    num* out_index,
-    num timeout_ms = -1,
-    num wait_slice_ms = -1,
-    num backoff_steps = -1,
+    Channel<T>*         other,
+    T*                  out,
+    num*                out_index,
+    num                 timeout_ms = -1,
+    num                 wait_slice_ms = -1,
+    num                 backoff_steps = -1,
     ChannelCancelToken* cancel_token = nil
   ) num {
     ret self.select_recv_timeout_with_tuning_cancel(
@@ -1450,12 +1450,12 @@ impl Channel<T> {
   // blocks-on-the-scheduler until a value arrives on either channel.
   pub async select_recv_timeout_with_tuning_cancel_async(
     Channel<T>* other,
-    T* out,
-    num* out_index,
-    num timeout_ms = -1,
-    num wait_slice_ms = -1,
-    num backoff_steps = -1,
-    num* cancel_flag = nil
+    T*          out,
+    num*        out_index,
+    num         timeout_ms    = -1,
+    num         wait_slice_ms = -1,
+    num         backoff_steps = -1,
+    num*        cancel_flag   = nil
   ) num {
     ret self.select_recv_timeout_with_tuning_cancel(
       other,
@@ -1470,12 +1470,12 @@ impl Channel<T> {
 
   // Await-friendly select-recv (2-channel) with token cancellation.
   pub async select_recv_timeout_with_tuning_token_async(
-    Channel<T>* other,
-    T* out,
-    num* out_index,
-    num timeout_ms,
-    num wait_slice_ms,
-    num backoff_steps,
+    Channel<T>*         other,
+    T*                  out,
+    num*                out_index,
+    num                 timeout_ms,
+    num                 wait_slice_ms,
+    num                 backoff_steps,
     ChannelCancelToken* cancel_token
   ) num {
     ret self.select_recv_timeout_with_tuning_token(
@@ -1497,9 +1497,9 @@ impl Channel<T> {
   pub select_try_recv3_rr_with(
     Channel<T>* other_a,
     Channel<T>* other_b,
-    num* next_index,
-    T* out,
-    num* out_index
+    num*        next_index,
+    T*          out,
+    num*        out_index
   ) num {
     if other_a == nil || other_b == nil || next_index == nil || out == nil || out_index == nil {
       ret CHANNEL_RC_NULL_ARG;
@@ -1562,9 +1562,9 @@ impl Channel<T> {
   pub select_recv3_rr_default_with(
     Channel<T>* other_a,
     Channel<T>* other_b,
-    num* next_index,
-    T* out,
-    num* out_index
+    num*        next_index,
+    T*          out,
+    num*        out_index
   ) num {
     let rc = self.select_try_recv3_rr_with(other_a, other_b, next_index, out, out_index);
     if rc == CHANNEL_RC_EMPTY {
@@ -1582,13 +1582,13 @@ impl Channel<T> {
   pub select_recv_timeout3_rr_with_tuning_cancel(
     Channel<T>* other_a,
     Channel<T>* other_b,
-    num* next_index,
-    T* out,
-    num* out_index,
-    num timeout_ms = -1,
-    num wait_slice_ms = -1,
-    num backoff_steps = -1,
-    num* cancel_flag = nil
+    num*        next_index,
+    T*          out,
+    num*        out_index,
+    num         timeout_ms    = -1,
+    num         wait_slice_ms = -1,
+    num         backoff_steps = -1,
+    num*        cancel_flag   = nil
   ) num {
     if other_a == nil || other_b == nil || next_index == nil || out == nil || out_index == nil {
       ret CHANNEL_RC_NULL_ARG;
@@ -1690,14 +1690,14 @@ impl Channel<T> {
   // cancellation. Same return codes as
   // select_recv_timeout3_rr_with_tuning_cancel.
   pub select_recv_timeout3_rr_with_tuning_token(
-    Channel<T>* other_a,
-    Channel<T>* other_b,
-    num* next_index,
-    T* out,
-    num* out_index,
-    num timeout_ms = -1,
-    num wait_slice_ms = -1,
-    num backoff_steps = -1,
+    Channel<T>*         other_a,
+    Channel<T>*         other_b,
+    num*                next_index,
+    T*                  out,
+    num*                out_index,
+    num                 timeout_ms = -1,
+    num                 wait_slice_ms = -1,
+    num                 backoff_steps = -1,
     ChannelCancelToken* cancel_token = nil
   ) num {
     ret self.select_recv_timeout3_rr_with_tuning_cancel(
@@ -1718,13 +1718,13 @@ impl Channel<T> {
   pub async select_recv_timeout3_rr_with_tuning_cancel_async(
     Channel<T>* other_a,
     Channel<T>* other_b,
-    num* next_index,
-    T* out,
-    num* out_index,
-    num timeout_ms = -1,
-    num wait_slice_ms = -1,
-    num backoff_steps = -1,
-    num* cancel_flag = nil
+    num*        next_index,
+    T*          out,
+    num*        out_index,
+    num         timeout_ms    = -1,
+    num         wait_slice_ms = -1,
+    num         backoff_steps = -1,
+    num*        cancel_flag   = nil
   ) num {
     ret self.select_recv_timeout3_rr_with_tuning_cancel(
       other_a,
@@ -1760,8 +1760,8 @@ impl Channel<T> {
   // the timeout/closed/cancelled/null_arg code propagated from the
   // recv/send paths.
   pub async forward_one_to_with_token_async(
-    Channel<T>* dst,
-    num timeout_ms,
+    Channel<T>*         dst,
+    num                 timeout_ms,
     ChannelCancelToken* cancel_token
   ) num {
     if dst == nil {
@@ -1785,8 +1785,8 @@ impl Channel<T> {
   pub async select_forward_one_to_async(
     Channel<T>* other,
     Channel<T>* dst,
-    num timeout_ms,
-    num* out_index
+    num         timeout_ms,
+    num*        out_index
   ) num {
     if other == nil || dst == nil || out_index == nil {
       ret CHANNEL_RC_NULL_ARG;
@@ -1813,10 +1813,10 @@ impl Channel<T> {
   // success, or the timeout/closed/cancelled/null_arg code propagated from
   // the select/send paths.
   pub async select_forward_one_to_with_token_async(
-    Channel<T>* other,
-    Channel<T>* dst,
-    num timeout_ms,
-    num* out_index,
+    Channel<T>*         other,
+    Channel<T>*         dst,
+    num                 timeout_ms,
+    num*                out_index,
     ChannelCancelToken* cancel_token
   ) num {
     if other == nil || dst == nil || out_index == nil {
@@ -2034,22 +2034,22 @@ test "a cancelled flag or token stops a wait" {
 
 fun _send_kind(SendResult r) str {
   fit r {
-    .Ok -> { ret "ok"; }
-    .Closed -> { ret "closed"; }
-    .Full -> { ret "full"; }
+    .Ok        -> { ret "ok"; }
+    .Closed    -> { ret "closed"; }
+    .Full      -> { ret "full"; }
     .Cancelled -> { ret "cancelled"; }
-    .Error(_) -> { ret "error"; }
+    .Error(_)  -> { ret "error"; }
   }
   ret "";
 }
 
 fun _recv_kind(RecvResult<num> r) str {
   fit r {
-    .Ok(_) -> { ret "ok"; }
-    .Closed -> { ret "closed"; }
-    .Timeout -> { ret "timeout"; }
+    .Ok(_)     -> { ret "ok"; }
+    .Closed    -> { ret "closed"; }
+    .Timeout   -> { ret "timeout"; }
     .Cancelled -> { ret "cancelled"; }
-    .Error(_) -> { ret "error"; }
+    .Error(_)  -> { ret "error"; }
   }
   ret "";
 }
@@ -2245,7 +2245,7 @@ async fun _consume(Channel<num>* ch, Channel<num>* done) {
     flag stop = false;
     fit r {
       .Ok(v) -> { total = total + v; }
-      _ -> { stop = true; }
+      _      -> { stop = true; }
     }
     if stop {
       break;

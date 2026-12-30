@@ -97,7 +97,7 @@ fun main() {
   // either way once it does; the second arm binds both positions.
   (num, str) status = (0, "ready");
   fit status {
-    (0, s) -> { println_fmt("ok: {}", s); }
+    (0, s)    -> { println_fmt("ok: {}", s); }
     (code, s) -> { println_fmt("error {}: {}", code, s); }
   }
 }

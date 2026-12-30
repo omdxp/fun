@@ -2,12 +2,12 @@
 // and a union reads those same 12 bytes back as text.
 
 union VendorId {
-  u32[3] words;
+  u32[3]  words;
   chr[12] text;
 }
 
 pub compound CpuInfo {
-  u32 max_leaf;
+  u32      max_leaf;
   VendorId vendor;
 }
 

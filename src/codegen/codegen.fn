@@ -46,7 +46,7 @@ fun _indexes_array_literal(Node* node) flag {
       }
       fit e.left.kind {
         .Bracket(_) -> { ret true; }
-        _ -> { ret _indexes_array_literal(e.left); }
+        _           -> { ret _indexes_array_literal(e.left); }
       }
     }
     _ -> { ret false; }
@@ -56,8 +56,8 @@ fun _indexes_array_literal(Node* node) flag {
 // An array literal's element type and nesting depth; see
 // `infer_array_literal_elem_type_and_depth`.
 compound ArrayLiteralElemInfo {
-  str type_name;
-  num depth;
+  str      type_name;
+  num      depth;
   Vec<num> dims;
 }
 
@@ -65,8 +65,8 @@ compound ArrayLiteralElemInfo {
 // `dtype` optionally carries the field's full declared `DataType`,
 // generic args intact, when the recording call site had one on hand.
 compound FieldTypeInfo {
-  str type_name;
-  flag is_pointer;
+  str              type_name;
+  flag             is_pointer;
   Option<DataType> dtype;
 }
 
@@ -74,14 +74,14 @@ compound FieldTypeInfo {
 // text needs to be computed once but written multiple times, such as a
 // `fit` subject shared across several branches.
 compound ChainResolution {
-  str text;
-  str type_name;
-  flag is_pointer;
+  str              text;
+  str              type_name;
+  flag             is_pointer;
   Option<DataType> dtype;
   // Set when `text` is a call's own rendered result (an rvalue) rather
   // than an addressable lvalue. A caller that needs `&text` must hoist
   // it into a temp first.
-  flag is_call_result;
+  flag             is_call_result;
 }
 
 // An operator's resolved overload: the receiver (already carrying
@@ -89,19 +89,19 @@ compound ChainResolution {
 // name to call instead of emitting the operator as raw C infix.
 compound OperatorDispatchTarget {
   ChainResolution recv;
-  str mangled;
+  str             mangled;
   // The bare method name (`op_add`, `op_index`, ...) `mangled` was
   // resolved from - needed by every caller to trigger the same lazy
   // monomorphization an ordinary `.method()` call site already gets
   // (see `emit_operator_call`'s own callers for why).
-  str method;
+  str             method;
 }
 
 // Which mangled `to_string` function to call for a `Display` argument in
 // a `format`/`println_fmt` `{}` placeholder, and whether it needs `&`
 // first.
 compound DisplayResolution {
-  str fn_name;
+  str  fn_name;
   flag pass_by_ref;
 }
 
@@ -109,18 +109,18 @@ compound DisplayResolution {
 // parameter's declared type already substituted against this call's
 // concrete arguments.
 compound GenericCallResolution {
-  str mangled_name;
+  str           mangled_name;
   Vec<DataType> param_types;
   // The return type, substituted the same way. Kept separately since it
   // can't be recovered once the substitution context is torn down.
-  DataType rtype;
+  DataType      rtype;
 }
 
 // Result of `maybe_instantiate_generic_impl_method_own_params`: mangled
 // name plus substituted return type, for the same reason as
 // `GenericCallResolution.rtype`.
 compound OwnParamCallResolution {
-  str mangled_name;
+  str      mangled_name;
   DataType rtype;
 }
 
@@ -132,10 +132,10 @@ compound OwnParamCallResolution {
 // tuple_members intact), the same split a generic compound's own field
 // pass already keeps between its flat names and `field_dtypes`.
 compound GenericEnumVariantTemplate {
-  str name;
-  flag has_payload;
-  Vec<str> payload_type_strs;
-  Vec<flag> payload_is_pointer;
+  str            name;
+  flag           has_payload;
+  Vec<str>       payload_type_strs;
+  Vec<flag>      payload_is_pointer;
   Vec<DataType*> payload_dtypes;
 }
 
@@ -149,7 +149,7 @@ compound GenericEnumVariantTemplate {
 // every later use that relied on it anyway.
 compound ProtoSplice {
   Option<num> pos;
-  flag broad;
+  flag        broad;
 }
 
 // A remembered answer to "is this typedef declared before position N": the
@@ -163,19 +163,19 @@ compound TypedefHint {
 }
 
 pub compound Codegen {
-  CodegenState* state;
+  CodegenState*              state;
   // Local names seen so far in the current function (reset per
   // `emit_function`), with pointer-ness and declared type name: enough to
   // decide `.`/`->` for a field access and build a method call's mangled
   // name without a real type-inference engine.
-  Vec<str> local_names;
-  Vec<flag> local_is_pointer;
-  Vec<str> local_type_name;
+  Vec<str>                   local_names;
+  Vec<flag>                  local_is_pointer;
+  Vec<str>                   local_type_name;
   // A local's full structured type, when known (`record_local_typed`);
   // `.None` for a local recorded without one (`record_local`). Lets a
   // caller read a generic argument's structure instead of
   // reverse-engineering it from a mangled name.
-  Vec<Option<DataType>> local_dtype;
+  Vec<Option<DataType>>      local_dtype;
   // A top-level `Variable`'s own name/pointer-ness/declared type, the
   // same shape as `local_names` and friends but never reset per
   // function: a global is declared once and visible to every function
@@ -183,49 +183,49 @@ pub compound Codegen {
   // lives for the one function it was reset for. Populated once, by
   // `emit_global_variable`, before any function or impl body is
   // transpiled - see its own comment on `pub transpile`'s pass order.
-  Vec<str> global_names;
-  Vec<flag> global_is_pointer;
-  Vec<str> global_type_name;
-  Vec<Option<DataType>> global_dtype;
+  Vec<str>                   global_names;
+  Vec<flag>                  global_is_pointer;
+  Vec<str>                   global_type_name;
+  Vec<Option<DataType>>      global_dtype;
   // Sparse record of a multi-dimensional array's iteration variable,
   // mapping it back to the root array name and how many `[0]` levels
   // separate it. A nested loop's length bound can't be computed from the
   // (possibly pointer-decayed) loop variable itself, only by re-indexing
   // the root array. Reset between top-level functions.
-  Vec<str> local_multidim_names;
-  Vec<str> local_multidim_roots;
-  Vec<num> local_multidim_depths;
+  Vec<str>                   local_multidim_names;
+  Vec<str>                   local_multidim_roots;
+  Vec<num>                   local_multidim_depths;
   // Per-dimension sizes of multi-dimensional raw-array locals.
   // Parallel arrays keyed by variable name; dims stored outermost-first
   // in the flat `local_arr_dim_vals` buffer.  Used by `emit_for_iter` in
   // MSVC mode to emit explicit `elem (*name)[N]` pointer-to-array types.
-  Vec<str> local_arr_dim_names;
-  Vec<num> local_arr_dim_starts;
-  Vec<num> local_arr_dim_counts;
-  Vec<num> local_arr_dim_vals;
+  Vec<str>                   local_arr_dim_names;
+  Vec<num>                   local_arr_dim_starts;
+  Vec<num>                   local_arr_dim_counts;
+  Vec<num>                   local_arr_dim_vals;
   // Every non-generic enum's name, variant names, and whether it's a
   // tagged union, so a qualified enum-variant access resolves without a
   // real type-inference engine.
-  Vec<str> enum_names;
-  Vec<Vec<str>> enum_variant_names;
-  Vec<flag> enum_is_tagged_union;
+  Vec<str>                   enum_names;
+  Vec<Vec<str>>              enum_variant_names;
+  Vec<flag>                  enum_is_tagged_union;
   // A tagged-union enum's per-variant payload field types, so a `fit`
   // destructuring binding is registered as a known local and further
   // access on it (a field, another `fit`, a method call) resolves.
-  Vec<str> enum_variant_payload_owner;
-  Vec<str> enum_variant_payload_variant;
-  Vec<Vec<str>> enum_variant_payload_type_names;
-  Vec<Vec<flag>> enum_variant_payload_is_pointer;
+  Vec<str>                   enum_variant_payload_owner;
+  Vec<str>                   enum_variant_payload_variant;
+  Vec<Vec<str>>              enum_variant_payload_type_names;
+  Vec<Vec<flag>>             enum_variant_payload_is_pointer;
   Vec<Vec<Option<DataType>>> enum_variant_payload_dtype;
   // The current function's declared return type name, refreshed at the
   // start of every `emit_function`; feeds `expected_enum_type` for a
   // bare-shorthand `ret`.
-  str current_fn_rtype_name;
+  str                        current_fn_rtype_name;
   // The current function's return type as a full substituted `DataType`.
   // Lets `maybe_instantiate_generic_function` fall back to inferring a
   // type param from the enclosing function's own return type when it
   // can't be read off the call's arguments.
-  Option<DataType> current_fn_rtype_dt;
+  Option<DataType>           current_fn_rtype_dt;
   // The expected declared type of whatever's being emitted right now
   // - a `let`/declared-variable's own type while its initializer is
   // emitted, or a call's own declared parameter type while that
@@ -235,31 +235,31 @@ pub compound Codegen {
   // type: `Vec<num> v = make_empty();` and `take_box(make_zero_box
   // ());` both have nothing else anywhere to infer `T` from. `.None`
   // outside either of those two positions.
-  Option<DataType> expected_let_dt;
+  Option<DataType>           expected_let_dt;
   // Set while a decimal literal is emitted beside an `f32`, so it is one
   // too: `x == 0.6` compares the `f32` 0.6 `x` holds, not the double.
-  flag literal_as_f32;
+  flag                       literal_as_f32;
   // The enum a bare `.Variant`/`.Variant(x)` shorthand resolves against,
   // standing in for "the expected type from context." Empty when nothing
   // in the enclosing statement provides one; scoped to the statement's
   // own value so it can't leak into an unrelated shorthand.
-  str expected_enum_type;
+  str                        expected_enum_type;
   // Same idea as `expected_enum_type`, for a bare `.{ field = value }`
   // compound-literal shorthand.
-  str expected_compound_type;
+  str                        expected_compound_type;
   // Same idea again, for a bare tuple literal (`(1, "hi")`): a tuple has
   // no name of its own to resolve against, so the expected shape is a
   // real `DataType`, not a string. Lets a numeric element widen against
   // its declared position (`(dec, str) t = (1, "hi");` builds the `dec`-
   // shaped struct directly, instead of self-typing `num` from the bare
   // literal and mismatching the declared C struct type).
-  flag has_expected_tuple_type;
-  DataType expected_tuple_type;
+  flag                       has_expected_tuple_type;
+  DataType                   expected_tuple_type;
   // True while emitting a context where a bare `{...}` brace-list is the
   // correct form for an array literal: an array variable's initializer, a
   // nested row, or a compound-init field value. When false, a bare array
   // literal is rejected outright rather than emitting invalid C.
-  flag in_array_initializer;
+  flag                       in_array_initializer;
   // True in that exact same declaration context, for a compound
   // literal instead of an array one - a `Type{...}`/`.{...}`
   // initializer's own leading `(Type)` cast is likewise only needed
@@ -274,16 +274,16 @@ pub compound Codegen {
   // static-duration object's own initializer must be a compile-time
   // constant). Threaded through the exact same declaration-context
   // sites `in_array_initializer` already is.
-  flag in_bare_initializer_context;
+  flag                       in_bare_initializer_context;
   // Non-empty while emitting an array literal whose own declared
   // element type is a shape (`Sized[2] arr = [&a, &b];`) - the shape's
   // own resolved identity, consulted by `.Bracket`'s own per-element
   // loop to wrap each element in the same coercion every other shape-
   // typed destination already gets. "" means no coercion is needed.
-  str expected_array_elem_shape_type;
+  str                        expected_array_elem_shape_type;
   // The C element type an array literal being copied into a fixed-size
   // array takes from that array, or "" to infer it from the elements.
-  str copied_literal_elem_c_type;
+  str                        copied_literal_elem_c_type;
   // True only for a global array (set alongside `expected_array_elem_
   // shape_type` above): each element's own coercion is inlined as a
   // constant brace literal rather than a `__fun_coerce_` function
@@ -291,7 +291,7 @@ pub compound Codegen {
   // element included - to be a compile-time constant. A local array's
   // initializer has no such restriction, so it keeps the ordinary
   // function-call form every other local coercion site already uses.
-  flag expected_array_elem_shape_coerce_as_constant;
+  flag                       expected_array_elem_shape_coerce_as_constant;
   // True while emitting a global/const's own initializer value, at any
   // nesting depth - unlike `in_bare_initializer_context` (which only
   // says a leading cast is already redundant), this says a function
@@ -303,55 +303,55 @@ pub compound Codegen {
   // direct element, one level) inlines the same constant brace literal
   // `emit_global_variable`'s own top-level coercion already does,
   // instead of the ordinary `__fun_coerce_` call every local site uses.
-  flag in_global_constant_initializer;
+  flag                       in_global_constant_initializer;
   // Names of every shape with at least one concrete (non-generic) impl
   // emitted so far, used to recognize a receiver/declared type as a
   // shape (dispatched through a vtable) rather than a concrete compound.
   // A generic shape impl never adds its name here: dynamic dispatch
   // through an unbound type param has no single C vtable signature.
-  Vec<str> shape_names;
+  Vec<str>                   shape_names;
   // Keys (`<type_name>::<shape_name>`) of every concrete shape impl
   // whose vtable machinery has already run, so a plain compound with a
   // shape-typed field can trigger it early without the normal pass
   // re-emitting it later.
-  Vec<str> emitted_shape_impl_vtables;
+  Vec<str>                   emitted_shape_impl_vtables;
   // Every generic shape's declaration, registered up front so a concrete
   // instantiation's vtable can be derived structurally even when no impl
   // of it exists in the translation unit. A non-generic shape's vtable is
   // instead derived from its first concrete impl.
-  Vec<str> shape_decl_names;
-  Vec<Vec<str>> shape_decl_type_params;
-  Vec<Vec<ShapeMethodSig>> shape_decl_methods;
+  Vec<str>                   shape_decl_names;
+  Vec<Vec<str>>              shape_decl_type_params;
+  Vec<Vec<ShapeMethodSig>>   shape_decl_methods;
   // Every import alias name seen across the transitive import graph, set
   // by the caller right after `codegen_new`. Consulted wherever a
   // `y.symbol` reference could be misread as a receiver or type; each
   // site strips the alias prefix and resolves the rest unqualified.
-  Vec<str> import_aliases;
+  Vec<str>                   import_aliases;
   // Exception to the rule above: `<alias>::<bare_name>` -> the real
   // mangled name, for a function renamed at merge time because it
   // collided with a differently aliased import. Checked by
   // `lookup_alias_rename` before the plain unqualified name.
-  Vec<str> alias_rename_keys;
-  Vec<str> alias_rename_targets;
+  Vec<str>                   alias_rename_keys;
+  Vec<str>                   alias_rename_targets;
   // Every pending `defer` body in scope for the function being emitted,
   // in source order, plus frame markers (an index into `defer_stack`
   // where each block's defers begin). A deferred body is replicated as
   // ordinary statements at each early exit; the pop happens once, when
   // the owning block finishes.
-  Vec<Node*> defer_stack;
-  Vec<num> defer_scope_starts;
+  Vec<Node*>                 defer_stack;
+  Vec<num>                   defer_scope_starts;
   // `defer_stack.len` at the start of the innermost enclosing loop's own
   // body, one entry pushed per nesting level of `for`. `break`/`continue`
   // read the top entry to replay every defer registered since that loop
   // began (which can span several nested block scopes, e.g. an `if`
   // inside the loop) without also replaying a defer from further out.
-  Vec<num> loop_defer_marks;
+  Vec<num>                   loop_defer_marks;
   // Every non-generic compound's name and its fields' declared types, so
   // a chained field access can determine `.`/`->` at each link.
-  Vec<str> compound_names;
-  Vec<Vec<str>> compound_field_names;
-  Vec<Vec<str>> compound_field_type_names;
-  Vec<Vec<flag>> compound_field_is_pointer;
+  Vec<str>                   compound_names;
+  Vec<Vec<str>>              compound_field_names;
+  Vec<Vec<str>>              compound_field_type_names;
+  Vec<Vec<flag>>             compound_field_is_pointer;
   // Each field's full, un-mangled declared type, when known.
   Vec<Vec<Option<DataType>>> compound_field_dtype;
   // Every top-level `const`'s name and declared type, so a reference to
@@ -362,101 +362,101 @@ pub compound Codegen {
   // resets at the start of every function - a top-level const is in
   // scope everywhere, not just the one function that happened to be
   // compiling first.
-  Vec<str> top_level_const_names;
+  Vec<str>                   top_level_const_names;
   // Each integer constant's value expression, by name, for folding
   // constant expressions (array sizes, constants made from others) to
   // the number C needs there.
-  Map<str, Node*> const_values;
-  Vec<str> top_level_const_type_names;
+  Map<str, Node*>            const_values;
+  Vec<str>                   top_level_const_type_names;
   // Every impl method's owning type, bare name, and fully mangled
   // call-site name. A plain impl's method mangles to `Type__method`; a
   // shape-implementing impl's mangles to `Type__Shape__method`.
-  Vec<str> impl_method_owner_type;
-  Vec<str> impl_method_bare_name;
+  Vec<str>                   impl_method_owner_type;
+  Vec<str>                   impl_method_bare_name;
   // Where each `owner::bare` pair first appears in the arrays above.
-  Map<str, num> impl_method_index;
-  Vec<str> impl_method_mangled_name;
+  Map<str, num>              impl_method_index;
+  Vec<str>                   impl_method_mangled_name;
   // Each method's declared return type, parallel to the three arrays
   // above. Populated only for a plain (non-generic) impl's methods.
-  Vec<DataType*> impl_method_rtype;
+  Vec<DataType*>             impl_method_rtype;
   // Each method's declared parameter types, excluding the implicit
   // `self`, parallel to the arrays above.
-  Vec<Vec<DataType*>> impl_method_param_types;
+  Vec<Vec<DataType*>>        impl_method_param_types;
   // Each impl method's trailing default parameter values, parallel to
   // `impl_method_param_types`; `nil` for a parameter with no default.
   // Defaults are evaluated fresh at each call site.
-  Vec<Vec<Node*>> impl_method_default_values;
+  Vec<Vec<Node*>>            impl_method_default_values;
   // Every plain top-level function's name and declared parameter types,
   // so a bare enum-variant shorthand passed as a call argument resolves
   // against the callee's own declared parameter type.
-  Vec<str> function_names;
-  Vec<Vec<DataType*>> function_param_types;
+  Vec<str>                   function_names;
+  Vec<Vec<DataType*>>        function_param_types;
   // Each plain top-level function's trailing default parameter values,
   // parallel to `function_param_types`/`function_names`.
-  Vec<Vec<Node*>> function_default_values;
+  Vec<Vec<Node*>>            function_default_values;
   // Whether each registered plain function is variadic, parallel to
   // `function_names`.
-  Vec<flag> function_is_variadic;
+  Vec<flag>                  function_is_variadic;
   // Each function's declared return type, parallel to `function_names`.
-  Vec<DataType*> function_rtypes;
+  Vec<DataType*>             function_rtypes;
   // Every generic top-level function, recorded whole rather than
   // registered into `function_names`; monomorphized lazily from its call
   // site.
-  Vec<Node> generic_function_templates;
+  Vec<Node>                  generic_function_templates;
   // A generic compound template: its name, type-param names, and each
   // field's declared type before substitution. A template is never
   // emitted directly, only a concrete monomorphization of it.
-  Vec<str> generic_compound_names;
-  Vec<Vec<str>> generic_compound_type_params;
-  Vec<Vec<str>> generic_compound_field_names;
-  Vec<Vec<str>> generic_compound_field_type_names;
-  Vec<Vec<flag>> generic_compound_field_is_pointer;
+  Vec<str>                   generic_compound_names;
+  Vec<Vec<str>>              generic_compound_type_params;
+  Vec<Vec<str>>              generic_compound_field_names;
+  Vec<Vec<str>>              generic_compound_field_type_names;
+  Vec<Vec<flag>>             generic_compound_field_is_pointer;
   // Each field's full pre-substitution type, generic arguments included,
   // so a field whose own type is itself a nested generic instantiation
   // can be substituted correctly.
-  Vec<Vec<DataType*>> generic_compound_field_dtypes;
+  Vec<Vec<DataType*>>        generic_compound_field_dtypes;
   // A generic enum template: its name, type-param names, and each
   // variant's shape before substitution.
-  Vec<str> generic_enum_names;
-  Vec<Vec<str>> generic_enum_type_params;
+  Vec<str>                   generic_enum_names;
+  Vec<Vec<str>>              generic_enum_type_params;
   Vec<Vec<GenericEnumVariantTemplate>> generic_enum_variants;
   // Mangled names already monomorphized, so instantiating the same
   // concrete type arguments twice doesn't emit a duplicate C typedef.
   // Shared across compound and enum instantiations, whose mangled names
   // are drawn from the same namespace.
-  Vec<str> emitted_generic_instantiations;
+  Vec<str>                   emitted_generic_instantiations;
   // Every plain (non-generic) compound/enum name already emitted, the
   // dedup bookkeeping `emitted_generic_instantiations` gives generics.
   // Pushed when emission starts, not after it finishes, so a repeat
   // reference (a diamond, not a cycle: two unrelated types both embedding
   // a third by value) resolves without redoing the work.
-  Vec<str> emitted_plain_types;
+  Vec<str>                   emitted_plain_types;
   // The plain types currently mid-emission, on the active
   // `ensure_plain_type_emitted` recursion path: a name found in here
   // again is a genuine cycle (a compound transitively embedding itself
   // by value), not just a repeat reference, and gets reported instead of
   // recursing forever.
-  Vec<str> plain_type_in_progress;
+  Vec<str>                   plain_type_in_progress;
   // The program's flattened top-level node list, stashed once at the
   // start of `pub transpile` so `ensure_plain_type_emitted` and similar
   // lookups can find a plain type by name without `nodes` threaded
   // through every call in between.
-  Vec<Node> all_nodes;
+  Vec<Node>                  all_nodes;
   // Every generic impl block, recorded whole by `register_impl_methods`
   // without emitting any C. Monomorphized lazily by
   // `maybe_instantiate_generic_impl_methods`, on first concrete use.
-  Vec<Node> generic_impl_templates;
+  Vec<Node>                  generic_impl_templates;
   // One entry per concrete generic compound/enum instantiation: its
   // mangled name, template base name, and the substitution context (arg
   // type names, pointer-ness, structural dtypes) active when it was
   // instantiated. Lets `ensure_generic_impl_method_emitted` re-establish
   // that context later, when a method is first called, instead of
   // monomorphizing every method eagerly at instantiation.
-  Vec<str> instantiation_mangled_name;
-  Vec<str> instantiation_base_name;
-  Vec<Vec<str>> instantiation_arg_type_names;
-  Vec<Vec<flag>> instantiation_arg_is_pointer;
-  Vec<Vec<DataType*>> instantiation_arg_dtypes;
+  Vec<str>                   instantiation_mangled_name;
+  Vec<str>                   instantiation_base_name;
+  Vec<Vec<str>>              instantiation_arg_type_names;
+  Vec<Vec<flag>>             instantiation_arg_is_pointer;
+  Vec<Vec<DataType*>>        instantiation_arg_dtypes;
   // Every generic impl method emitted (or enqueued, see
   // `pending_generic_impl_method_owner`) so far, keyed
   // `"<mangled_name>::<shape_name>::<bare_method_name>"` (`<shape_name>`
@@ -465,84 +465,84 @@ pub compound Codegen {
   // side (`Vec<T>`'s own `clear()` next to its `Clearable` shape's
   // `clear()`), and without it the second lookup would see the first
   // one's key and wrongly skip emitting its own definition.
-  Vec<str> emitted_generic_impl_methods;
+  Vec<str>                   emitted_generic_impl_methods;
   // Emitted monomorphizations of a method that declares its own generic
   // type params on top of the impl's (`impl Box<T> { pub wrap<U>(U x)
   // Box<U> { ... } }`), keyed by the combined mangled name
   // (`Box__num__wrap__str`). A separate dimension from
   // `emitted_generic_impl_methods`, which is keyed by owner and bare name.
-  Vec<str> emitted_method_own_param_insts;
+  Vec<str>                   emitted_method_own_param_insts;
   // Every plain (non-generic) impl method that already got its own
   // inline forward-declared prototype from
   // `ensure_plain_impl_method_prototype_emitted`, keyed
   // `"<owner_type>::<bare_name>"`.
-  Set<str> emitted_plain_method_protos;
+  Set<str>                   emitted_plain_method_protos;
   // The names of the program's plain enums and non-generic shapes, which
   // C can't name in a prototype written before their definitions; built
   // from `all_nodes` and rebuilt when it changes length.
-  Set<str> early_unsafe_type_names;
+  Set<str>                   early_unsafe_type_names;
   // Every `owner::bare` method of a plain impl that declares type
   // params of its own, built alongside the set above.
-  Set<str> plain_generic_method_keys;
-  num early_unsafe_nodes_len;
+  Set<str>                   plain_generic_method_keys;
+  num                        early_unsafe_nodes_len;
   // Every plain top-level function that already got its own inline
   // forward-declared prototype, keyed by bare name.
-  Vec<str> emitted_plain_function_protos;
+  Vec<str>                   emitted_plain_function_protos;
   // A FIFO queue of (owner mangled name, bare method name) pairs still
   // needing a prototype and body, so a generic impl method calling
   // another not-yet-emitted method of the same instantiation is drained
   // from the outermost call rather than nested inline.
-  Vec<str> pending_generic_impl_method_owner;
-  Vec<str> pending_generic_impl_method_bare;
+  Vec<str>                   pending_generic_impl_method_owner;
+  Vec<str>                   pending_generic_impl_method_bare;
   // Parallel to the queue above: the shape name this entry's lookup
   // needs to match against (empty for a plain impl method). See
   // `emitted_generic_impl_methods`'s own comment for why this can't
   // just be folded into `bare_name`.
-  Vec<str> pending_generic_impl_method_shape;
+  Vec<str>                   pending_generic_impl_method_shape;
   // Parallel to the queue above: whether this entry's prototype was
   // already written at discovery time. False only for an entry
   // discovered while draining was suppressed, whose prototype the drain
   // loop still needs to write itself before the body.
-  Vec<flag> pending_generic_impl_method_proto_written;
+  Vec<flag>                  pending_generic_impl_method_proto_written;
   // How many entries at the front of the queue have already been
   // processed, so a later, unrelated drain resumes instead of
   // re-processing everything from the start.
-  num pending_generic_impl_method_cursor;
+  num                        pending_generic_impl_method_cursor;
   // True for the duration of the outermost drain loop. A call arriving
   // while this is already true just enqueues and returns.
-  flag draining_generic_impl_methods;
+  flag                       draining_generic_impl_methods;
   // True while `self.state` points at a throwaway text-capture probe,
   // such as `resolve_field_chain`'s call-as-receiver case. A generic impl
   // method first reached inside such a probe can't be spliced there, so
   // draining is suppressed in favor of enqueuing; the probe drains the
   // queue itself once it restores the real buffer.
-  flag suppress_generic_impl_method_draining;
+  flag                       suppress_generic_impl_method_draining;
   // The active type-param substitution for the generic impl method being
   // monomorphized: parallel arrays mapping each of the impl's type-param
   // names to this instantiation's concrete argument. Empty means no
   // substitution is active.
-  Vec<str> type_subst_param_names;
-  Vec<str> type_subst_arg_type_strs;
-  Vec<flag> type_subst_arg_is_pointer;
+  Vec<str>                   type_subst_param_names;
+  Vec<str>                   type_subst_arg_type_strs;
+  Vec<flag>                  type_subst_arg_is_pointer;
   // Each argument's full structural type, parallel to the two arrays
   // above, kept separately so a further-generic argument substitutes
   // with its own generic arguments intact rather than collapsing to an
   // opaque mangled name.
-  Vec<DataType*> type_subst_arg_dtypes;
+  Vec<DataType*>             type_subst_arg_dtypes;
   // The substitution in effect around a `for` loop whose iterator is
   // being inlined under the iterable's own substitution, so the loop's
   // body is emitted under the enclosing code's instead.
-  flag loop_body_has_outer_subst;
-  Vec<str> loop_outer_param_names;
-  Vec<str> loop_outer_arg_type_strs;
-  Vec<flag> loop_outer_arg_is_pointer;
-  Vec<DataType*> loop_outer_arg_dtypes;
+  flag                       loop_body_has_outer_subst;
+  Vec<str>                   loop_outer_param_names;
+  Vec<str>                   loop_outer_arg_type_strs;
+  Vec<flag>                  loop_outer_arg_is_pointer;
+  Vec<DataType*>             loop_outer_arg_dtypes;
   // Non-empty while `emit_shape_vtable_machinery` is building the
   // machinery for one concrete instantiation of a generic compound's
   // shape impl, naming that instantiation's mangled struct name (e.g.
   // `Box__num`) in place of the template's own bare `type_name`. Empty
   // is the ordinary, non-generic case.
-  str shape_inst_override_name;
+  str                        shape_inst_override_name;
   // Companion override, non-empty only when the shape itself is also
   // generic and its own argument is the implementor's type param
   // (`impl Box<T> as Container<T>`) - names that shape's own resolved
@@ -551,13 +551,13 @@ pub compound Codegen {
   // when the shape's argument was already concrete at parse time
   // (`impl Config as To<JsonValue>`). Empty whenever the shape isn't
   // itself generic, or already carries its own concrete instantiation.
-  str shape_inst_override_shape_concrete;
+  str                        shape_inst_override_shape_concrete;
   // Where a lazily-monomorphized typedef or generic impl method
   // definition is spliced, instead of wherever the output happens to be
   // when it's first triggered: for a type used inside a function body
   // that would nest a definition inside the function's braces, which is
   // invalid C. `.None` means append at the current tail.
-  Option<num> hoist_insert_pos;
+  Option<num>                hoist_insert_pos;
   // `name = value;` statements for a global/const whose own initializer
   // isn't a C compile-time constant expression (a function call, a
   // generic call, a stdlib constructor like `some()`/`ok()`, or a copy
@@ -567,12 +567,12 @@ pub compound Codegen {
   // assignment is buffered here and flushed into a generated
   // `__fun_init_globals` function, called once before any of `main`,
   // the test runner, or the fuzz harness's own body runs.
-  Vec<str> pending_global_runtime_inits;
+  Vec<str>                   pending_global_runtime_inits;
   // Position right before the currently executing statement, updated
   // before dispatching each statement in a body. Lets a lazily-triggered
   // prototype land as its own declaration right before the current
   // statement rather than at the live tail.
-  Option<num> current_stmt_start_pos;
+  Option<num>                current_stmt_start_pos;
   // One-shot: `emit_condition` sets this right before calling `emit_
   // expr` on an `if`/`while` condition that's a plain binary op, so
   // that call's own wrapping parens are skipped (C's `if (...)`/`while
@@ -580,7 +580,7 @@ pub compound Codegen {
   // binary op `emit_expr` handles, whichever that is, and reset
   // immediately, so it never reaches into `left`/`right`'s own nested
   // emission.
-  flag suppress_next_expr_parens;
+  flag                       suppress_next_expr_parens;
   // Root-buffer-relative position right before the current top-level
   // function's own signature, only ever trustworthy while `self.state
   // == self.root_state` (several other scratch buffers, a struct or
@@ -597,20 +597,20 @@ pub compound Codegen {
   // exact call also happens to be the first to instantiate lands its
   // own typedef wherever the ambient splice position was at the time,
   // not necessarily ahead of this one.
-  Option<num> current_fn_body_start_pos;
+  Option<num>                current_fn_body_start_pos;
   // Unique counter for `resolve_field_chain`'s call-as-receiver temp
   // names.
-  num call_recv_temp_counter;
+  num                        call_recv_temp_counter;
   // Unique counter for `emit_for_iter`'s Set/Map iterator temp names.
-  num for_iter_temp_counter;
+  num                        for_iter_temp_counter;
   // Unique counter for `emit_let_destructure`'s own initializer temp
   // names.
-  num let_destructure_temp_counter;
+  num                        let_destructure_temp_counter;
   // Unique counter for `emit_inlined_iterator_next`'s per-splice-site
   // local-hygiene renaming (each inlined `next()` body's own locals get a
   // fresh suffix so nested/sibling `for` loops splicing the same method
   // never collide).
-  num iter_inline_local_counter;
+  num                        iter_inline_local_counter;
   // How many levels deep emission is nested inside a scratch buffer with
   // `hoist_insert_pos`/`current_stmt_start_pos` suspended (0 when not
   // nested); every scratch-buffer swap shares the counter, since any can
@@ -618,57 +618,57 @@ pub compound Codegen {
   // _start_pos` are captured on the 0-to-1 transition and hold the
   // outermost buffer and positions, which `emit_hoisted` reads instead of
   // the live nested ones whenever this is above zero.
-  num hoist_scratch_depth;
+  num                        hoist_scratch_depth;
   // The buffer `typedef_hints` describes, every splice made into it so far
   // (see `TypedefHint`), and the hints themselves, keyed by the searched-for
   // declaration text.
-  CodegenState* typedef_cache_state;
-  Vec<num> cache_splices;
-  Map<str, TypedefHint> typedef_hints;
-  CodegenState* root_state;
-  Option<num> root_hoist_pos;
+  CodegenState*              typedef_cache_state;
+  Vec<num>                   cache_splices;
+  Map<str, TypedefHint>      typedef_hints;
+  CodegenState*              root_state;
+  Option<num>                root_hoist_pos;
   // While a closure literal's body is emitted: its buffer, the start of
   // the body statement being emitted, and the scratch depth of the body
   // itself. A temp hoisted from deeper inside one of its statements goes
   // before that statement, in the body, not into the function the literal
   // sits in.
-  CodegenState* closure_stmt_state;
-  Option<num> closure_stmt_pos;
-  num closure_stmt_depth;
-  Option<num> root_stmt_start_pos;
+  CodegenState*              closure_stmt_state;
+  Option<num>                closure_stmt_pos;
+  num                        closure_stmt_depth;
+  Option<num>                root_stmt_start_pos;
   // Bumped each time `emit_statements` starts a statement. Keys
   // `materialize_operator_operand`'s memo, so an operand rendered more
   // than once for the same statement (a type query, then the real
   // emission) is rendered, and its temps hoisted, only once.
-  num stmt_serial;
-  Vec<Node*> op_memo_nodes;
-  Vec<str> op_memo_texts;
-  Vec<num> op_memo_serials;
+  num                        stmt_serial;
+  Vec<Node*>                 op_memo_nodes;
+  Vec<str>                   op_memo_texts;
+  Vec<num>                   op_memo_serials;
   // Unique counter for `emit_fit`'s call-subject temp names.
-  num fit_subj_temp_counter;
+  num                        fit_subj_temp_counter;
   // Whether any `fork` statement appears in the program, computed once
   // before the prelude is written.
-  flag uses_fork;
+  flag                       uses_fork;
   // Names of program-defined functions that collide with a C binding
   // symbol declared in `std/c/*`. Emitted under a `__fun_shadow__`
   // prefix so they never clash with the real libc declaration.
-  Vec<str> c_shadow_names;
+  Vec<str>                   c_shadow_names;
   // True while emitting `main`'s body. Its forced `int` C signature means
   // `ret <expr>;` can only emit the real expression when the declared
   // return type is a scalar `num`; any other type discards it. Saved and
   // restored around nested function-body emission.
   // What the rejected node was and where it came from, filled in when
   // codegen gives up so the failure can name it.
-  str error_note;
+  str                        error_note;
   // The innermost node being emitted, so a failure deep in an
   // expression still reports a position.
-  str last_where;
+  str                        last_where;
   // Emit test blocks and a runner in place of the program's own `main`.
-  flag test_mode;
+  flag                       test_mode;
   // Emit MSVC-compatible C: hoist vararg temps before the enclosing
   // statement instead of using GNU `({...})`, replace `__auto_type` with
   // explicit C types wherever they can be inferred at transpile time.
-  flag msvc_mode;
+  flag                       msvc_mode;
   // Compiling for the WebAssembly target (`FUN_CC=emcc`/`em++`). Most of
   // the program surface works unmodified there (file I/O against
   // emscripten's own in-memory filesystem, `Atomic<T>`/`Guarded<T>`/
@@ -680,29 +680,29 @@ pub compound Codegen {
   // deep inside the generated glue for sockets; an `undefined symbol:
   // posix_spawnp` link error for spawning) - `transpile` rejects both
   // outright with a real Fun-level message instead.
-  flag emscripten_mode;
+  flag                       emscripten_mode;
   // Every `packed compound`'s own name, generic templates included.
-  Vec<str> packed_compound_names;
+  Vec<str>                   packed_compound_names;
   // Every `union`'s own name, generic templates included.
-  Vec<str> union_compound_names;
+  Vec<str>                   union_compound_names;
   // Every `align(N)` compound's own name, and its N.
-  Vec<str> aligned_compound_names;
-  Vec<num> aligned_compound_values;
+  Vec<str>                   aligned_compound_names;
+  Vec<num>                   aligned_compound_values;
   // Native code is linked in (`[build] sources`), which may call any of
   // the program's own `pub` functions by name, so none is pruned.
-  flag keep_public_roots;
+  flag                       keep_public_roots;
   // The entry file of a shared library being built, or "": its `pub fun`s
   // are exported, and its globals initialize when the library loads.
-  str shared_lib_entry;
+  str                        shared_lib_entry;
   // A bare-metal build (see `is_freestanding_build`): no C library, no
   // runtime, no `main` wrapper.
-  flag freestanding;
+  flag                       freestanding;
   // A WebAssembly module for WASI (see `is_wasi_module_build`): one thread,
   // no sockets or subprocesses, its `pub` functions exported by name.
-  flag wasi_mode;
+  flag                       wasi_mode;
   // `main` runs on the process's own first thread, not a worker thread
   // (see `is_os_main_thread_build`).
-  flag os_main_thread;
+  flag                       os_main_thread;
   // What `emit_asm_stmt` checks a program's own `asm arch "..."` block
   // against, resolved by the caller (`host_arch_name()`, `..codegen.
   // host_arch`) before `transpile()` runs rather than imported and
@@ -712,7 +712,7 @@ pub compound Codegen {
   // inline-assembly story at all (`lower.fn`'s own wasm frontend
   // caller) passes "", which correctly fails every named arch's check
   // in `emit_asm_stmt` rather than only some.
-  str host_arch;
+  str                        host_arch;
   // Whole-program-build-only dead code elimination: a top-level
   // function or impl method whose name never appears in
   // `reachable_names` skips body emission entirely (its one-line
@@ -721,67 +721,67 @@ pub compound Codegen {
   // Left false for `compile_c_to_object`/library builds, where code
   // outside this compilation may call a public symbol nothing inside
   // it calls itself.
-  flag prune_unreachable;
+  flag                       prune_unreachable;
   // The set built by `mark_reachable_names` when `prune_unreachable`
   // is set: every top-level function name, impl `type_name`/
   // `shape_name`, and impl method name transitively reachable from
   // `main` (or every `.Test`/`.Fuzz` body in test/fuzz mode) plus
   // every top-level global's own initializer, since globals are
   // always emitted regardless of reachability.
-  Set<str> reachable_names;
+  Set<str>                   reachable_names;
   // Incremented for each variadic call that uses the hoist path so each
   // call's temporaries get a unique prefix in the surrounding scope.
-  num va_call_counter;
+  num                        va_call_counter;
   // Incremented for each `?`/`!` propagation, so each one's own hoisted
   // temp gets a unique name in the surrounding scope.
-  num try_call_counter;
+  num                        try_call_counter;
   // Incremented for each closure literal, so each one's own hoisted env
   // struct/body function/entry trampoline gets a unique C name.
-  num closure_counter;
+  num                        closure_counter;
   // While a closure body is emitted, the names it captured: each one is a
   // pointer parameter there, so a closure created inside it captures
   // through that pointer.
-  Set<str> closure_alias_names;
+  Set<str>                   closure_alias_names;
   // Each `__fun_fn_as_closure_N` trampoline already emitted, keyed by
   // the C signature it calls through.
-  Map<str, str> fn_closure_trampolines;
+  Map<str, str>              fn_closure_trampolines;
   // Each file embedded so far, keyed by builtin and path, and the C array
   // holding it, so a file embedded twice is written once.
-  Map<str, str> embedded_files;
+  Map<str, str>              embedded_files;
   // Set while a declaration of an array type is initialized from
   // `embed(...)`, which then writes its bytes as the initializer itself.
-  flag embed_array_initializer;
+  flag                       embed_array_initializer;
   // Emit exactly one `fuzz` block as a harness in place of the program's
   // own `main`.
-  flag fuzz_mode;
+  flag                       fuzz_mode;
   // The `fuzz` target's name to build when a file declares more than one.
   // Empty means "not given", which is only valid when the file declares
   // exactly one target.
-  str fuzz_target;
-  flag in_main;
+  str                        fuzz_target;
+  flag                       in_main;
   // Emit `#line` directives (`-g`) so a native debugger shows and steps
   // through the original `.fn` source, not the generated C. Applies
   // equally in ordinary, test, and fuzz mode - all three lower to the
   // same statement-emission path this flag gates.
-  flag debug_info;
+  flag                       debug_info;
   // The directory paths in a report or a failure are shown relative to.
-  str base_dir;
+  str                        base_dir;
   // Count how often each statement of the measured files runs (`-cover`):
   // every such statement gets a counter bumped in front of it, and the test
   // binary writes the counts to `cover_out` when it exits. Statements inside a
   // `test`/`fuzz` block (`cover_skip_*`) are the instrument, not the code
   // measured.
-  flag coverage;
-  str cover_out;
-  Map<str, num> cover_ids;
-  Vec<str> cover_id_files;
-  Vec<num> cover_id_lines;
+  flag                       coverage;
+  str                        cover_out;
+  Map<str, num>              cover_ids;
+  Vec<str>                   cover_id_files;
+  Vec<num>                   cover_id_lines;
   // `-memcheck`: redirects every malloc/calloc/realloc/free in the
   // compiled program through `std.memcheck`'s own page-guarded
   // allocator (see `write_prelude`'s own `self.memcheck` block) and
   // auto-injects `use std.memcheck;` so no user `.fn` source needs to
   // change at all.
-  flag memcheck;
+  flag                       memcheck;
   // `-memcheck-leaks`: lets the leak sweep's own forced-nonzero-exit
   // stay live for a build under `self.memcheck`. Off by default: a
   // leak is only real when the process keeps running after it happens
@@ -791,16 +791,16 @@ pub compound Codegen {
   // later anyway" describes virtually every transient allocation ever
   // made, not a bug. See `emit_main_thread_wrapper`'s and
   // `emit_test_runner`'s own `__fun_memcheck_disable_leak_sweep` calls.
-  flag memcheck_leaks;
+  flag                       memcheck_leaks;
   // How many enclosing expressions may run a sub-expression zero times or
   // more than once (the right side of `&&`/`||`, a loop condition, an
   // `elif` condition). A call-result receiver evaluated there cannot be
   // hoisted into a temp before the statement, which would run it exactly
   // once and out of order; see `hoist_call_result_operand`.
-  num cond_eval_depth;
-  Vec<str> cover_skip_files;
-  Vec<num> cover_skip_from;
-  Vec<num> cover_skip_to;
+  num                        cond_eval_depth;
+  Vec<str>                   cover_skip_files;
+  Vec<num>                   cover_skip_from;
+  Vec<num>                   cover_skip_to;
 }
 
 pub fun codegen_new(CodegenState* state) Codegen {
@@ -1018,7 +1018,7 @@ fun node_contains_fork(Node* node) flag {
       }
       ret false;
     }
-    .StatementIf(ifn) -> { ret node_contains_fork(ifn.body); }
+    .StatementIf(ifn)     -> { ret node_contains_fork(ifn.body); }
     .StatementElseIf(ein) -> { ret node_contains_fork(ein.body); }
     .StatementElse(ebody) -> { ret node_contains_fork(ebody); }
     .StatementDefer(body) -> { ret node_contains_fork(body); }
@@ -1291,9 +1291,9 @@ fun collect_header_safe_names(Vec<Node> nodes) Vec<str> {
         }
       }
       .Compound(c) -> { name = c.name; }
-      .Enum(e) -> { name = e.name; }
-      .Shape(sh) -> { name = sh.name; }
-      _ -> {}
+      .Enum(e)     -> { name = e.name; }
+      .Shape(sh)   -> { name = sh.name; }
+      _            -> {}
     }
     if len(name) > 0 && !seen.has(name) {
       seen.add(name);
@@ -1341,7 +1341,7 @@ fun _is_number_c_type(str t) flag {
   fit t {
     "int64_t", "int32_t", "int16_t", "int8_t", "uint64_t", "uint32_t", "uint16_t", "uint8_t",
     "double", "float" -> { ret true; }
-    _ -> { ret false; }
+    _                 -> { ret false; }
   }
 }
 
@@ -1366,7 +1366,7 @@ fun _number_type_kind(str name) num {
   fit name {
     "num", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64" -> { ret 1; }
     "dec", "f32", "f64" -> { ret 2; }
-    _ -> { ret 0; }
+    _                   -> { ret 0; }
   }
 }
 
@@ -1387,7 +1387,7 @@ fun _is_number_literal_elem(Node* n) flag {
 fun is_bitwise_operator(str op) flag {
   fit op {
     "&", "|", "^", "<<", ">>" -> { ret true; }
-    _ -> { ret false; }
+    _                         -> { ret false; }
   }
 }
 
@@ -1398,7 +1398,7 @@ fun is_bitwise_operator(str op) flag {
 fun is_arithmetic_operator(str op) flag {
   fit op {
     "+", "-", "*", "/", "%" -> { ret true; }
-    _ -> { ret false; }
+    _                       -> { ret false; }
   }
 }
 
@@ -1410,7 +1410,7 @@ fun _vararg_c_type(str c_type) str {
   fit c_type {
     "int8_t", "uint8_t", "int16_t", "uint16_t", "int32_t", "uint32_t" -> { ret "int64_t"; }
     "float" -> { ret "double"; }
-    _ -> { ret c_type; }
+    _       -> { ret c_type; }
   }
 }
 
@@ -1478,12 +1478,12 @@ fun _is_dec_literal_node(Node* n) flag {
     .Number(d) -> {
       fit d {
         .Dec(_) -> { ret true; }
-        _ -> { ret false; }
+        _       -> { ret false; }
       }
     }
     .ExpressionParenthesis(inner) -> { ret _is_dec_literal_node(inner); }
-    .Unary(u) -> { ret equals(u.op, "-") && _is_dec_literal_node(u.operand); }
-    _ -> { ret false; }
+    .Unary(u)                     -> { ret equals(u.op, "-") && _is_dec_literal_node(u.operand); }
+    _                             -> { ret false; }
   }
 }
 
@@ -1501,11 +1501,11 @@ fun _is_int_literal_node(Node* n) flag {
     .Number(d) -> {
       fit d {
         .Num(_) -> { ret true; }
-        _ -> { ret false; }
+        _       -> { ret false; }
       }
     }
     .ExpressionParenthesis(inner) -> { ret _is_int_literal_node(inner); }
-    _ -> { ret false; }
+    _                             -> { ret false; }
   }
 }
 
@@ -1562,9 +1562,9 @@ fun _split_double_underscore_exact(str s, num n) Option<Vec<str>> {
 // comparison treats as a null check rather than a string.
 fun _is_null_operand(Node* operand) flag {
   fit operand.kind {
-    .Nil -> { ret true; }
+    .Nil       -> { ret true; }
     .Number(_) -> { ret true; }
-    _ -> { ret false; }
+    _          -> { ret false; }
   }
 }
 
@@ -1725,12 +1725,12 @@ fun _bare_shape_bound_name(str bound) str {
 
 fun dtype_matches_constraint_name(DataType dt, str expected, Vec<Node> all_nodes) flag {
   fit dt.kind {
-    .Num -> { ret equals(expected, "num"); }
-    .Dec -> { ret equals(expected, "dec"); }
-    .Str -> { ret equals(expected, "str"); }
-    .Chr -> { ret equals(expected, "chr"); }
-    .Bin -> { ret equals(expected, "flag"); }
-    .Raw -> { ret equals(expected, "raw"); }
+    .Num  -> { ret equals(expected, "num"); }
+    .Dec  -> { ret equals(expected, "dec"); }
+    .Str  -> { ret equals(expected, "str"); }
+    .Chr  -> { ret equals(expected, "chr"); }
+    .Bin  -> { ret equals(expected, "flag"); }
+    .Raw  -> { ret equals(expected, "raw"); }
     .Void -> { ret equals(expected, "void"); }
     .Unknown -> {
       // A bound alternative's canonical rendered text (e.g. "Vec<num>"
@@ -1768,10 +1768,10 @@ fun dtype_matches_constraint_name(DataType dt, str expected, Vec<Node> all_nodes
 // from an `impl Vec<T: num | dec>`-style constraint. An unconstrained
 // template always allows any instantiation.
 fun impl_allows_generic_args(
-  flag has_forced,
-  Vec<Vec<str>> forced_insts,
+  flag           has_forced,
+  Vec<Vec<str>>  forced_insts,
   Vec<DataType*> gargs,
-  Vec<Node> all_nodes
+  Vec<Node>      all_nodes
 ) flag {
   if !has_forced {
     ret true;
@@ -3637,10 +3637,10 @@ impl Codegen {
   // could be instantiated with, so the body is emitted lazily on first
   // call by `ensure_generic_impl_method_emitted`.
   maybe_instantiate_generic_impl_methods(
-    str base_name,
-    str mangled_name,
-    Vec<str> arg_type_names,
-    Vec<flag> arg_is_pointer,
+    str            base_name,
+    str            mangled_name,
+    Vec<str>       arg_type_names,
+    Vec<flag>      arg_is_pointer,
     Vec<DataType*> arg_dtypes
   ) {
     for tmpl : self.generic_impl_templates {
@@ -3780,11 +3780,11 @@ impl Codegen {
   // vtable shape would depend on `T` too, needing machinery this doesn't
   // attempt.
   maybe_emit_shape_vtable_for_instantiation(
-    str base_name,
-    str mangled_name,
-    Vec<str> type_params,
-    Vec<str> arg_type_names,
-    Vec<flag> arg_is_pointer,
+    str            base_name,
+    str            mangled_name,
+    Vec<str>       type_params,
+    Vec<str>       arg_type_names,
+    Vec<flag>      arg_is_pointer,
     Vec<DataType*> arg_dtypes
   ) {
     // More than one impl can share the same (base_name, shape_name,
@@ -4108,7 +4108,7 @@ impl Codegen {
             str tmpl_name = "";
             fit m.kind {
               .Function(fnv) -> { tmpl_name = fnv.name; }
-              _ -> {}
+              _              -> {}
             }
             if !equals(strip_prefix(tmpl_name, prefix), bare_name) {
               continue;
@@ -4619,7 +4619,7 @@ impl Codegen {
             str rq_tmpl_name = "";
             fit m.kind {
               .Function(rq_fnv) -> { rq_tmpl_name = rq_fnv.name; }
-              _ -> {}
+              _                 -> {}
             }
             if equals(strip_prefix(rq_tmpl_name, rq_prefix), bare_name) {
               if i.has_shape_name {
@@ -4846,7 +4846,7 @@ impl Codegen {
             str tmpl_name = "";
             fit m.kind {
               .Function(fnv) -> { tmpl_name = fnv.name; }
-              _ -> {}
+              _              -> {}
             }
             if !equals(strip_prefix(tmpl_name, prefix), bare_name) {
               continue;
@@ -5031,8 +5031,8 @@ impl Codegen {
   // A plain impl contributes no substitution of its own, so the combined
   // one reduces to the method's own params.
   maybe_instantiate_generic_impl_method_own_params(
-    str owner_type,
-    str bare_name,
+    str        owner_type,
+    str        bare_name,
     Vec<Node*> args
   ) Option<OwnParamCallResolution> {
     num ii = 0;
@@ -5335,13 +5335,13 @@ impl Codegen {
   // type-param names. A payload type that isn't a bare occurrence of a
   // type param is left unchanged.
   emit_tagged_union_enum_instance(
-    str template_name,
-    str mangled_name,
+    str                             template_name,
+    str                             mangled_name,
     Vec<GenericEnumVariantTemplate> variant_templates,
-    Vec<str> type_params,
-    Vec<str> arg_type_names,
-    Vec<flag> arg_is_pointer,
-    Vec<DataType*> arg_dtypes
+    Vec<str>                        type_params,
+    Vec<str>                        arg_type_names,
+    Vec<flag>                       arg_is_pointer,
+    Vec<DataType*>                  arg_dtypes
   ) {
     self.state.write("typedef enum ");
     self.state.write(mangled_name);
@@ -5647,9 +5647,9 @@ impl Codegen {
   // Records `variant_name`'s payload field types, positional, for a
   // tagged-union enum `enum_name`.
   record_enum_variant_payload(
-    str enum_name,
-    str variant_name,
-    Vec<str> type_names,
+    str       enum_name,
+    str       variant_name,
+    Vec<str>  type_names,
     Vec<flag> is_pointer
   ) {
     Vec<Option<DataType>> dtypes;
@@ -5669,10 +5669,10 @@ impl Codegen {
   // Like `record_enum_variant_payload`, but for a call site that has
   // each payload field's real, resolved `DataType` on hand.
   record_enum_variant_payload_typed(
-    str enum_name,
-    str variant_name,
-    Vec<str> type_names,
-    Vec<flag> is_pointer,
+    str           enum_name,
+    str           variant_name,
+    Vec<str>      type_names,
+    Vec<flag>     is_pointer,
     Vec<DataType> dtypes_raw
   ) {
     Vec<Option<DataType>> dtypes;
@@ -5838,9 +5838,9 @@ impl Codegen {
   // declared types, for later chained-field-access resolution. No full
   // per-field `DataType` on hand here; see `record_compound_typed`.
   record_compound(
-    str name,
-    Vec<str> field_names,
-    Vec<str> field_type_names,
+    str       name,
+    Vec<str>  field_names,
+    Vec<str>  field_type_names,
     Vec<flag> field_is_pointer
   ) {
     Vec<Option<DataType>> field_dtypes;
@@ -5860,10 +5860,10 @@ impl Codegen {
   // Like `record_compound`, but for a call site that has each field's
   // real, un-mangled `DataType` on hand.
   record_compound_typed(
-    str name,
-    Vec<str> field_names,
-    Vec<str> field_type_names,
-    Vec<flag> field_is_pointer,
+    str           name,
+    Vec<str>      field_names,
+    Vec<str>      field_type_names,
+    Vec<flag>     field_is_pointer,
     Vec<DataType> field_dtypes_raw
   ) {
     Vec<Option<DataType>> field_dtypes;
@@ -5910,12 +5910,12 @@ impl Codegen {
   // name, declared return type (nil when unknown, as for a generic impl's
   // method), and declared parameter types excluding the implicit `self`.
   record_impl_method(
-    str owner_type,
-    str bare_name,
-    str mangled_name,
-    DataType* rtype,
+    str            owner_type,
+    str            bare_name,
+    str            mangled_name,
+    DataType*      rtype,
     Vec<DataType*> param_types,
-    Vec<Node*> default_values
+    Vec<Node*>     default_values
   ) {
     str key = _impl_method_key(owner_type, bare_name);
     if self.impl_method_index.has(key) {
@@ -6046,9 +6046,9 @@ impl Codegen {
   // the same way `a[i]` read through `op_index` already is.
   emit_operator_index_set_call(
     ChainResolution recv_r,
-    str mangled,
-    Node* index_node,
-    Node* value_node
+    str             mangled,
+    Node*           index_node,
+    Node*           value_node
   ) Option<CodegenErrorKind> {
     self.state.write(mangled);
     self.state.write("(");
@@ -6116,7 +6116,7 @@ impl Codegen {
   // dispatch chain exists.
   resolve_operator_operand(Node* operand) Option<ChainResolution> {
     fit operand.kind {
-      .Identifier(_) -> { ret self.resolve_field_chain(operand); }
+      .Identifier(_)                -> { ret self.resolve_field_chain(operand); }
       // `(a + b) == c`: a parenthesized group is its own node kind
       // (never folded into the `.Expression` it wraps), so without
       // this the outer `==` never even tried to resolve its own left
@@ -6210,7 +6210,7 @@ impl Codegen {
               str call_method = "";
               fit call_dot.right.kind {
                 .Identifier(mname) -> { call_method = mname; }
-                _ -> { ret .None; }
+                _                  -> { ret .None; }
               }
               let mrecv = self.resolve_operator_operand(call_dot.left)?;
               // A method with type parameters of its own (`map<U>`) has a
@@ -6239,7 +6239,7 @@ impl Codegen {
           str field_name = "";
           fit inner_e.right.kind {
             .Identifier(name) -> { field_name = name; }
-            _ -> { ret .None; }
+            _                 -> { ret .None; }
           }
           let recv_r = self.resolve_operator_operand(inner_e.left)?;
           let field_info = self.lookup_compound_field(recv_r.type_name, field_name)?;
@@ -8234,7 +8234,7 @@ impl Codegen {
   flatten_call_args(Node* node, Vec<Node*>* out) {
     fit node.kind {
       .ExpressionParenthesis(inner) -> { self.flatten_call_args(inner, out); }
-      .Blank -> {}
+      .Blank                        -> {}
       .Expression(e) -> {
         if equals(e.op, ",") {
           if e.has_left {
@@ -8305,7 +8305,7 @@ impl Codegen {
         let first = elems.get(0);
         fit first.kind {
           .Bracket(_) -> { ret 1 + self.array_literal_nesting_depth(first); }
-          _ -> { ret 1; }
+          _           -> { ret 1; }
         }
       }
       _ -> { ret 1; }
@@ -8340,7 +8340,7 @@ impl Codegen {
           str field = "";
           fit e.right.kind {
             .Identifier(name) -> { field = name; }
-            _ -> { ret .None; }
+            _                 -> { ret .None; }
           }
           let owner = self._dtype_without_rendering(e.left)?;
           let owner_name = self.resolve_type_name(owner)?;
@@ -8422,7 +8422,7 @@ impl Codegen {
             str method = "";
             fit callee.right.kind {
               .Identifier(m) -> { method = m; }
-              _ -> { ret .None; }
+              _              -> { ret .None; }
             }
             Option<DataType> recv_dt = .None;
             if self._types_without_rendering(callee.left) {
@@ -8709,9 +8709,9 @@ impl Codegen {
     // each read off it, which a re-rendered expression can't afford.
     flag callee_is_name = false;
     fit e.left.kind {
-      .Identifier(_) -> { callee_is_name = true; }
+      .Identifier(_)     -> { callee_is_name = true; }
       .Expression(dot_e) -> { callee_is_name = equals(dot_e.op, "."); }
-      _ -> {}
+      _                  -> {}
     }
     if !callee_is_name {
       let callee_dt = self.infer_let_expr_type(e.left);
@@ -8966,7 +8966,7 @@ impl Codegen {
         equals(callee_name, "println_fmt")) {
         fit args.get(0).kind {
           .String(fmt_str0) -> { va_placeholder_types = self._format_placeholder_types(fmt_str0); }
-          _ -> {}
+          _                 -> {}
         }
       }
 
@@ -9045,7 +9045,7 @@ impl Codegen {
           flag va_is_chr_literal = false;
           fit va_arg.kind {
             .Character(_) -> { va_is_chr_literal = true; }
-            _ -> {}
+            _             -> {}
           }
           // Capture the expression text into a scratch buffer so we can
           // splice the declaration before the enclosing statement.
@@ -9208,7 +9208,7 @@ impl Codegen {
             flag va_is_chr_literal = false;
             fit va_arg.kind {
               .Character(_) -> { va_is_chr_literal = true; }
-              _ -> {}
+              _             -> {}
             }
             CodegenState va_scratch_m = self.new_scratch_state();
             CodegenState* va_m_saved = self.state;
@@ -9282,7 +9282,7 @@ impl Codegen {
             flag va_is_chr_literal = false;
             fit va_arg.kind {
               .Character(_) -> { va_is_chr_literal = true; }
-              _ -> {}
+              _             -> {}
             }
             // Likewise a flag: `true` and a comparison are `int` in C, so
             // `__fun_tag` would print `1` where `{flag}` promises `true`.
@@ -9789,10 +9789,10 @@ impl Codegen {
   // `expected_enum_type`/`expected_compound_type` first, so a default
   // that is itself a bare shorthand has something to resolve against.
   emit_default_trailing_args(
-    Vec<Node*> defaults,
+    Vec<Node*>             defaults,
     Option<Vec<DataType*>> param_types,
-    num provided_count,
-    flag anything_written
+    num                    provided_count,
+    flag                   anything_written
   ) Option<CodegenErrorKind> {
     flag needs_separator = anything_written;
     num i = provided_count;
@@ -9879,12 +9879,12 @@ impl Codegen {
       .Number(data) -> {
         fit data {
           .Dec(_) -> { ret "double"; }
-          _ -> { ret "int64_t"; }
+          _       -> { ret "int64_t"; }
         }
       }
-      .String(_) -> { ret "char*"; }
+      .String(_)    -> { ret "char*"; }
       .Character(_) -> { ret "char"; }
-      .Boolean(_) -> { ret "bool"; }
+      .Boolean(_)   -> { ret "bool"; }
       .TupleLiteral(_) -> {
         let tuple_dt = self.infer_let_expr_type(first);
         if tuple_dt.is_some() {
@@ -10058,8 +10058,8 @@ impl Codegen {
   // Shared by the two forms above. `declare_only` splices `T tmp;` and
   // leaves the assignment to the caller.
   hoist_call_result_temp(
-    str call_text,
-    str recv_type_name,
+    str  call_text,
+    str  recv_type_name,
     flag recv_is_pointer,
     flag declare_only
   ) str {
@@ -10302,7 +10302,7 @@ impl Codegen {
     fit concrete {
       "raw", "void", "num", "dec", "str", "chr", "flag", "i8", "i16", "i32", "i64", "u8", "u16",
       "u32", "u64", "f32", "f64" -> { ret .None; }
-      _ -> { ret .Some(concrete); }
+      _                          -> { ret .Some(concrete); }
     }
   }
 
@@ -10351,7 +10351,7 @@ impl Codegen {
         ret self.resolve_shape_coerce_concrete_type(t.else_val);
       }
       .ExpressionParenthesis(inner) -> { ret self.resolve_shape_coerce_concrete_type(inner); }
-      _ -> {}
+      _                             -> {}
     }
     ret .None;
   }
@@ -10372,7 +10372,7 @@ impl Codegen {
           str field_name = "";
           fit e.right.kind {
             .Identifier(n) -> { field_name = n; }
-            _ -> { ret .None; }
+            _              -> { ret .None; }
           }
           if equals(field_name, "") {
             ret .None;
@@ -10558,9 +10558,9 @@ impl Codegen {
   // exactly this way.
   emit_fn_sig_field_call(
     ChainResolution recv,
-    str field_name,
-    FnTypeSig* sig,
-    Node* args_node
+    str             field_name,
+    FnTypeSig*      sig,
+    Node*           args_node
   ) Option<CodegenErrorKind> {
     self.state.write(recv.text);
     if recv.is_pointer {
@@ -11167,7 +11167,7 @@ impl Codegen {
         ret .Some(sig);
       }
       .ClosureLiteral(_) -> { ret .None; }
-      _ -> {}
+      _                  -> {}
     }
     let dt = self.infer_let_expr_type(arg)?;
     if dt.has_fn_sig && dt.fn_sig != nil {
@@ -11291,7 +11291,7 @@ impl Codegen {
     str method_name = "";
     fit recv_e.right.kind {
       .Identifier(name) -> { method_name = name; }
-      _ -> { ret .Some(.UnsupportedNode); }
+      _                 -> { ret .Some(.UnsupportedNode); }
     }
 
     if equals(method_name, "tag_value") && self.enum_names.contains(recv_r.type_name) {
@@ -11691,7 +11691,7 @@ impl Codegen {
             str method_name = "";
             fit recv_e.right.kind {
               .Identifier(mname) -> { method_name = mname; }
-              _ -> { ret .Some(.UnsupportedNode); }
+              _                  -> { ret .Some(.UnsupportedNode); }
             }
             // A generic impl method's first call site for this
             // instantiation; see `emit_method_call`.
@@ -11879,7 +11879,7 @@ impl Codegen {
     flag right_is_number = false;
     fit e.right.kind {
       .Number(_) -> { right_is_number = true; }
-      _ -> {}
+      _          -> {}
     }
     if right_is_number {
       Node dot_node = node_new(.Expression(e));
@@ -11889,7 +11889,7 @@ impl Codegen {
     str field_name = "";
     fit e.right.kind {
       .Identifier(name) -> { field_name = name; }
-      _ -> { ret .Some(.UnsupportedNode); }
+      _                 -> { ret .Some(.UnsupportedNode); }
     }
     str enum_recv_name = "";
     flag is_bare_shorthand = false;
@@ -12096,9 +12096,9 @@ impl Codegen {
     // `make()()`): the call's result is the closure's own return type.
     flag callee_is_name = false;
     fit inner_e.left.kind {
-      .Identifier(_) -> { callee_is_name = true; }
+      .Identifier(_)     -> { callee_is_name = true; }
       .Expression(dot_e) -> { callee_is_name = equals(dot_e.op, "."); }
-      _ -> {}
+      _                  -> {}
     }
     if !callee_is_name {
       let callee_dt = self.infer_let_expr_type(inner_e.left);
@@ -12136,7 +12136,7 @@ impl Codegen {
           str method_name = "";
           fit recv_e.right.kind {
             .Identifier(n) -> { method_name = n; }
-            _ -> {}
+            _              -> {}
           }
           // `alias.func(args)`, a plain function call qualified by an
           // import alias, shares the `.`-`()` AST shape of a method
@@ -12273,7 +12273,7 @@ impl Codegen {
     str field_name = "";
     fit field_e.right.kind {
       .Identifier(n) -> { field_name = n; }
-      _ -> { ret .None; }
+      _              -> { ret .None; }
     }
     Option<DataType> operand_dt = .None;
     fit field_e.left.kind {
@@ -12735,7 +12735,7 @@ impl Codegen {
           str variant_enum_name = "";
           fit inner_e.left.kind {
             .Identifier(n) -> { variant_enum_name = n; }
-            _ -> {}
+            _              -> {}
           }
           ChainResolution vr;
           vr.text = variant_scratch.out.build();
@@ -12751,7 +12751,7 @@ impl Codegen {
         str field_name = "";
         fit inner_e.right.kind {
           .Identifier(name) -> { field_name = name; }
-          _ -> { ret .None; }
+          _                 -> { ret .None; }
         }
         let recv_r = self.resolve_field_chain(inner_e.left)?;
         let field_info = self.lookup_compound_field(recv_r.type_name, field_name)?;
@@ -13387,7 +13387,7 @@ impl Codegen {
           if arr_as_ptr && v.has_val {
             fit v.val.kind {
               .Bracket(_) -> { arr_as_ptr = false; }
-              _ -> {}
+              _           -> {}
             }
             // An embedded file's bytes are an array literal too.
             if equals(embed_call_name(v.val), "embed") {
@@ -13866,7 +13866,7 @@ impl Codegen {
             flag is_compound_init_iterable = false;
             fit fi.iterable.kind {
               .CompoundInit(_) -> { is_compound_init_iterable = true; }
-              _ -> {}
+              _                -> {}
             }
             if is_compound_init_iterable {
               ret self.emit_for_iter_hoisting_compound_init(fi);
@@ -14053,7 +14053,7 @@ impl Codegen {
         self.state.write(";\n");
         ret .None;
       }
-      .StatementAsm(a) -> { ret self.emit_asm_stmt(a); }
+      .StatementAsm(a)            -> { ret self.emit_asm_stmt(a); }
       // `allow`/`expect` control diagnostics rather than describing
       // runtime behavior, so they contribute no C of their own.
       .StatementWarningControl(_) -> { ret .None; }
@@ -14159,7 +14159,7 @@ impl Codegen {
         }
       }
       .ExpressionParenthesis(inner) -> { self.collect_inline_next_locals(inner, out); }
-      .Unary(u) -> { self.collect_inline_next_locals(u.operand, out); }
+      .Unary(u)                     -> { self.collect_inline_next_locals(u.operand, out); }
       .Ternary(t) -> {
         self.collect_inline_next_locals(t.cond, out);
         self.collect_inline_next_locals(t.then_val, out);
@@ -14260,7 +14260,7 @@ impl Codegen {
         }
       }
       .ExpressionParenthesis(inner) -> { self.apply_inline_next_renames(inner, orig, fresh); }
-      .Unary(u) -> { self.apply_inline_next_renames(u.operand, orig, fresh); }
+      .Unary(u)                     -> { self.apply_inline_next_renames(u.operand, orig, fresh); }
       .Ternary(t) -> {
         self.apply_inline_next_renames(t.cond, orig, fresh);
         self.apply_inline_next_renames(t.then_val, orig, fresh);
@@ -14329,8 +14329,8 @@ impl Codegen {
     }
     fit n.kind {
       .StatementElseIf(_) -> { ret false; }
-      .StatementElse(_) -> { ret false; }
-      .StatementFit(_) -> { ret false; }
+      .StatementElse(_)   -> { ret false; }
+      .StatementFit(_)    -> { ret false; }
       .StatementFor(kind) -> {
         fit kind {
           .Cond(c) -> {
@@ -14351,7 +14351,7 @@ impl Codegen {
         ret true;
       }
       .StatementIf(s) -> { ret self._next_body_inlinable(s.body); }
-      _ -> { ret true; }
+      _               -> { ret true; }
     }
   }
 
@@ -14410,7 +14410,7 @@ impl Codegen {
         ret false;
       }
       .ExpressionParenthesis(inner) -> { ret self._contains_nested_dotted_call(inner); }
-      .Unary(u) -> { ret self._contains_nested_dotted_call(u.operand); }
+      .Unary(u)                     -> { ret self._contains_nested_dotted_call(u.operand); }
       .Ternary(t) -> {
         ret self._contains_nested_dotted_call(t.cond) ||
           self._contains_nested_dotted_call(t.then_val) ||
@@ -14441,7 +14441,7 @@ impl Codegen {
         }
         ret false;
       }
-      .Variable(v) -> { ret v.has_val && self._contains_nested_dotted_call(v.val); }
+      .Variable(v)            -> { ret v.has_val && self._contains_nested_dotted_call(v.val); }
       .StatementReturn(inner) -> { ret inner != nil && self._contains_nested_dotted_call(inner); }
       .StatementIf(s) -> {
         ret self._contains_nested_dotted_call(s.condition) ||
@@ -14527,9 +14527,9 @@ impl Codegen {
   // binds `fi.item_name` to the payload directly.
   emit_inlined_next_bind(
     ForIterNode fi,
-    DataType elem_dt,
-    str idx_counter_name,
-    Node* payload
+    DataType    elem_dt,
+    str         idx_counter_name,
+    Node*       payload
   ) Option<CodegenErrorKind> {
     flag pair_two_name = fi.has_index_name && !fi.item_is_destructure &&
       elem_dt.is_tuple && elem_dt.tuple_members.len == 2;
@@ -14630,9 +14630,9 @@ impl Codegen {
   // spliced `next()` body.
   emit_inlined_next_bind_from_expr(
     ForIterNode fi,
-    DataType elem_dt,
-    str idx_counter_name,
-    str payload_text
+    DataType    elem_dt,
+    str         idx_counter_name,
+    str         payload_text
   ) Option<CodegenErrorKind> {
     flag pair_two_name = fi.has_index_name && !fi.item_is_destructure &&
       elem_dt.is_tuple && elem_dt.tuple_members.len == 2;
@@ -14732,10 +14732,10 @@ impl Codegen {
   // is the enumerate-form running-count local declared by the caller, or
   // `""` when `fi` has no index name (see `emit_inlined_next_bind`).
   emit_inlined_next_stmt(
-    Node stmt,
+    Node        stmt,
     ForIterNode fi,
-    DataType elem_dt,
-    str idx_counter_name
+    DataType    elem_dt,
+    str         idx_counter_name
   ) Option<CodegenErrorKind> {
     self.mark_node(stmt);
     if stmt.has_pos {
@@ -14844,11 +14844,11 @@ impl Codegen {
   // via `emit_inlined_next_stmt` - full method inlining, not a function
   // call, per the project's own performance bar for this mechanism.
   emit_inlined_iterator_next(
-    Node* next_body,
-    str owner_type,
+    Node*       next_body,
+    str         owner_type,
     ForIterNode fi,
-    DataType elem_dt,
-    str arr_text
+    DataType    elem_dt,
+    str         arr_text
   ) Option<CodegenErrorKind> {
     DataType owner_dt = dtype_new();
     owner_dt.type_str = owner_type;
@@ -14967,8 +14967,8 @@ impl Codegen {
   // regardless.
   emit_inlined_generic_iterator(
     ForIterNode fi,
-    str arr_text,
-    str owner_name
+    str         arr_text,
+    str         owner_name
   ) Option<CodegenErrorKind> {
     num inst_i = 0;
     flag found_inst = false;
@@ -15164,9 +15164,9 @@ impl Codegen {
   // is, not something this shared emitter can decide on its own.
   emit_called_iterator_next(
     ForIterNode fi,
-    DataType elem_dt,
-    str arr_text,
-    str next_mangled
+    DataType    elem_dt,
+    str         arr_text,
+    str         next_mangled
   ) Option<CodegenErrorKind> {
     DataType opt_dt = dtype_new();
     opt_dt.type_str = "Option";
@@ -15880,7 +15880,7 @@ impl Codegen {
     }
     fit branch.condition.kind {
       .Identifier(name) -> { ret name; }
-      _ -> {}
+      _                 -> {}
     }
     ret "";
   }
@@ -16223,12 +16223,12 @@ impl Codegen {
   // ordinary non-generic impl or triggered early here for a generic
   // one's concrete instantiation.
   emit_fit_shape_branch(
-    str subj_name,
-    flag subj_is_pointer,
-    str shape_name,
-    str type_name,
+    str       subj_name,
+    flag      subj_is_pointer,
+    str       shape_name,
+    str       type_name,
     FitBranch br,
-    flag wrote_branch
+    flag      wrote_branch
   ) Option<CodegenErrorKind> {
     if wrote_branch {
       self.state.write(" else if (");
@@ -16285,12 +16285,12 @@ impl Codegen {
   }
 
   emit_fit_enum_branch(
-    str subj_name,
-    flag subj_is_pointer,
-    str enum_name,
-    Vec<str> variant_names,
+    str       subj_name,
+    flag      subj_is_pointer,
+    str       enum_name,
+    Vec<str>  variant_names,
     FitBranch br,
-    flag wrote_branch
+    flag      wrote_branch
   ) Option<CodegenErrorKind> {
     // Bindings only ever come from the arm's own first pattern, which
     // still names exactly one variant even when other, binding-free
@@ -16385,12 +16385,12 @@ impl Codegen {
   // `emit_fit_enum_branch`'s `.tag ==`, which only exists on a
   // tagged-union struct. No destructuring, there being no payload.
   emit_fit_plain_enum_branch(
-    str subj_name,
-    flag subj_is_pointer,
-    str enum_name,
-    Vec<str> variant_names,
+    str       subj_name,
+    flag      subj_is_pointer,
+    str       enum_name,
+    Vec<str>  variant_names,
     FitBranch br,
-    flag wrote_branch
+    flag      wrote_branch
   ) Option<CodegenErrorKind> {
     if wrote_branch {
       self.state.write(" else if (");
@@ -16503,7 +16503,7 @@ impl Codegen {
           ExprNode await_call = expr_node_new();
           fit u.operand.kind {
             .Expression(ac) -> { await_call = ac; }
-            _ -> { ret .Some(.UnsupportedNode); }
+            _               -> { ret .Some(.UnsupportedNode); }
           }
           if !equals(await_call.op, "()") || !await_call.has_left || !await_call.has_right {
             ret .Some(.UnsupportedNode);
@@ -16518,7 +16518,7 @@ impl Codegen {
                   str method_name2 = "";
                   fit recv_e2.right.kind {
                     .Identifier(n2) -> { method_name2 = n2; }
-                    _ -> {}
+                    _               -> {}
                   }
                   if !equals(method_name2, "") {
                     await_rtype = self.lookup_impl_method_rtype(
@@ -16674,7 +16674,7 @@ impl Codegen {
             ExprNode recv_e = expr_node_new();
             fit dot_e.left.kind {
               .Expression(inner) -> { recv_e = inner; }
-              _ -> { ret .Some(.UnsupportedNode); }
+              _                  -> { ret .Some(.UnsupportedNode); }
             }
             if !equals(recv_e.op, ".") || !recv_e.has_left || !recv_e.has_right {
               ret .Some(.UnsupportedNode);
@@ -16686,7 +16686,7 @@ impl Codegen {
             str method_name = "";
             fit recv_e.right.kind {
               .Identifier(n) -> { method_name = n; }
-              _ -> { ret .Some(.UnsupportedNode); }
+              _              -> { ret .Some(.UnsupportedNode); }
             }
             // A method declaring its own generic type param
             // (`wrap<U>(U x) Maybe<U>`) needs the combined substitution
@@ -16816,7 +16816,7 @@ impl Codegen {
             str variant_name = "";
             fit dot_e.right.kind {
               .Identifier(vn) -> { variant_name = vn; }
-              _ -> {}
+              _               -> {}
             }
             // An explicit `EnumName.Variant` condition names the bare
             // template when the subject is a generic enum, but only the
@@ -17008,7 +17008,7 @@ impl Codegen {
         flag is_str_label = false;
         fit lbl.kind {
           .String(_) -> { is_str_label = true; }
-          _ -> {}
+          _          -> {}
         }
         if is_str_label {
           self.state.write("strcmp(");
@@ -17070,11 +17070,11 @@ impl Codegen {
   // with the guard built from arbitrary positions instead of a single tag
   // check.
   emit_fit_tuple_branch(
-    str subj_name,
-    flag subj_is_pointer,
-    DataType subj_dtype,
+    str       subj_name,
+    flag      subj_is_pointer,
+    DataType  subj_dtype,
     FitBranch br,
-    flag wrote_branch
+    flag      wrote_branch
   ) Option<CodegenErrorKind> {
     if !subj_dtype.is_tuple {
       ret .Some(.UnsupportedNode);
@@ -17083,7 +17083,7 @@ impl Codegen {
     elements.init(0);
     fit br.condition.kind {
       .TupleLiteral(tl) -> { elements = tl.elements; }
-      _ -> { ret .Some(.UnsupportedNode); }
+      _                 -> { ret .Some(.UnsupportedNode); }
     }
     if elements.len != subj_dtype.tuple_members.len {
       ret .Some(.UnsupportedNode);
@@ -17104,7 +17104,7 @@ impl Codegen {
       flag is_bare_identifier = false;
       fit el.kind {
         .Identifier(_) -> { is_bare_identifier = true; }
-        _ -> {}
+        _              -> {}
       }
       if !is_bare_identifier {
         if wrote_guard {
@@ -17114,7 +17114,7 @@ impl Codegen {
         flag is_str_label = false;
         fit el.kind {
           .String(_) -> { is_str_label = true; }
-          _ -> {}
+          _          -> {}
         }
         str accessor = ".";
         if subj_is_pointer {
@@ -17311,10 +17311,10 @@ impl Codegen {
   node_is_scope_terminator(Node stmt) flag {
     fit stmt.kind {
       .StatementReturn(_) -> { ret true; }
-      .StatementBreak -> { ret true; }
-      .StatementContinue -> { ret true; }
-      .Panic(_) -> { ret true; }
-      _ -> { ret false; }
+      .StatementBreak     -> { ret true; }
+      .StatementContinue  -> { ret true; }
+      .Panic(_)           -> { ret true; }
+      _                   -> { ret false; }
     }
   }
 
@@ -17394,7 +17394,7 @@ impl Codegen {
       flag is_if = false;
       fit stmt.kind {
         .StatementIf(ifn) -> { is_if = true; }
-        _ -> {}
+        _                 -> {}
       }
       if is_if {
         if stmt.has_pos {
@@ -17794,7 +17794,7 @@ impl Codegen {
   pub emit_function(Node node) Option<CodegenErrorKind> {
     fit node.kind {
       .Function(f) -> { ret self.emit_function_named(node, self.effective_function_name(f.name)); }
-      _ -> { ret .Some(.InvalidNode); }
+      _            -> { ret .Some(.InvalidNode); }
     }
   }
 
@@ -18621,7 +18621,7 @@ impl Codegen {
               let fn_last_stmt = fn_bn.statements.get(fn_bn.statements.len - 1);
               fit fn_last_stmt.kind {
                 .StatementReturn(_) -> { fn_body_ends_in_return = true; }
-                _ -> {}
+                _                   -> {}
               }
             }
           }
@@ -19176,12 +19176,12 @@ impl Codegen {
     str callee = "";
     fit e.left.kind {
       .Identifier(name) -> { callee = name; }
-      _ -> { ret false; }
+      _                 -> { ret false; }
     }
     Node* arg = e.right;
     fit e.right.kind {
       .ExpressionParenthesis(inner) -> { arg = inner; }
-      _ -> {}
+      _                             -> {}
     }
     if equals(callee, "sizeof") {
       ret true;
@@ -19251,7 +19251,7 @@ impl Codegen {
         ret self._global_init_needs_runtime(*u.operand);
       }
       .Bracket(inner) -> { ret self._global_init_needs_runtime(*inner); }
-      .Panic(inner) -> { ret self._global_init_needs_runtime(*inner); }
+      .Panic(inner)   -> { ret self._global_init_needs_runtime(*inner); }
       .CompoundInit(c) -> {
         for f : c.fields {
           if self._global_init_needs_runtime(*f.value) {
@@ -19279,7 +19279,7 @@ impl Codegen {
       // shape isn't reachable here through any coercion this file
       // already does, so it's left unflagged.
       .Identifier(name) -> { ret self._global_var_index(name) >= 0; }
-      _ -> { ret false; }
+      _                 -> { ret false; }
     }
   }
 
@@ -19430,7 +19430,7 @@ impl Codegen {
           if arr_as_ptr && v.has_val {
             fit v.val.kind {
               .Bracket(_) -> { arr_as_ptr = false; }
-              _ -> {}
+              _           -> {}
             }
             // An embedded file's bytes are an array literal too.
             if equals(embed_call_name(v.val), "embed") {
@@ -20121,12 +20121,12 @@ impl Codegen {
         fit data {
           .Num(_) -> { ret .Some("num"); }
           .Dec(_) -> { ret .Some("dec"); }
-          _ -> { ret .None; }
+          _       -> { ret .None; }
         }
       }
-      .String(_) -> { ret .Some("str"); }
+      .String(_)    -> { ret .Some("str"); }
       .Character(_) -> { ret .Some("chr"); }
-      .Boolean(_) -> { ret .Some("flag"); }
+      .Boolean(_)   -> { ret .Some("flag"); }
       // `Point{x = 1}` / `Box<num>{v = 1}`: the literal's own written
       // type, a generic one by its mangled instantiation name - needed
       // for an array of them (`[Point{...}, ...]`) to have an element
@@ -20333,7 +20333,7 @@ impl Codegen {
         ret self.infer_arg_type_name(t.else_val);
       }
       .ExpressionParenthesis(inner) -> { ret self.infer_arg_type_name(inner); }
-      _ -> { ret .None; }
+      _                             -> { ret .None; }
     }
   }
 
@@ -20520,7 +20520,7 @@ impl Codegen {
         ret .None;
       }
       .ExpressionParenthesis(inner) -> { ret self.infer_arg_dtype(inner); }
-      _ -> { ret .None; }
+      _                             -> { ret .None; }
     }
   }
 
@@ -20955,7 +20955,7 @@ impl Codegen {
             str method_name = "";
             fit recv_e.right.kind {
               .Identifier(n) -> { method_name = n; }
-              _ -> { ret .None; }
+              _              -> { ret .None; }
             }
             // Typed from declarations when it can be, since resolving a
             // call's result as a receiver renders it, hoisting a temp that
@@ -21277,8 +21277,8 @@ impl Codegen {
   // `.None` when `fn_name` isn't a template, or a type param's binding
   // can't be inferred from this call's arguments.
   maybe_instantiate_generic_function(
-    str fn_name,
-    Vec<Node*> args,
+    str            fn_name,
+    Vec<Node*>     args,
     Vec<DataType*> explicit_generic_args
   ) Option<GenericCallResolution> {
     for tmpl : self.generic_function_templates {
@@ -21520,7 +21520,7 @@ impl Codegen {
             for parg : f.args {
               fit parg.kind {
                 .Variable(v) -> { param_types.push(self.resolve_type_subst(*v.var_type)); }
-                _ -> {}
+                _            -> {}
               }
             }
 
@@ -21681,7 +21681,7 @@ impl Codegen {
             let param_node = f.args.get(arg_index);
             fit param_node.kind {
               .Variable(v) -> { ret .Some(v.var_type); }
-              _ -> { ret .None; }
+              _            -> { ret .None; }
             }
           }
         }
@@ -21859,7 +21859,7 @@ impl Codegen {
           flag own_params = false;
           fit m.kind {
             .Function(mf) -> { own_params = mf.has_type_params; }
-            _ -> {}
+            _             -> {}
           }
           if own_params {
             continue;
@@ -25195,9 +25195,9 @@ impl Codegen {
     if self.test_mode || self.fuzz_mode {
       for n : nodes {
         fit n.kind {
-          .Test(t) -> { collect_reads(t.body, &reachable); }
+          .Test(t)  -> { collect_reads(t.body, &reachable); }
           .Fuzz(fz) -> { collect_reads(fz.body, &reachable); }
-          _ -> {}
+          _         -> {}
         }
       }
     } else {
@@ -25223,7 +25223,7 @@ impl Codegen {
     for n : nodes {
       fit n.kind {
         .Variable(v) -> { collect_reads(&n, &reachable); }
-        _ -> {}
+        _            -> {}
       }
     }
     // Generic functions/impls are emitted through a wholly separate,
@@ -25252,7 +25252,7 @@ impl Codegen {
             for m : im.methods {
               fit m.kind {
                 .Function(mf) -> { collect_function_reads(mf, &reachable); }
-                _ -> {}
+                _             -> {}
               }
             }
           }
@@ -25497,7 +25497,7 @@ impl Codegen {
     for n : nodes {
       fit n.kind {
         .Impl(i) -> { self.register_impl_methods(n); }
-        _ -> {}
+        _        -> {}
       }
     }
     // Forward-declares every plain compound's struct name (`typedef
@@ -25634,7 +25634,7 @@ impl Codegen {
               flag m_own_params = false;
               fit m.kind {
                 .Function(mfn) -> { m_own_params = mfn.has_type_params; }
-                _ -> {}
+                _              -> {}
               }
               if m_own_params {
                 continue;
@@ -26427,7 +26427,7 @@ impl Codegen {
     for n : nodes {
       fit n.kind {
         .Fuzz(_) -> { targets.push(n); }
-        _ -> {}
+        _        -> {}
       }
     }
 
@@ -26492,11 +26492,11 @@ impl Codegen {
         str len_name = "";
         fit fd.data_param.kind {
           .Variable(v) -> { data_name = v.name; }
-          _ -> {}
+          _            -> {}
         }
         fit fd.len_param.kind {
           .Variable(v) -> { len_name = v.name; }
-          _ -> {}
+          _            -> {}
         }
 
         self.state.write(
@@ -32466,8 +32466,8 @@ test "typedef_declared_before remembers a hit and stays correct when a later spl
 fun _is_number_literal(Node* n) flag {
   fit n.kind {
     .Number(_) -> { ret true; }
-    .Unary(u) -> { ret equals(u.op, "-") && _is_number_literal(u.operand); }
-    _ -> { ret false; }
+    .Unary(u)  -> { ret equals(u.op, "-") && _is_number_literal(u.operand); }
+    _          -> { ret false; }
   }
 }
 
@@ -32546,7 +32546,7 @@ fun _yields_bracket_literal(Node* n) flag {
     ret false;
   }
   fit n.kind {
-    .Bracket(_) -> { ret true; }
+    .Bracket(_)                   -> { ret true; }
     .ExpressionParenthesis(inner) -> { ret _yields_bracket_literal(inner); }
     .Ternary(t) -> {
       ret _yields_bracket_literal(t.then_val) || _yields_bracket_literal(t.else_val);
@@ -32559,7 +32559,7 @@ fun _yields_bracket_literal(Node* n) flag {
 fun _is_bracket_literal(Node* n) flag {
   fit n.kind {
     .Bracket(_) -> { ret true; }
-    _ -> { ret false; }
+    _           -> { ret false; }
   }
   ret false;
 }

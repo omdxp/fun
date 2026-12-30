@@ -12,7 +12,7 @@ use lexer;
 
 pub compound Parser {
   Vec<Token> toks;
-  num pos;
+  num        pos;
 }
 
 pub fun parser_new(Vec<Token> toks) Parser {
@@ -55,14 +55,14 @@ fun parser_mk_call(str name, Vec<Expr*> args) Expr* {
 fun token_is_rparen(Token t) flag {
   fit t {
     Token.RParen -> { ret true; }
-    _ -> { ret false; }
+    _            -> { ret false; }
   }
 }
 
 fun token_is_comma(Token t) flag {
   fit t {
     Token.Comma -> { ret true; }
-    _ -> { ret false; }
+    _           -> { ret false; }
   }
 }
 
@@ -123,7 +123,7 @@ impl Parser {
         let after = self.peek();
         fit after {
           Token.LParen -> { ret self.parse_call(name); }
-          _ -> { ret parser_mk_var(name); }
+          _            -> { ret parser_mk_var(name); }
         }
       }
       Token.Minus -> { ret parser_mk_neg(self.parse_factor()); }
@@ -161,6 +161,6 @@ pub fun parse(str src) Result<Expr*, Error> {
   let trailing = p.peek();
   fit trailing {
     Token.Eof -> { ret .Ok(result); }
-    _ -> { ret err(1, "unexpected trailing tokens after expression", result); }
+    _         -> { ret err(1, "unexpected trailing tokens after expression", result); }
   }
 }

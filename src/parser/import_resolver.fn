@@ -432,7 +432,7 @@ fun _import_nodes_only(Vec<Node> nodes) Vec<Node> {
     i = i + 1;
     fit n.kind {
       .Import(_) -> { out.push(n); }
-      _ -> {}
+      _          -> {}
     }
   }
   ret out;
@@ -447,9 +447,9 @@ fun _import_nodes_only(Vec<Node> nodes) Vec<Node> {
 // parses with them in scope, so the same text can parse differently once
 // another file gains or loses a public compound.
 pub compound ParsedFile {
-  str source;
-  str symbols_key;
-  Vec<Node> nodes;
+  str        source;
+  str        symbols_key;
+  Vec<Node>  nodes;
   // The tokens `nodes` was parsed from, kept alive rather than freed:
   // `nodes`'s own string fields (an `Identifier`, an `ExprNode.op`, ...)
   // point directly into these tokens' `Sval` content rather than owning
@@ -473,30 +473,30 @@ pub compound ParsedFile {
 // for every file in the whole import graph, on every single edit of
 // any file that (transitively) imports it.
 pub compound PreloadedFileSymbols {
-  str source;
+  str                   source;
   // Owns the string content `symbols`' own `symbol_name`/`file_path`
   // alias into (the lexer's tokens borrow slices of `source`
   // directly) - kept alive exactly as long as this cache entry is,
   // freed only on replacement, mirroring `ParsedFile.tokens`'s own
   // contract.
-  Vec<Token> tokens;
+  Vec<Token>            tokens;
   Vec<GlobalSymbolInfo> symbols;
-  Vec<str> import_paths;
+  Vec<str>              import_paths;
 }
 
 // What has been parsed, by resolved path. A long-running server keeps
 // one of these; a single compile makes one and drops it.
 pub compound ImportCache {
-  Map<str, ParsedFile> files;
+  Map<str, ParsedFile>           files;
   Map<str, PreloadedFileSymbols> preload_cache;
-  flag ready;
+  flag                           ready;
   // `true` by default (a real multi-threading environment, the only
   // place `_preload_and_collect_source`'s `fork`-based worker pool
   // actually helps) - a caller embedding the parser somewhere that
   // can never really start a thread (a browser wasm sandbox with no
   // `SharedArrayBuffer`) sets this `false` once, up front, same as
   // `wasm_frontend_main.fn` already does for the compile frontend.
-  flag parallel_preload;
+  flag                           parallel_preload;
 }
 
 pub fun import_cache_new() ImportCache {
@@ -575,8 +575,8 @@ pub fun parse_program_with_imports(str entry_path, flag parallel_preload = true)
 // disk. An editor holds text the file does not yet contain, and that is
 // the text to judge; everything it imports is still read from disk.
 pub fun parse_program_with_source(
-  str entry_path,
-  str entry_source,
+  str  entry_path,
+  str  entry_source,
   flag parallel_preload = true
 ) Result<ProgramMergeResult, str> {
   ImportCache cache = import_cache_new();
@@ -595,7 +595,7 @@ pub fun parse_program_with_source(
 // field.
 pub compound GlobalSymbolsSnapshot {
   Map<str, GlobalSymbolInfo> global_symbols;
-  Vec<Vec<Token>> all_tokens;
+  Vec<Vec<Token>>            all_tokens;
 }
 
 pub fun free_global_symbols_snapshot(GlobalSymbolsSnapshot* s) {
@@ -618,10 +618,10 @@ pub fun free_global_symbols_snapshot(GlobalSymbolsSnapshot* s) {
 // end as usual - the caller then owns `*out_symbols` and must free it
 // with `free_global_symbols_snapshot` itself.
 pub fun parse_program_cached(
-  str entry_path,
-  str entry_source,
-  ImportCache* cache,
-  flag parallel_preload = true,
+  str                    entry_path,
+  str                    entry_source,
+  ImportCache*           cache,
+  flag                   parallel_preload = true,
   GlobalSymbolsSnapshot* out_symbols = nil
 ) Result<ProgramMergeResult, str> {
   flag keep_symbols = out_symbols != nil;
@@ -781,9 +781,9 @@ pub compound ProgramMergeResult {
   // stand in: a declaration it imports may be what makes its own
   // syntax readable.
   Vec<Node> entry_nodes;
-  Vec<str> aliases;
-  Vec<str> alias_rename_keys;
-  Vec<str> alias_rename_targets;
+  Vec<str>  aliases;
+  Vec<str>  alias_rename_keys;
+  Vec<str>  alias_rename_targets;
 }
 
 // Fixed worker-pool size for the concurrent preload fan-out below:
@@ -810,9 +810,9 @@ const num preload_worker_count = 8;
 // than trying to cancel in-flight work; only the first error actually
 // gets reported.
 compound PreloadShared {
-  Mutex mu;
+  Mutex                       mu;
   Map<str, GlobalSymbolInfo>* out;
-  Set<str>* visited;
+  Set<str>*                   visited;
   // Every preloaded file's own tokens, owned by `parse_program_cached`
   // (the caller several frames up, past this whole pass and its own
   // teardown) - `out`'s own `GlobalSymbolInfo.symbol_name` entries
@@ -822,17 +822,17 @@ compound PreloadShared {
   // Only the entry file's own tokens are ever pushed here now (see
   // `cache.preload_cache` below) - every disk-read import's tokens
   // outlive this one call instead, owned by the persistent cache.
-  Vec<Vec<Token>>* all_tokens;
+  Vec<Vec<Token>>*            all_tokens;
   // What each disk file's preload scan already found, guarded by the
   // same `mu` as every other field here. The one-shot compile path
   // (`parse_program_with_source`) gets a fresh, empty one of these
   // per call - no different from before this cache existed, since
   // nothing is kept past that one call anyway.
-  ImportCache* cache;
-  Channel<str> queue;
-  num pending;
-  flag has_error;
-  str first_error;
+  ImportCache*                cache;
+  Channel<str>                queue;
+  num                         pending;
+  flag                        has_error;
+  str                         first_error;
 }
 
 // Registers `path` as newly discovered work and enqueues it. Caller
@@ -1176,10 +1176,10 @@ fun _preload_and_collect_source(
   str source,
   Map<str,
   GlobalSymbolInfo>* out,
-  Set<str>* visited,
+  Set<str>*        visited,
   Vec<Vec<Token>>* all_tokens,
-  flag parallel_preload,
-  ImportCache* cache
+  flag             parallel_preload,
+  ImportCache*     cache
 ) Option<str> {
   str norm = _normalize_path(path);
   if visited.has(norm) {
@@ -1244,9 +1244,9 @@ fun _preload_and_collect_source(
 // matches. The function case backs `is_known_function`'s cross-file half,
 // the same way the compound case backs `is_known_compound_symbol`'s.
 fun _scan_compound_names(
-  Vec<Token> tokens,
-  num start_idx,
-  str path,
+  Vec<Token>             tokens,
+  num                    start_idx,
+  str                    path,
   Vec<GlobalSymbolInfo>* out
 ) {
   num i = start_idx;
@@ -1281,7 +1281,7 @@ fun _scan_compound_names(
         str name = "";
         fit tokens.get(j).data {
           .Sval(s) -> { name = s; }
-          _ -> {}
+          _        -> {}
         }
         let info = global_symbol_info_new(name, path);
         info.is_compound = true;
@@ -1297,7 +1297,7 @@ fun _scan_compound_names(
         str fname = "";
         fit tokens.get(k).data {
           .Sval(s) -> { fname = s; }
-          _ -> {}
+          _        -> {}
         }
         let finfo = global_symbol_info_new(fname, path);
         finfo.is_function = true;
@@ -1318,7 +1318,7 @@ fun _scan_compound_names(
         if vt.type == .Identifier {
           fit vt.data {
             .Sval(s) -> { last_ident = .Some(s); }
-            _ -> {}
+            _        -> {}
           }
         }
         v = v + 1;
@@ -1345,17 +1345,17 @@ fun _starts_non_value_declaration(Token t) flag {
 }
 
 fun _parse_and_merge(
-  str path,
+  str        path,
   Vec<Node>* merged,
-  Vec<str>* aliases,
-  Set<str>* visited,
+  Vec<str>*  aliases,
+  Set<str>*  visited,
   Map<str,
   GlobalSymbolInfo>* global_symbols,
-  str current_alias,
-  Vec<str>* rename_keys,
-  Vec<str>* rename_targets,
+  str          current_alias,
+  Vec<str>*    rename_keys,
+  Vec<str>*    rename_targets,
   ImportCache* cache,
-  str symbols_key
+  str          symbols_key
 ) Option<str> {
   ret _parse_and_merge_source(
     path,
@@ -1373,18 +1373,18 @@ fun _parse_and_merge(
 }
 
 fun _parse_and_merge_source(
-  str path,
-  str source,
+  str        path,
+  str        source,
   Vec<Node>* merged,
-  Vec<str>* aliases,
-  Set<str>* visited,
+  Vec<str>*  aliases,
+  Set<str>*  visited,
   Map<str,
   GlobalSymbolInfo>* global_symbols,
-  str current_alias,
-  Vec<str>* rename_keys,
-  Vec<str>* rename_targets,
+  str          current_alias,
+  Vec<str>*    rename_keys,
+  Vec<str>*    rename_targets,
   ImportCache* cache,
-  str symbols_key
+  str          symbols_key
 ) Option<str> {
   path = _normalize_path(path);
   if visited.has(path) {
@@ -1583,7 +1583,7 @@ fun _parse_and_merge_source(
   for n : parsed_nodes {
     fit n.kind {
       .Import(_) -> {}
-      _ -> { merged.push(node_clone(n)); }
+      _          -> { merged.push(node_clone(n)); }
     }
   }
   ret .None;
@@ -1600,9 +1600,9 @@ fun _parse_and_merge_source(
 fun _rename_colliding_functions(
   Vec<Node>* nodes,
   Vec<Node>* merged,
-  str alias,
-  Vec<str>* rename_keys,
-  Vec<str>* rename_targets
+  str        alias,
+  Vec<str>*  rename_keys,
+  Vec<str>*  rename_targets
 ) {
   Vec<str> old_names;
   old_names.init(0);
@@ -1703,7 +1703,7 @@ fun _rewrite_calls_in_node(Node* n, str old_name, str new_name) {
       }
     }
     .ExpressionParenthesis(inner) -> { _rewrite_calls_in_node(inner, old_name, new_name); }
-    .Panic(inner) -> { _rewrite_calls_in_node(inner, old_name, new_name); }
+    .Panic(inner)                 -> { _rewrite_calls_in_node(inner, old_name, new_name); }
     .Unary(u) -> {
       _rewrite_calls_in_node(u.operand, old_name, new_name);
       if u.has_error_arg {

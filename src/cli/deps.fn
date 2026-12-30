@@ -425,7 +425,7 @@ pub fun resolve_one(Dependency* d, str required_by) Result<ResolvedDep, str> {
 fun _spec_still_matches(str spec_text, Dependency* d) flag {
   fit d.spec {
     .Auto -> { ret starts_with(spec_text, "tag:") || starts_with(spec_text, "branch:"); }
-    _ -> {}
+    _     -> {}
   }
   ret starts_with(spec_text, _dep_ref_text(d));
 }
@@ -439,12 +439,12 @@ fun _spec_still_matches(str spec_text, Dependency* d) flag {
 // `fetched_count` is incremented on every real fetch, so `resolve_all`
 // can decide at the end whether any network work happened at all.
 fun _resolve_one_reusing(
-  Dependency* d,
+  Dependency*       d,
   Vec<ResolvedDep>* locked,
-  flag force_update,
-  num* fetched_count,
-  str required_by,
-  str root
+  flag              force_update,
+  num*              fetched_count,
+  str               required_by,
+  str               root
 ) Result<ResolvedDep, str> {
   if equals(d.git, "") {
     ret _resolve_local(d, root);
@@ -452,7 +452,7 @@ fun _resolve_one_reusing(
   flag is_rev = false;
   fit d.spec {
     .Rev(_) -> { is_rev = true; }
-    _ -> {}
+    _       -> {}
   }
   if !force_update || is_rev {
     num j = 0;
@@ -680,10 +680,10 @@ pub fun resolve_all(Manifest* m, str root, flag force_update) Result<Vec<Resolve
 // pin changing at all means a genuinely different dependency).
 fun _dep_ref_text(Dependency* d) str {
   fit d.spec {
-    .Auto -> { ret "tag"; }
-    .Tag(t) -> { ret format("tag:{str}", t); }
+    .Auto      -> { ret "tag"; }
+    .Tag(t)    -> { ret format("tag:{str}", t); }
     .Branch(b) -> { ret format("branch:{str}", b); }
-    .Rev(r) -> { ret format("rev:{str}", r); }
+    .Rev(r)    -> { ret format("rev:{str}", r); }
   }
   ret "";
 }

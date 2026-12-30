@@ -19,22 +19,22 @@ use lexdefs;
 // Lexing state for one source file: a cursor into `src` plus the running
 // line/col position and every token emitted so far.
 pub compound Lexer {
-  str src;
-  num len;
-  num pos;
-  num line;
-  num col;
-  str filename;
+  str        src;
+  num        len;
+  num        pos;
+  num        line;
+  num        col;
+  str        filename;
   // Every token emitted so far. Kept on the lexer itself (rather than only
   // handed back up to a driver loop) because the hex/binary special-number
   // check below needs to inspect, and pop, the preceding emitted token.
   Vec<Token> tokens;
   // Where an `asm` statement is: 0 outside one, 1 in its header (the
   // part before the body), 2 right after its body's opening brace.
-  num asm_state;
+  num        asm_state;
   // Parenthesis depth inside an `asm` header, so the `;` between its
   // operands isn't taken for the end of the statement.
-  num asm_depth;
+  num        asm_depth;
 }
 
 // Creates a Lexer positioned at the start of `src` (a whole file's
@@ -62,7 +62,7 @@ pub fun lexer_new(str src, str filename, num start_line = 1) Lexer {
 fun _is_operator(Token t, str val) flag {
   fit t.data {
     .Sval(s) -> { ret t.type == .Operator && equals(s, val); }
-    _ -> { ret false; }
+    _        -> { ret false; }
   }
 }
 
@@ -82,7 +82,7 @@ fun _digit_value(chr c) num {
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' -> { ret c - '0'; }
     'a', 'b', 'c', 'd', 'e', 'f' -> { ret c - 'a' + 10; }
     'A', 'B', 'C', 'D', 'E', 'F' -> { ret c - 'A' + 10; }
-    _ -> { ret -1; }
+    _                            -> { ret -1; }
   }
 }
 
@@ -504,14 +504,14 @@ impl Lexer {
   // its actual value, or returns an error for an unrecognized escape.
   _decode_escape_char(chr c) Result<chr, Error> {
     fit c {
-      'n' -> { ret .Ok('\n'); }
-      't' -> { ret .Ok('\t'); }
-      'r' -> { ret .Ok('\r'); }
-      '0' -> { ret .Ok('\0'); }
+      'n'  -> { ret .Ok('\n'); }
+      't'  -> { ret .Ok('\t'); }
+      'r'  -> { ret .Ok('\r'); }
+      '0'  -> { ret .Ok('\0'); }
       '\\' -> { ret .Ok('\\'); }
       '\'' -> { ret .Ok('\''); }
-      '"' -> { ret .Ok('"'); }
-      _ -> { ret err_kind(.Parse, "unknown escape sequence", '\0'); }
+      '"'  -> { ret .Ok('"'); }
+      _    -> { ret err_kind(.Parse, "unknown escape sequence", '\0'); }
     }
   }
 
@@ -853,7 +853,7 @@ impl Lexer {
       .Some(t) -> {
         fit t.data {
           .Num(n) -> { ret t.type == .Number && n == 0; }
-          _ -> { ret false; }
+          _       -> { ret false; }
         }
       }
       .None -> { ret false; }
@@ -871,11 +871,11 @@ impl Lexer {
       .Some(t) -> {
         fit t.type {
           .Identifier -> { ret true; }
-          .Number -> { ret true; }
-          .String -> { ret true; }
-          .Boolean -> { ret true; }
-          .Symbol -> { ret token_is_symbol(t, ')') || token_is_symbol(t, ']'); }
-          _ -> { ret false; }
+          .Number     -> { ret true; }
+          .String     -> { ret true; }
+          .Boolean    -> { ret true; }
+          .Symbol     -> { ret token_is_symbol(t, ')') || token_is_symbol(t, ']'); }
+          _           -> { ret false; }
         }
       }
       .None -> { ret false; }
@@ -1141,7 +1141,7 @@ pub fun tokenize(str src, str filename, num start_line = 1) Result<Vec<Token>, E
     let opt = r.unwrap();
     fit opt {
       .Some(t) -> {}
-      .None -> { break; }
+      .None    -> { break; }
     }
   }
   ret .Ok(lex.tokens);
@@ -1161,12 +1161,12 @@ test "lexes identifiers and keywords" {
   assert token_is_keyword(toks.get(0), "let"), "token 0 should be keyword 'let'";
   fit toks.get(1).data {
     .Sval(s) -> { assert equals(s, "x"), "token 1 should be identifier 'x'"; }
-    _ -> { panic("token 1 should carry Sval"); }
+    _        -> { panic("token 1 should carry Sval"); }
   }
   assert toks.get(1).type == .Identifier, "token 1 should be Identifier";
   fit toks.get(2).data {
     .Sval(s) -> { assert equals(s, "fun_name"), "token 2 should be identifier 'fun_name'"; }
-    _ -> { panic("token 2 should carry Sval"); }
+    _        -> { panic("token 2 should carry Sval"); }
   }
 }
 
@@ -1175,14 +1175,14 @@ test "lexes integer and decimal numbers" {
   assert ints.len == 1, "expected 1 token";
   fit ints.get(0).data {
     .Num(n) -> { assert n == 42, "expected 42"; }
-    _ -> { panic("expected Num"); }
+    _       -> { panic("expected Num"); }
   }
 
   let decs = _lex("3.14");
   assert decs.len == 1, "expected 1 token";
   fit decs.get(0).data {
     .Dec(d) -> { assert d == 3.14, "expected 3.14"; }
-    _ -> { panic("expected Dec"); }
+    _       -> { panic("expected Dec"); }
   }
 
   // Trailing dot with no fraction: `1.` is a decimal `1.0`.
@@ -1190,7 +1190,7 @@ test "lexes integer and decimal numbers" {
   assert trailing.len == 1, "expected 1 token";
   fit trailing.get(0).data {
     .Dec(d) -> { assert d == 1.0, "expected 1.0"; }
-    _ -> { panic("expected Dec"); }
+    _       -> { panic("expected Dec"); }
   }
 
   // Leading dot immediately followed by a digit: `.5` starts a number.
@@ -1198,7 +1198,7 @@ test "lexes integer and decimal numbers" {
   assert leading.len == 1, "expected 1 token";
   fit leading.get(0).data {
     .Dec(d) -> { assert d == 0.5, "expected 0.5"; }
-    _ -> { panic("expected Dec"); }
+    _       -> { panic("expected Dec"); }
   }
 }
 
@@ -1207,12 +1207,12 @@ test "range operator is not swallowed by number lexing" {
   assert toks.len == 3, "expected 3 tokens (0, .., 3)";
   fit toks.get(0).data {
     .Num(n) -> { assert n == 0, "expected 0"; }
-    _ -> { panic("expected Num"); }
+    _       -> { panic("expected Num"); }
   }
   assert token_is_operator(toks.get(1), ".."), "expected '..' operator";
   fit toks.get(2).data {
     .Num(n) -> { assert n == 3, "expected 3"; }
-    _ -> { panic("expected Num"); }
+    _       -> { panic("expected Num"); }
   }
 }
 
@@ -1221,14 +1221,14 @@ test "lexes hex and binary special numbers" {
   assert hex.len == 1, "expected 1 token";
   fit hex.get(0).data {
     .Num(n) -> { assert n == 255, "expected 255"; }
-    _ -> { panic("expected Num"); }
+    _       -> { panic("expected Num"); }
   }
 
   let binlit = _lex("0b1010");
   assert binlit.len == 1, "expected 1 token";
   fit binlit.get(0).data {
     .Num(n) -> { assert n == 10, "expected 10"; }
-    _ -> { panic("expected Num"); }
+    _       -> { panic("expected Num"); }
   }
 
   // A non-zero leading digit never triggers hex/binary special-number lexing.
@@ -1236,7 +1236,7 @@ test "lexes hex and binary special numbers" {
   assert ident_like.len == 2, "expected 2 tokens (10, x)";
   fit ident_like.get(1).data {
     .Sval(s) -> { assert equals(s, "x"), "expected identifier 'x'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 }
 
@@ -1245,14 +1245,14 @@ test "lexes number suffixes without tracking their distinction" {
   assert long_suffix.len == 1, "expected 1 token";
   fit long_suffix.get(0).data {
     .Num(n) -> { assert n == 10, "expected 10"; }
-    _ -> { panic("expected Num"); }
+    _       -> { panic("expected Num"); }
   }
 
   let float_suffix = _lex("10f");
   assert float_suffix.len == 1, "expected 1 token";
   fit float_suffix.get(0).data {
     .Dec(d) -> { assert d == 10.0, "expected 10.0"; }
-    _ -> { panic("expected Dec"); }
+    _       -> { panic("expected Dec"); }
   }
 }
 
@@ -1266,7 +1266,7 @@ test "lexes string literals with escapes preserved verbatim" {
     // The token's own text is 4 chars (h, i, backslash, n) verbatim, since
     // the emitted C string literal reinterprets `\n` itself at compile time.
     .Sval(s) -> { assert equals(s, "hi\\n"), "expected verbatim 'hi\\n'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 }
 
@@ -1278,7 +1278,7 @@ test "lexes an inline raw string with no escape processing" {
   fit toks.get(0).data {
     // The backslashes are literal bytes (one each), not escape-sequence pairs.
     .Sval(s) -> { assert equals(s, "C:\\Users\\name"), "expected literal backslashes"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 }
 
@@ -1320,7 +1320,7 @@ test "lexes a multi-line raw string block, explicitly closed on the last line" {
   assert toks.len == 2, "expected 2 tokens (the string, then ';')";
   fit toks.get(0).data {
     .Sval(s) -> { assert equals(s, "line A\nline B"), "expected lines joined with a real newline"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
   assert token_is_symbol(toks.get(1), ';'), "expected the trailing ';' as its own token, not swallowed";
 }
@@ -1332,7 +1332,7 @@ test "lexes character literals with escapes decoded" {
   fit toks.get(0).data {
     // Unlike strings, a character escape IS decoded to its real byte value.
     .Cval(c) -> { assert c == '\n', "expected decoded newline byte"; }
-    _ -> { panic("expected Cval"); }
+    _        -> { panic("expected Cval"); }
   }
 }
 

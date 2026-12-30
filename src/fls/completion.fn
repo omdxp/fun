@@ -33,43 +33,43 @@ use std.c.mem;
 // What a client is told an item is. The values are the protocol's own
 // numbering; only the kinds this file offers are listed.
 enum ItemKind {
-  Method = 2,
-  Snippet = 15,
-  Function = 3,
-  Field = 5,
-  Variable = 6,
-  Interface = 8,
+  Method      = 2,
+  Snippet     = 15,
+  Function    = 3,
+  Field       = 5,
+  Variable    = 6,
+  Interface   = 8,
   Enumeration = 13,
-  Keyword = 14,
-  File = 17,
-  Folder = 19,
-  EnumMember = 20,
-  Constant = 21,
-  Struct = 22,
+  Keyword     = 14,
+  File        = 17,
+  Folder      = 19,
+  EnumMember  = 20,
+  Constant    = 21,
+  Struct      = 22,
 }
 
 // One thing a reader could type here.
 compound Item {
-  str label;
+  str      label;
   ItemKind kind;
   // What the item is, shown beside the label: a signature for a
   // function, a type for anything that has one.
-  str detail;
+  str      detail;
   // The text to insert, when it differs from the label: a skeleton with
   // the places to fill marked, so accepting `fun` writes the whole
   // declaration and leaves the cursor on its name. Empty when the label
   // is what gets written.
-  str snippet;
+  str      snippet;
 }
 
 // Everything worth offering at `line`/`character` in `doc`, as the
 // result a client is sent.
 pub fun completion(
   AnalysisCache* cache,
-  Document doc,
-  num line,
-  num character,
-  flag snippets
+  Document       doc,
+  num            line,
+  num            character,
+  flag           snippets
 ) str {
   Vec<Item> items;
   items.init(64);
@@ -449,10 +449,10 @@ pub fun completion(
 // parsed program, so it still answers while the path is unfinished.
 fun _try_import_completions(
   Vec<Item>* items,
-  str current_file,
-  str text,
-  num line,
-  num character
+  str        current_file,
+  str        text,
+  num        line,
+  num        character
 ) flag {
   Vec<str> lines = split_lines(text);
   if line < 0 || line >= lines.len {
@@ -883,13 +883,13 @@ fun _abbreviations(Vec<Item>* items, flag snippets) {
 // whether declared in this file or an import. True when it offered
 // anything.
 fun _try_impl_member_completions(
-  Vec<Item>* items,
-  Vec<Token>* tokens,
-  Document doc,
+  Vec<Item>*     items,
+  Vec<Token>*    tokens,
+  Document       doc,
   AnalysisCache* cache,
-  num line,
-  num character,
-  flag snippets
+  num            line,
+  num            character,
+  flag           snippets
 ) flag {
   num source_line = line + 1;
   num source_col = character + 1;
@@ -1212,10 +1212,10 @@ const str REPAIRED_SUFFIX = "#fls-repaired";
 // chain, a tuple. "" when neither copy parses.
 fun _repaired_member_completion(
   AnalysisCache* cache,
-  Document doc,
-  num line,
-  num character,
-  flag snippets
+  Document       doc,
+  num            line,
+  num            character,
+  flag           snippets
 ) str {
   if ends_with(doc.uri, REPAIRED_SUFFIX) {
     ret "";
@@ -1308,11 +1308,11 @@ fun _tuple_receiver_type_text(Vec<Token>* tokens, str source_text, str name) str
 // through the real AST this time (`lookup_field`), since a fresh
 // parse gives one for free.
 fun _field_type_from_imports(
-  Vec<Token>* tokens,
-  str current_file,
+  Vec<Token>*    tokens,
+  str            current_file,
   AnalysisCache* cache,
-  str type_name,
-  str field_name
+  str            type_name,
+  str            field_name
 ) str {
   Vec<str> import_paths = resolved_import_paths(tokens, current_file);
   defer import_paths.free();
@@ -1354,11 +1354,11 @@ fun _field_type_from_imports(
 // itself (an enum, not just one of its fields) may be declared in an
 // import rather than the current document.
 fun _enum_variants_from_imports(
-  Vec<Token>* tokens,
-  str current_file,
+  Vec<Token>*    tokens,
+  str            current_file,
   AnalysisCache* cache,
-  str type_name,
-  Vec<Item>* items
+  str            type_name,
+  Vec<Item>*     items
 ) {
   Vec<str> import_paths = resolved_import_paths(tokens, current_file);
   defer import_paths.free();
@@ -1435,9 +1435,9 @@ fun _variant_detail_from_tokens(Vec<Token>* tokens, num name_idx, str variant_na
 // slot is not found.
 fun _variant_payload_type_from_tokens(
   Vec<Token>* tokens,
-  str enum_name,
-  str variant_name,
-  num idx
+  str         enum_name,
+  str         variant_name,
+  num         idx
 ) str {
   num i = 0;
   for i + 1 < tokens.len {
@@ -1735,10 +1735,10 @@ fun _bare_dot_shorthand_index(Vec<Token>* tokens, num line, num character) num {
 // none apply.
 pub fun _dot_shorthand_enum_type(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  num dot_idx,
-  str file,
-  num line
+  Vec<Node>*  program,
+  num         dot_idx,
+  str         file,
+  num         line
 ) str {
   let fit_node = covering_fit(program, file, line);
   if fit_node.is_some() {
@@ -1780,9 +1780,9 @@ pub fun _dot_shorthand_enum_type(
 // statements on their own), so there is no tree to read any of them
 // from.
 fun _dot_shorthand_enum_type_from_tokens(
-  Vec<Token>* tokens,
-  num dot_idx,
-  str current_file,
+  Vec<Token>*    tokens,
+  num            dot_idx,
+  str            current_file,
   AnalysisCache* cache
 ) str {
   str fit_type = _enclosing_fit_subject_type_from_tokens(tokens, dot_idx, current_file, cache);
@@ -1827,9 +1827,9 @@ fun _dot_shorthand_enum_type_from_tokens(
 // need the receiver's own type resolved first, a further layer of
 // the same problem `_receiver_type_from_tokens` doesn't reach.
 fun _call_arg_type_from_tokens(
-  Vec<Token>* tokens,
-  num dot_idx,
-  str current_file,
+  Vec<Token>*    tokens,
+  num            dot_idx,
+  str            current_file,
   AnalysisCache* cache
 ) str {
   num depth = 0;
@@ -2022,11 +2022,11 @@ fun _param_type_from_tokens(Vec<Token>* tokens, str callee_name, num arg_index) 
 // exact real-world shape this reproduced on). Each import is parsed
 // fresh and searched via the real AST this time.
 fun _param_type_from_imports(
-  Vec<Token>* tokens,
-  str current_file,
+  Vec<Token>*    tokens,
+  str            current_file,
   AnalysisCache* cache,
-  str callee_name,
-  num arg_index
+  str            callee_name,
+  num            arg_index
 ) str {
   Vec<str> import_paths = resolved_import_paths(tokens, current_file);
   defer import_paths.free();
@@ -2239,9 +2239,9 @@ fun _function_header_return_type(Vec<Token>* tokens, num brace_idx) str {
 // simply not a fit, and the search continues past it to whatever
 // encloses that instead), token-only.
 fun _enclosing_fit_subject_type_from_tokens(
-  Vec<Token>* tokens,
-  num dot_idx,
-  str current_file,
+  Vec<Token>*    tokens,
+  num            dot_idx,
+  str            current_file,
   AnalysisCache* cache
 ) str {
   num depth = 0;
@@ -2284,9 +2284,9 @@ fun _enclosing_fit_subject_type_from_tokens(
 // equivalent, resolves the same shape). "" when this `{` isn't a
 // fit's own, or the subject is something deeper than these three.
 fun _fit_header_subject_type(
-  Vec<Token>* tokens,
-  num brace_idx,
-  str current_file,
+  Vec<Token>*    tokens,
+  num            brace_idx,
+  str            current_file,
   AnalysisCache* cache
 ) str {
   num a = _prev_real_index(tokens, brace_idx);
@@ -2526,9 +2526,9 @@ fun _first_generic_arg_before(Vec<Token>* tokens, num i) str {
 // existing expression as "the other side" of the shorthand - a fit's
 // own subject, a comparison's or assignment's other operand.
 fun _operand_type_from_tokens(
-  Vec<Token>* tokens,
-  num end_idx,
-  str current_file,
+  Vec<Token>*    tokens,
+  num            end_idx,
+  str            current_file,
   AnalysisCache* cache
 ) str {
   if tokens.get(end_idx).type != .Identifier {
@@ -2575,12 +2575,12 @@ fun _operand_type_from_tokens(
 // param instead of the real instantiation.
 fun _propagation_receiver_type_before(
   Vec<Token>* tokens,
-  num line,
-  num character,
-  Vec<Node>* program,
-  str file,
-  num src_line,
-  Vec<str>* out_args
+  num         line,
+  num         character,
+  Vec<Node>*  program,
+  str         file,
+  num         src_line,
+  Vec<str>*   out_args
 ) str {
   num source_line = line + 1;
   num source_col = character + 1;
@@ -2816,9 +2816,9 @@ fun _receiver_identifier_index_before(Vec<Token>* tokens, num line, num characte
 // one of its own arguments, a chained-call receiver included).
 fun _receiver_identifier_index_before_from(
   Vec<Token>* tokens,
-  num line,
-  num character,
-  num start_idx
+  num         line,
+  num         character,
+  num         start_idx
 ) num {
   num source_line = line + 1;
   num source_col = character + 1;
@@ -2917,7 +2917,7 @@ fun _current_word(Vec<Token>* tokens, num line, num character) str {
     }
     fit t.type {
       .Identifier -> { word = token_word(t); }
-      _ -> { word = ""; }
+      _           -> { word = ""; }
     }
   }
   ret word;
@@ -3003,11 +3003,11 @@ fun _receiver_token_before(Vec<Token>* tokens, num line, num character) Option<T
 // not a regression, a bounded scope decision.
 fun _receiver_own_type_with_args(
   Vec<Token>* tokens,
-  Token receiver_tok,
-  Vec<Node>* program,
-  str file,
-  num line,
-  Vec<str>* out_args
+  Token       receiver_tok,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  Vec<str>*   out_args
 ) str {
   str prefix_type = chain_receiver_type(tokens, receiver_tok, program, file, line);
   if equals(prefix_type, "") {
@@ -3275,20 +3275,20 @@ fun _type_and_shape_bound_completions(Vec<Node>* program, Vec<Item>* items) {
     Node n = program.get(p);
     p = p + 1;
     fit n.kind {
-      .Compound(c) -> { items.push(_item(c.name, .Struct, "compound")); }
-      .Enum(e) -> { items.push(_item(e.name, .Enumeration, "enum")); }
-      .Shape(q) -> { items.push(_item(q.name, .Interface, "shape")); }
+      .Compound(c)  -> { items.push(_item(c.name, .Struct, "compound")); }
+      .Enum(e)      -> { items.push(_item(e.name, .Enumeration, "enum")); }
+      .Shape(q)     -> { items.push(_item(q.name, .Interface, "shape")); }
       .TypeAlias(a) -> { items.push(_item(a.name, .Struct, "als")); }
-      _ -> {}
+      _             -> {}
     }
   }
 }
 
 fun _compound_init_type_at(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  num line,
-  num character
+  Vec<Node>*  program,
+  num         line,
+  num         character
 ) str {
   num source_line = line + 1;
   num source_col = character + 1;
@@ -3397,9 +3397,9 @@ fun _visible_from(Node n, str current_file) flag {
 // merged into `program`, cross-alias name collisions aside.
 fun _alias_module_completions(
   Vec<Node>* program,
-  str module_path,
+  str        module_path,
   Vec<Item>* items,
-  flag snippets
+  flag       snippets
 ) {
   num i = 0;
   for i < program.len {
@@ -3456,7 +3456,7 @@ fun _alias_module_completions(
           )
         );
       }
-      .Shape(q) -> { items.push(_item(q.name, .Interface, "shape")); }
+      .Shape(q)     -> { items.push(_item(q.name, .Interface, "shape")); }
       .TypeAlias(a) -> { items.push(_item(a.name, .Struct, "als")); }
       .Variable(v) -> {
         str decl_type_text = render_type(v.var_type);
@@ -3488,10 +3488,10 @@ fun _alias_module_completions(
 // parsed fresh rather than giving up on alias completion entirely
 // just because the document being typed into is momentarily broken.
 fun _alias_module_completions_fresh(
-  str module_path,
+  str            module_path,
   AnalysisCache* cache,
-  Vec<Item>* items,
-  flag snippets
+  Vec<Item>*     items,
+  flag           snippets
 ) {
   str text = read_to_string(module_path);
   if text == nil {
@@ -3564,7 +3564,7 @@ fun _enum_variant_completions(Vec<Node>* program, str type_name, Vec<Item>* item
     i = i + 1;
     fit n.kind {
       .Enum(e) -> { _enum_variant_items(e, type_name, items); }
-      _ -> {}
+      _        -> {}
     }
   }
 }
@@ -3619,11 +3619,11 @@ fun _tuple_element_completions(str rendered_type, Vec<Item>* items) {
 
 fun _members_of(
   Vec<Node>* program,
-  str type_name,
+  str        type_name,
   Vec<Item>* items,
-  flag snippets,
-  str current_file,
-  Vec<str> concrete_args
+  flag       snippets,
+  str        current_file,
+  Vec<str>   concrete_args
 ) {
   // An alias's members are the type it names.
   Vec<str> alias_args;
@@ -3802,11 +3802,11 @@ fun _members_of(
 // function or impl method the cursor sits in.
 fun _declared(
   Vec<Token>* tokens,
-  Vec<Node>* program,
-  str file,
-  num line,
-  Vec<Item>* items,
-  flag snippets
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  Vec<Item>*  items,
+  flag        snippets
 ) {
   num i = 0;
   for i < program.len {
@@ -3955,12 +3955,12 @@ fun _declared(
 // body, including inside a nested if/for/fit: a name is in scope for
 // the rest of the function once declared, wherever that is.
 fun _collect_function_scope(
-  Vec<Token>* tokens,
+  Vec<Token>*  tokens,
   FunctionNode f,
-  Vec<Item>* items,
-  Vec<Node>* program,
-  str file,
-  num line
+  Vec<Item>*   items,
+  Vec<Node>*   program,
+  str          file,
+  num          line
 ) {
   num a = 0;
   for a < f.args.len {
@@ -4001,18 +4001,18 @@ fun _bare_condition_identifier(FitBranch branch) str {
   }
   fit branch.condition.kind {
     .Identifier(name) -> { ret name; }
-    _ -> {}
+    _                 -> {}
   }
   ret "";
 }
 
 fun _collect_locals(
   Vec<Token>* tokens,
-  Node* body,
-  Vec<Item>* items,
-  Vec<Node>* program,
-  str file,
-  num line
+  Node*       body,
+  Vec<Item>*  items,
+  Vec<Node>*  program,
+  str         file,
+  num         line
 ) {
   if body == nil {
     ret;
@@ -4282,10 +4282,10 @@ fun _item(str label, ItemKind kind, str detail) Item {
 // label insertion) for a non-generic type, or when the client
 // wouldn't understand a snippet.
 fun _generic_type_snippet(
-  str name,
-  Vec<str>* type_params,
+  str             name,
+  Vec<str>*       type_params,
   Vec<DataType*>* defaults,
-  flag snippets
+  flag            snippets
 ) str {
   if !snippets || type_params.len == 0 {
     ret "";

@@ -107,7 +107,7 @@ pub compound ArrayIter<T> {
   // Array being iterated (borrowed, not owned).
   Array<T>* src;
   // Index of the next element to yield.
-  num idx;
+  num       idx;
 }
 
 impl ArrayIter<T> as Iterator<T> {

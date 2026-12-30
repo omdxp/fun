@@ -42,12 +42,12 @@ pub enum HttpMethod {
 // The method's own name as it's written on the wire ("GET", "POST", ...).
 pub fun http_method_name(HttpMethod m) str {
   fit m {
-    .Get -> { ret "GET"; }
-    .Post -> { ret "POST"; }
-    .Put -> { ret "PUT"; }
-    .Delete -> { ret "DELETE"; }
-    .Patch -> { ret "PATCH"; }
-    .Head -> { ret "HEAD"; }
+    .Get     -> { ret "GET"; }
+    .Post    -> { ret "POST"; }
+    .Put     -> { ret "PUT"; }
+    .Delete  -> { ret "DELETE"; }
+    .Patch   -> { ret "PATCH"; }
+    .Head    -> { ret "HEAD"; }
     .Options -> { ret "OPTIONS"; }
   }
 }
@@ -56,14 +56,14 @@ pub fun http_method_name(HttpMethod m) str {
 // for anything else (an HTTP verb this module doesn't model, or garbage).
 pub fun http_method_from_name(str name) Option<HttpMethod> {
   fit name {
-    "GET" -> { ret .Some(.Get); }
-    "POST" -> { ret .Some(.Post); }
-    "PUT" -> { ret .Some(.Put); }
-    "DELETE" -> { ret .Some(.Delete); }
-    "PATCH" -> { ret .Some(.Patch); }
-    "HEAD" -> { ret .Some(.Head); }
+    "GET"     -> { ret .Some(.Get); }
+    "POST"    -> { ret .Some(.Post); }
+    "PUT"     -> { ret .Some(.Put); }
+    "DELETE"  -> { ret .Some(.Delete); }
+    "PATCH"   -> { ret .Some(.Patch); }
+    "HEAD"    -> { ret .Some(.Head); }
     "OPTIONS" -> { ret .Some(.Options); }
-    _ -> { ret .None; }
+    _         -> { ret .None; }
   }
 }
 
@@ -78,32 +78,32 @@ impl HttpMethod as Display {
 // `fit`-matchable; `Unknown(num)` is the escape hatch for anything else,
 // so this always represents a real status code, never fails to parse one.
 pub enum HttpStatus {
-  Continue = 100,
-  SwitchingProtocols = 101,
-  Ok = 200,
-  Created = 201,
-  Accepted = 202,
-  NoContent = 204,
-  MovedPermanently = 301,
-  Found = 302,
-  SeeOther = 303,
-  NotModified = 304,
-  TemporaryRedirect = 307,
-  PermanentRedirect = 308,
-  BadRequest = 400,
-  Unauthorized = 401,
-  Forbidden = 403,
-  NotFound = 404,
-  MethodNotAllowed = 405,
-  Conflict = 409,
-  Gone = 410,
+  Continue            = 100,
+  SwitchingProtocols  = 101,
+  Ok                  = 200,
+  Created             = 201,
+  Accepted            = 202,
+  NoContent           = 204,
+  MovedPermanently    = 301,
+  Found               = 302,
+  SeeOther            = 303,
+  NotModified         = 304,
+  TemporaryRedirect   = 307,
+  PermanentRedirect   = 308,
+  BadRequest          = 400,
+  Unauthorized        = 401,
+  Forbidden           = 403,
+  NotFound            = 404,
+  MethodNotAllowed    = 405,
+  Conflict            = 409,
+  Gone                = 410,
   UnprocessableEntity = 422,
-  TooManyRequests = 429,
+  TooManyRequests     = 429,
   InternalServerError = 500,
-  NotImplemented = 501,
-  BadGateway = 502,
-  ServiceUnavailable = 503,
-  GatewayTimeout = 504,
+  NotImplemented      = 501,
+  BadGateway          = 502,
+  ServiceUnavailable  = 503,
+  GatewayTimeout      = 504,
   // Not a real wire code - only its own payload is. Given its own
   // sentinel discriminant so it doesn't land on the next ordinal (505,
   // which looks like a real status right next to GatewayTimeout's 504).
@@ -139,7 +139,7 @@ pub fun http_status_from_code(num code) HttpStatus {
     502 -> { ret .BadGateway; }
     503 -> { ret .ServiceUnavailable; }
     504 -> { ret .GatewayTimeout; }
-    _ -> { ret .Unknown(code); }
+    _   -> { ret .Unknown(code); }
   }
 }
 
@@ -151,7 +151,7 @@ pub fun http_status_from_code(num code) HttpStatus {
 pub fun http_status_code(HttpStatus s) num {
   fit s {
     .Unknown(code) -> { ret code; }
-    _ -> { ret s.tag_value(); }
+    _              -> { ret s.tag_value(); }
   }
 }
 
@@ -170,22 +170,22 @@ pub fun http_status_is_redirect(HttpStatus s) flag {
 // matching how the rest of this codebase is written.
 pub compound HttpRequest {
   // The request's own HTTP method.
-  HttpMethod method;
+  HttpMethod    method;
   // The parsed target URL.
-  Url url;
+  Url           url;
   // Headers to send, set via `set_header`.
   Map<str, str> headers;
   // The request body, set via `set_body`. Ignored when `has_body` is
   // false.
-  str body;
+  str           body;
   // Whether `body` was actually set - distinguishes an empty body from
   // no body at all.
-  flag has_body;
+  flag          has_body;
   // How many redirects `send()` will still follow before giving up.
-  num max_redirects;
+  num           max_redirects;
   // How long to wait for the response before giving up, in
   // milliseconds. 0 means no timeout.
-  num timeout_ms;
+  num           timeout_ms;
 }
 
 // Starts building a request for `method` against `raw_url`. `Err` when
@@ -223,7 +223,7 @@ pub fun http_request(HttpMethod method, str raw_url) Result<HttpRequest, Error> 
 // mutated in place by `_http_send_worker` on the offloaded thread - the
 // same convention `std.net`'s own `TcpRoundtripOffloadJob` already uses.
 compound HttpSendJob {
-  HttpRequest* req;
+  HttpRequest*                req;
   Result<HttpResponse, Error> result;
 }
 
@@ -305,11 +305,11 @@ impl HttpRequest {
 // the wire body was chunked).
 pub compound HttpResponse {
   // The response's own status line.
-  HttpStatus status;
+  HttpStatus    status;
   // Every response header, as sent.
   Map<str, str> headers;
   // The response body, already decoded if the wire body was chunked.
-  str body;
+  str           body;
 }
 
 fun _empty_http_response() HttpResponse {
@@ -539,10 +539,10 @@ fun _build_request_text(HttpRequest* req) str {
 // both the method and the body carry over unchanged.
 fun _redirect_method(HttpStatus status, HttpMethod original) HttpMethod {
   fit status {
-    .SeeOther -> { ret .Get; }
+    .SeeOther         -> { ret .Get; }
     .MovedPermanently -> { ret .Get; }
-    .Found -> { ret .Get; }
-    _ -> { ret original; }
+    .Found            -> { ret .Get; }
+    _                 -> { ret original; }
   }
 }
 
@@ -735,13 +735,13 @@ pub fun http_options(str raw_url) Result<HttpResponse, Error> {
 // An incoming request as a server sees it: method, path, headers, body.
 pub compound HttpServerRequest {
   // The request's own HTTP method.
-  HttpMethod method;
+  HttpMethod    method;
   // The request path, as sent (no query-string parsing here).
-  str path;
+  str           path;
   // Every request header, as sent.
   Map<str, str> headers;
   // The request body, already read in full.
-  str body;
+  str           body;
 }
 
 impl HttpServerRequest {
@@ -757,11 +757,11 @@ impl HttpServerRequest {
 // automatically, the same as a client request's body).
 pub compound HttpServerResponse {
   // The status to send.
-  HttpStatus status;
+  HttpStatus    status;
   // Headers to send alongside it.
   Map<str, str> headers;
   // The response body to send.
-  str body;
+  str           body;
 }
 
 // Builds a response with `status` and `body`, no extra headers.
@@ -786,8 +786,8 @@ impl HttpServerResponse {
 pub als HttpHandler = closure(HttpServerRequest*) HttpServerResponse;
 
 compound _HttpRoute {
-  HttpMethod method;
-  str path;
+  HttpMethod  method;
+  str         path;
   HttpHandler handler;
 }
 
@@ -810,8 +810,8 @@ pub fun http_router_new() HttpRouter {
 // result back out, mutated in place by `_http_handle_client_worker` on
 // the offloaded thread - the same convention `HttpSendJob` already uses.
 compound HttpHandleClientJob {
-  HttpRouter* router;
-  num client;
+  HttpRouter*         router;
+  num                 client;
   Result<flag, Error> result;
 }
 
@@ -990,43 +990,43 @@ fun _http_method_matches(HttpMethod a, HttpMethod b) flag {
     .Get -> {
       fit b {
         .Get -> { ret true; }
-        _ -> { ret false; }
+        _    -> { ret false; }
       }
     }
     .Post -> {
       fit b {
         .Post -> { ret true; }
-        _ -> { ret false; }
+        _     -> { ret false; }
       }
     }
     .Put -> {
       fit b {
         .Put -> { ret true; }
-        _ -> { ret false; }
+        _    -> { ret false; }
       }
     }
     .Delete -> {
       fit b {
         .Delete -> { ret true; }
-        _ -> { ret false; }
+        _       -> { ret false; }
       }
     }
     .Patch -> {
       fit b {
         .Patch -> { ret true; }
-        _ -> { ret false; }
+        _      -> { ret false; }
       }
     }
     .Head -> {
       fit b {
         .Head -> { ret true; }
-        _ -> { ret false; }
+        _     -> { ret false; }
       }
     }
     .Options -> {
       fit b {
         .Options -> { ret true; }
-        _ -> { ret false; }
+        _        -> { ret false; }
       }
     }
   }
@@ -1210,33 +1210,33 @@ fun _build_response_text(HttpServerResponse* resp) str {
 // otherwise name.
 fun _http_reason_phrase(HttpStatus s) str {
   fit s {
-    .Continue -> { ret "Continue"; }
-    .SwitchingProtocols -> { ret "Switching Protocols"; }
-    .Ok -> { ret "OK"; }
-    .Created -> { ret "Created"; }
-    .Accepted -> { ret "Accepted"; }
-    .NoContent -> { ret "No Content"; }
-    .MovedPermanently -> { ret "Moved Permanently"; }
-    .Found -> { ret "Found"; }
-    .SeeOther -> { ret "See Other"; }
-    .NotModified -> { ret "Not Modified"; }
-    .TemporaryRedirect -> { ret "Temporary Redirect"; }
-    .PermanentRedirect -> { ret "Permanent Redirect"; }
-    .BadRequest -> { ret "Bad Request"; }
-    .Unauthorized -> { ret "Unauthorized"; }
-    .Forbidden -> { ret "Forbidden"; }
-    .NotFound -> { ret "Not Found"; }
-    .MethodNotAllowed -> { ret "Method Not Allowed"; }
-    .Conflict -> { ret "Conflict"; }
-    .Gone -> { ret "Gone"; }
+    .Continue            -> { ret "Continue"; }
+    .SwitchingProtocols  -> { ret "Switching Protocols"; }
+    .Ok                  -> { ret "OK"; }
+    .Created             -> { ret "Created"; }
+    .Accepted            -> { ret "Accepted"; }
+    .NoContent           -> { ret "No Content"; }
+    .MovedPermanently    -> { ret "Moved Permanently"; }
+    .Found               -> { ret "Found"; }
+    .SeeOther            -> { ret "See Other"; }
+    .NotModified         -> { ret "Not Modified"; }
+    .TemporaryRedirect   -> { ret "Temporary Redirect"; }
+    .PermanentRedirect   -> { ret "Permanent Redirect"; }
+    .BadRequest          -> { ret "Bad Request"; }
+    .Unauthorized        -> { ret "Unauthorized"; }
+    .Forbidden           -> { ret "Forbidden"; }
+    .NotFound            -> { ret "Not Found"; }
+    .MethodNotAllowed    -> { ret "Method Not Allowed"; }
+    .Conflict            -> { ret "Conflict"; }
+    .Gone                -> { ret "Gone"; }
     .UnprocessableEntity -> { ret "Unprocessable Entity"; }
-    .TooManyRequests -> { ret "Too Many Requests"; }
+    .TooManyRequests     -> { ret "Too Many Requests"; }
     .InternalServerError -> { ret "Internal Server Error"; }
-    .NotImplemented -> { ret "Not Implemented"; }
-    .BadGateway -> { ret "Bad Gateway"; }
-    .ServiceUnavailable -> { ret "Service Unavailable"; }
-    .GatewayTimeout -> { ret "Gateway Timeout"; }
-    .Unknown(_) -> { ret "Unknown Status"; }
+    .NotImplemented      -> { ret "Not Implemented"; }
+    .BadGateway          -> { ret "Bad Gateway"; }
+    .ServiceUnavailable  -> { ret "Service Unavailable"; }
+    .GatewayTimeout      -> { ret "Gateway Timeout"; }
+    .Unknown(_)          -> { ret "Unknown Status"; }
   }
 }
 
@@ -1638,7 +1638,7 @@ fun _router_test_handler_echo(HttpServerRequest* req) HttpServerResponse {
 
 compound _RouterTestCtx {
   HttpRouter* router;
-  num server_fd;
+  num         server_fd;
 }
 
 fun _router_test_serve_one(raw* arg) raw* {

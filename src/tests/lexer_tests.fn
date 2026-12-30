@@ -18,7 +18,7 @@ fun lex_ok(str src) Vec<Token> {
 fun tok_text(Token t) str {
   fit t.data {
     .Sval(s) -> { ret s; }
-    _ -> { panic("expected a text-carrying token"); }
+    _        -> { panic("expected a text-carrying token"); }
   }
   ret "";
 }
@@ -56,7 +56,7 @@ test "a character read ahead of the cursor is put back, not consumed" {
   assert dtokens.len >= 1, "expected the number";
   fit dtokens.get(0).type {
     .Number -> {}
-    _ -> { panic("expected a leading dot to start a number when a digit follows"); }
+    _       -> { panic("expected a leading dot to start a number when a digit follows"); }
   }
 }
 
@@ -73,7 +73,7 @@ test "a dot right after a value that already ends an operand starts tuple positi
   assert token_is_operator(tokens.get(1), "."), "expected a real '.' operator token";
   fit tokens.get(2).data {
     .Num(n) -> { assert n == 0, "expected the index 0, not a decimal 0.0"; }
-    _ -> { panic("expected the index to lex as a plain integer Number, not a Dec"); }
+    _       -> { panic("expected the index to lex as a plain integer Number, not a Dec"); }
   }
 
   // A multi-digit index must survive intact (`t.12`, not a `Dec(0.12)`-style
@@ -85,7 +85,7 @@ test "a dot right after a value that already ends an operand starts tuple positi
   assert tokens2.len == 3, "expected three tokens for a multi-digit index too";
   fit tokens2.get(2).data {
     .Num(n) -> { assert n == 12, "expected the full multi-digit index 12"; }
-    _ -> { panic("expected a plain integer Number for a multi-digit index"); }
+    _       -> { panic("expected a plain integer Number for a multi-digit index"); }
   }
 
   // A closing ')'/']' also already ends an operand.
@@ -112,7 +112,7 @@ test "a dot right after a value that already ends an operand starts tuple positi
   assert token_is_operator(tokens_chain.get(1), "."), "expected a real '.' operator token";
   fit tokens_chain.get(2).data {
     .Dec(d) -> { assert d == 0.1, "expected the combined decimal value 0.1"; }
-    _ -> { panic("expected the second/third hop to lex as one combined Dec token"); }
+    _       -> { panic("expected the second/third hop to lex as one combined Dec token"); }
   }
 
   // A genuinely bare leading-dot float in value position is unaffected -
@@ -124,7 +124,7 @@ test "a dot right after a value that already ends an operand starts tuple positi
   assert btokens.len == 1, "expected a bare leading-dot float to stay one token";
   fit btokens.get(0).data {
     .Dec(d) -> { assert d == 0.5, "expected the decimal value 0.5"; }
-    _ -> { panic("expected a bare '.5' to still lex as one Dec token"); }
+    _       -> { panic("expected a bare '.5' to still lex as one Dec token"); }
   }
 }
 
@@ -201,7 +201,7 @@ test "lexes an integer literal" {
   assert toks.get(0).type == .Number, "expected a Number token";
   fit toks.get(0).data {
     .Num(n) -> { assert n == 12345, "expected the parsed value"; }
-    _ -> { panic("expected an integer payload"); }
+    _       -> { panic("expected an integer payload"); }
   }
 }
 

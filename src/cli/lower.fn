@@ -79,7 +79,7 @@ pub fun drop_foreign_tests(Vec<Node>* nodes, str entry) {
     flag foreign = false;
     fit n.kind {
       .Test(_) -> { foreign = n.has_pos && !equals(n.pos.filename, want); }
-      _ -> {}
+      _        -> {}
     }
     if !foreign {
       nodes.data[kept] = nodes.data[i];
@@ -173,25 +173,25 @@ fun _stdlib_canonical_path(str path) str {
 }
 
 pub fun lower_to_c(
-  str input,
-  str out_path,
+  str          input,
+  str          out_path,
   Vec<Define>* defines,
-  flag test_mode,
-  flag warn_unused,
-  flag fuzz_mode,
-  str fuzz_target,
-  flag debug_info,
-  flag warn_unused_lenient,
-  CoverPlan* cover,
-  flag prune_unreachable,
-  flag msvc_mode,
-  flag emscripten_mode,
-  str host_arch,
-  flag parallel_preload,
-  flag reject_concurrency,
-  flag memcheck = false,
-  flag memcheck_leaks = false,
-  str shared_entry = ""
+  flag         test_mode,
+  flag         warn_unused,
+  flag         fuzz_mode,
+  str          fuzz_target,
+  flag         debug_info,
+  flag         warn_unused_lenient,
+  CoverPlan*   cover,
+  flag         prune_unreachable,
+  flag         msvc_mode,
+  flag         emscripten_mode,
+  str          host_arch,
+  flag         parallel_preload,
+  flag         reject_concurrency,
+  flag         memcheck       = false,
+  flag         memcheck_leaks = false,
+  str          shared_entry   = ""
 ) Result<flag, str> {
   ProgramMergeResult merged;
   str entry_path = input;
@@ -388,7 +388,7 @@ pub fun lower_to_c(
       str what = "unsupported node";
       fit kind {
         .UnsupportedNode -> {}
-        .InvalidNode -> { what = "invalid node"; }
+        .InvalidNode     -> { what = "invalid node"; }
       }
       if !equals(cg.error_note, "") {
         if !equals(cg.last_where, "") {

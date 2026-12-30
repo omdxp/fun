@@ -22,9 +22,9 @@ pub enum Associativity {
 // at all (the caller's bug, not a valid "no precedence" state): every
 // operator token the lexer produces has an entry below).
 pub compound OpPrecedence {
-  num rank;
+  num           rank;
   Associativity assoc;
-  flag found;
+  flag          found;
 }
 
 // Resolves `op`'s precedence rank and associativity.
@@ -204,7 +204,7 @@ pub fun is_binary_only_operator(Token t) flag {
   str op = "";
   fit t.data {
     .Sval(s) -> { op = s; }
-    _ -> { ret false; }
+    _        -> { ret false; }
   }
   if equals(op, ".") || equals(op, "(") || equals(op, "[") {
     ret false;
@@ -219,7 +219,7 @@ pub fun is_postfix_propagation_operator(Token t) flag {
   }
   fit t.data {
     .Sval(s) -> { ret equals(s, "?") || equals(s, "!") || equals(s, "?!") || equals(s, "!?"); }
-    _ -> {}
+    _        -> {}
   }
   ret false;
 }

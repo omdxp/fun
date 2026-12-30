@@ -16,7 +16,7 @@ fun main() num {
   // Pattern-match a present value directly.
   fit a {
     Option.Some(v) -> { printf("matched some(%lld)\n", v); }
-    Option.None -> { printf("matched none\n"); }
+    Option.None    -> { printf("matched none\n"); }
   }
 
   Option<str> s = some("hi");

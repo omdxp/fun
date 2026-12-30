@@ -13,13 +13,13 @@ fun main() num {
   Result<flag, Error> w = f.try_write_string(path, "hello from try");
   fit w {
     Result.Ok(done) -> { printf("write ok\n"); }
-    Result.Err(e) -> { printf("write failed: %s\n", e.message); }
+    Result.Err(e)   -> { printf("write failed: %s\n", e.message); }
   }
 
   Result<str, Error> r = f.try_read_to_string(path);
   fit r {
     Result.Ok(text) -> { printf("read ok: %s\n", text); }
-    Result.Err(e) -> { printf("read failed: %s\n", e.message); }
+    Result.Err(e)   -> { printf("read failed: %s\n", e.message); }
   }
   ret 0;
 }

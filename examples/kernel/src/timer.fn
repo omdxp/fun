@@ -4,7 +4,7 @@ use port;
 use pic;
 use idt;
 
-const u32 PIT_HZ = 1193182;
+const u32     PIT_HZ  = 1193182;
 pub const u32 TICK_HZ = 100;
 
 volatile num ticks = 0;

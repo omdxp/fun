@@ -38,37 +38,37 @@ use std.c.mem;
 pub compound Server {
   // Set once the client asks the server to shut down, so the next
   // `exit` leaves quietly rather than as a failure.
-  flag shutting_down;
-  flag running;
+  flag                 shutting_down;
+  flag                 running;
   // What the client has open, which is the text to work from: an editor
   // holds edits the compiler would not read from disk.
-  Documents docs;
+  Documents            docs;
   // What each open document last read as, so one revision is read
   // once rather than once per question asked about it.
-  AnalysisCache reads;
+  AnalysisCache        reads;
   // What each open document's own diagnostics last computed as, so a
   // revision already typechecked and analyzed for one report isn't
   // redone for another that happens to ask about the same text.
-  DiagnosticsCache diagnosed;
+  DiagnosticsCache     diagnosed;
   // Whether the client said it understands a completion written as a
   // skeleton. One that does not would insert the marks as text, so it
   // is told only plain words.
-  flag snippets;
+  flag                 snippets;
   // Whether the client said it can dynamically register interest in
   // `workspace/didChangeWatchedFiles`. Registration is requested only
   // when this is true; a client that never says so never gets asked,
   // and never sends the notification either.
-  flag watch_registration_supported;
+  flag                 watch_registration_supported;
   // The workspace root `initialize` was told, as a filesystem path
   // ready to walk. Absent for a single-file client with no folder
   // open, in which case a whole-workspace feature only ever sees
   // whatever the client has open.
-  str workspace_root;
-  flag has_workspace_root;
+  str                  workspace_root;
+  flag                 has_workspace_root;
   // Set once the workspace has been walked and every `.fn` file under
   // it recorded in `docs`, so the (possibly large) scan only ever
   // runs once per server lifetime, not once per request.
-  flag workspace_indexed;
+  flag                 workspace_indexed;
   // The persistent workspace symbol table `workspace_symbols`/
   // `definition_workspace_wide` query, kept current by version
   // rather than re-walked from scratch on every request.
@@ -956,8 +956,8 @@ impl Server {
 // A request about one place in one document.
 pub compound Request {
   Document doc;
-  num line;
-  num character;
+  num      line;
+  num      character;
 }
 
 // True when the client said it understands a completion written as a
@@ -994,7 +994,7 @@ fun _snippets_supported(JsonValue message) flag {
   JsonValue supported = _field(item, "snippetSupport");
   fit supported {
     .Bool(yes) -> { ret yes; }
-    _ -> {}
+    _          -> {}
   }
   ret false;
 }
@@ -1010,7 +1010,7 @@ fun _watch_registration_supported(JsonValue message) flag {
   JsonValue supported = _field(watched, "dynamicRegistration");
   fit supported {
     .Bool(yes) -> { ret yes; }
-    _ -> {}
+    _          -> {}
   }
   ret false;
 }
@@ -1060,7 +1060,7 @@ fun _number_field(JsonValue message, str name) num {
   JsonValue value = _field(message, name);
   fit value {
     .Num(n) -> { ret dec_to_num(n); }
-    _ -> { ret 0; }
+    _       -> { ret 0; }
   }
   ret 0;
 }
@@ -1086,7 +1086,7 @@ fun _string_field(JsonValue message, str name) str {
       JsonValue value = found.unwrap();
       fit value {
         .Str(text) -> { ret text; }
-        _ -> { ret ""; }
+        _          -> { ret ""; }
       }
     }
     _ -> { ret ""; }

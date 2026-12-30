@@ -20,23 +20,23 @@ use std.sys;
 // number that sets it for text; ten more sets it behind.
 pub enum Color {
   // The terminal's usual color.
-  Default = 39,
-  Black = 30,
-  Red = 31,
-  Green = 32,
-  Yellow = 33,
-  Blue = 34,
-  Magenta = 35,
-  Cyan = 36,
-  White = 37,
-  Gray = 90,
-  BrightRed = 91,
-  BrightGreen = 92,
-  BrightYellow = 93,
-  BrightBlue = 94,
+  Default       = 39,
+  Black         = 30,
+  Red           = 31,
+  Green         = 32,
+  Yellow        = 33,
+  Blue          = 34,
+  Magenta       = 35,
+  Cyan          = 36,
+  White         = 37,
+  Gray          = 90,
+  BrightRed     = 91,
+  BrightGreen   = 92,
+  BrightYellow  = 93,
+  BrightBlue    = 94,
   BrightMagenta = 95,
-  BrightCyan = 96,
-  BrightWhite = 97
+  BrightCyan    = 96,
+  BrightWhite   = 97
 }
 
 // How text looks: a color, one behind it, and weight. Made with `style` and
@@ -44,20 +44,20 @@ pub enum Color {
 pub compound Style {
   Color color;
   Color behind;
-  flag is_bold;
-  flag is_dim;
-  flag is_italic;
-  flag is_underlined;
+  flag  is_bold;
+  flag  is_dim;
+  flag  is_italic;
+  flag  is_underlined;
 }
 
 // A style of one color.
 pub fun style(Color color = .Default) Style {
   ret Style{
-    color = color,
-    behind = .Default,
-    is_bold = false,
-    is_dim = false,
-    is_italic = false,
+    color         = color,
+    behind        = .Default,
+    is_bold       = false,
+    is_dim        = false,
+    is_italic     = false,
     is_underlined = false
   };
 }
@@ -145,10 +145,10 @@ pub fun paint(Color color, str text, Sink sink = .Stdout) str {
 // The standard stream `sink` is, or -1 for a file.
 fun stream_of(Sink sink) num {
   fit sink {
-    .Stdin -> { ret 0; }
+    .Stdin  -> { ret 0; }
     .Stdout -> { ret 1; }
     .Stderr -> { ret 2; }
-    _ -> { ret -1; }
+    _       -> { ret -1; }
   }
 }
 

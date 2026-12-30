@@ -45,8 +45,8 @@ fun eval_call(str name, Vec<Expr*> args, Map<str, dec>* env) dec {
 
 pub fun eval(Expr* e, Map<str, dec>* env) dec {
   fit *e {
-    Expr.Num(n) -> { ret n; }
-    Expr.Var(name) -> { ret env.get_or(name, 0.0); }
+    Expr.Num(n)     -> { ret n; }
+    Expr.Var(name)  -> { ret env.get_or(name, 0.0); }
     Expr.Neg(inner) -> { ret 0.0 - eval(inner, env); }
     Expr.Bin(op, l, r) -> {
       let lv = eval(l, env);
@@ -56,7 +56,7 @@ pub fun eval(Expr* e, Map<str, dec>* env) dec {
         '-' -> { ret lv - rv; }
         '*' -> { ret lv * rv; }
         '/' -> { ret lv / rv; }
-        _ -> { ret 0.0; }
+        _   -> { ret 0.0; }
       }
     }
     Expr.Let(name, value_expr, body) -> {

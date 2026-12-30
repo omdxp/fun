@@ -289,7 +289,7 @@ test "a file parsed alone takes names it can't account for as imported" {
   for n : nodes {
     fit n.kind {
       .Function(f) -> { found = found || equals(f.name, "build"); }
-      _ -> {}
+      _            -> {}
     }
   }
   free_node_tree(&nodes);

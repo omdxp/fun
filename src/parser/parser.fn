@@ -228,13 +228,13 @@ impl ParseState {
           .Operator -> {
             fit t.data {
               .Sval(s) -> { ret len(s) > 0 && s[0] == '<'; }
-              _ -> { ret false; }
+              _        -> { ret false; }
             }
           }
           .Symbol -> {
             fit t.data {
               .Cval(c) -> { ret c == '<'; }
-              _ -> { ret false; }
+              _        -> { ret false; }
             }
           }
           _ -> { ret false; }
@@ -257,7 +257,7 @@ impl ParseState {
         flag is_shr = false;
         fit t.data {
           .Sval(s) -> { is_shr = equals(s, ">>"); }
-          _ -> {}
+          _        -> {}
         }
         if !is_shr {
           ret;
@@ -304,7 +304,7 @@ impl ParseState {
         flag is_ge = false;
         fit t.data {
           .Sval(s) -> { is_ge = equals(s, ">="); }
-          _ -> {}
+          _        -> {}
         }
         if !is_ge {
           ret;
@@ -315,7 +315,7 @@ impl ParseState {
         str old_text = "";
         fit t.data {
           .Sval(s) -> { old_text = s; }
-          _ -> {}
+          _        -> {}
         }
         Token first = t;
         first.data = .Sval(substr(">", 0, 1));
@@ -345,7 +345,7 @@ impl ParseState {
         flag is_shl = false;
         fit t.data {
           .Sval(s) -> { is_shl = equals(s, "<<"); }
-          _ -> {}
+          _        -> {}
         }
         if !is_shl {
           ret;
@@ -357,7 +357,7 @@ impl ParseState {
         str old_text = "";
         fit t.data {
           .Sval(s) -> { old_text = s; }
-          _ -> {}
+          _        -> {}
         }
         Token first = t;
         first.data = .Sval(substr("<", 0, 1));
@@ -500,7 +500,7 @@ impl ParseState {
         if t.type == .Symbol {
           fit t.data {
             .Cval(v) -> { matched = v == c; }
-            _ -> {}
+            _        -> {}
           }
         }
       }
@@ -721,9 +721,9 @@ impl ParseState {
   // pushed to `out_defaults` parallel to `out_params` (nil for a param
   // with none). Once one param has a default every later one must too.
   pub parse_type_params_with_constraints(
-    Vec<str>* out_params,
-    Vec<Vec<str>>* out_forced_insts,
-    Vec<Vec<str>>* out_param_constraints,
+    Vec<str>*       out_params,
+    Vec<Vec<str>>*  out_forced_insts,
+    Vec<Vec<str>>*  out_param_constraints,
     Vec<DataType*>* out_defaults
   ) Option<ParseErrorKind> {
     self.split_angle_opener_token_if_needed();
@@ -743,7 +743,7 @@ impl ParseState {
       str name = "";
       fit tok.unwrap().data {
         .Sval(s) -> { name = s; }
-        _ -> {}
+        _        -> {}
       }
       out_params.push(name);
 
@@ -848,8 +848,8 @@ impl ParseState {
   // aliases don't support `T: Bound` constraints today, so there's
   // nothing else to share.
   pub parse_alias_type_params(
-    Vec<str>* out_params,
-    Vec<flag>* out_is_spread,
+    Vec<str>*       out_params,
+    Vec<flag>*      out_is_spread,
     Vec<DataType*>* out_defaults
   ) Option<ParseErrorKind> {
     self.split_angle_opener_token_if_needed();
@@ -872,7 +872,7 @@ impl ParseState {
       str name = "";
       fit tok.unwrap().data {
         .Sval(s) -> { name = s; }
-        _ -> {}
+        _        -> {}
       }
       if is_spread {
         let closerr = self.expect_sym(')');
@@ -1171,7 +1171,7 @@ impl ParseState {
     str name = "";
     fit dt_token.data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     // Builtins use `dt.kind`; user-defined types keep `.Unknown` and rely
@@ -1217,7 +1217,7 @@ impl ParseState {
         str seg_name = "";
         fit seg.unwrap().data {
           .Sval(s) -> { seg_name = s; }
-          _ -> {}
+          _        -> {}
         }
         dt.kind = .Unknown;
         dt.type_str = format("{str}__{str}", dt.type_str, seg_name);
@@ -1518,7 +1518,7 @@ impl ParseState {
     str name = "";
     fit tok_opt.unwrap().data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
     if self.get_scope_entity(name) != nil || !self.may_name_compound(name) {
       ret -1;
@@ -1671,7 +1671,7 @@ impl ParseState {
       }
       fit name_tok.data {
         .Sval(name) -> { self.forward_type_names.put(name, true); }
-        _ -> {}
+        _           -> {}
       }
     }
     self._prescan_forward_global_names();
@@ -1737,7 +1737,7 @@ impl ParseState {
         if name_tok.type == .Identifier {
           fit name_tok.data {
             .Sval(name) -> { self.forward_global_names.put(name, true); }
-            _ -> {}
+            _           -> {}
           }
         }
         skip_stmt = true;
@@ -1783,7 +1783,7 @@ impl ParseState {
       if maybe_node.is_some() {
         fit maybe_node.unwrap().kind {
           .Compound(c) -> { ret true; }
-          _ -> {}
+          _            -> {}
         }
       }
     }
@@ -1819,7 +1819,7 @@ impl ParseState {
       if maybe_node.is_some() {
         fit maybe_node.unwrap().kind {
           .Function(f) -> { ret true; }
-          _ -> {}
+          _            -> {}
         }
       }
     }
@@ -1879,7 +1879,7 @@ fun report_expected_identifier(ParseState* state, Option<Token> tok, str fallbac
   str kw = "";
   fit t.data {
     .Sval(s) -> { kw = s; }
-    _ -> {}
+    _        -> {}
   }
   if equals(kw, "") {
     state.err(fallback);
@@ -1952,13 +1952,13 @@ pub compound Parser {
 
   // The most recently consumed significant token.
   Token last_token;
-  flag has_last_token;
+  flag  has_last_token;
 
   // The body/function node currently being parsed.
   Node* current_body;
-  flag has_current_body;
+  flag  has_current_body;
   Node* current_function;
-  flag has_current_function;
+  flag  has_current_function;
 
   // Current native-recursion depth of the recursive-descent expression
   // parser. Guards against stack-overflow crashes on pathological input.
@@ -1993,7 +1993,7 @@ pub compound Parser {
   flag pending_union;
   // `align(N)`'s own N, read before the declaration it applies to; -1
   // after an invalid one was reported.
-  num pending_alignment;
+  num  pending_alignment;
 
   // True while parsing a value expression that must stop at a top-level
   // comma rather than treating it as the comma operator, e.g. a
@@ -2009,7 +2009,7 @@ pub compound Parser {
   // `name<T1,T2>` and reaching its `(`, so this is always for the call
   // being built right after it is set.
   Vec<DataType*> pending_call_generic_args;
-  flag has_pending_call_generic_args;
+  flag           has_pending_call_generic_args;
 }
 
 // Creates a new `Parser` over the given shared parse state.
@@ -2147,13 +2147,13 @@ impl Parser {
         str name = "";
         fit t.data {
           .Sval(s) -> { name = s; }
-          _ -> {}
+          _        -> {}
         }
         let prev = self.state.token_peek_prev();
         flag is_member_access = false;
         fit prev {
           .Some(p) -> { is_member_access = token_is_operator(p, "."); }
-          .None -> {}
+          .None    -> {}
         }
 
         // Allow type operands inside `sizeof(Type)` even when the
@@ -2168,7 +2168,7 @@ impl Parser {
                   if p2.type == .Identifier {
                     fit p2.data {
                       .Sval(s2) -> { is_sizeof_type_operand = equals(s2, "sizeof"); }
-                      _ -> {}
+                      _         -> {}
                     }
                   }
                 }
@@ -2297,10 +2297,10 @@ impl Parser {
   // `()` call, the same AST shape a method call already has.
   _push_channel_method_call(
     Node* recv,
-    str method_name,
+    str   method_name,
     Node* arg,
-    flag has_arg,
-    Pos op_pos
+    flag  has_arg,
+    Pos   op_pos
   ) {
     Node method_ident = node_new(.Identifier(method_name));
     method_ident.pos = op_pos;
@@ -2352,7 +2352,7 @@ impl Parser {
       str fname = "";
       fit field_tok.unwrap().data {
         .Sval(s) -> { fname = s; }
-        _ -> {}
+        _        -> {}
       }
 
       let eqerr = self.state.expect_op("=");
@@ -2608,7 +2608,7 @@ impl Parser {
         if self.parse_node_hoist_postfix_unary_right(node) {
           fit node.kind {
             .Unary(u) -> { self.parse_reorder_expression(u.operand); }
-            _ -> {}
+            _         -> {}
           }
           ret;
         }
@@ -2713,7 +2713,7 @@ impl Parser {
           str name = "";
           fit t.data {
             .Sval(s) -> { name = s; }
-            _ -> {}
+            _        -> {}
           }
           flag after_member_access = false;
           fit self.state.token_peek_prev_stream_n(0) {
@@ -2747,7 +2747,7 @@ impl Parser {
                     if p2.type == .Identifier {
                       fit p2.data {
                         .Sval(s2) -> { in_sizeof_ctx = equals(s2, "sizeof"); }
-                        _ -> {}
+                        _         -> {}
                       }
                     }
                   }
@@ -2854,7 +2854,7 @@ impl Parser {
           str kw = "";
           fit t.data {
             .Sval(s) -> { kw = s; }
-            _ -> {}
+            _        -> {}
           }
           // `nil`/`panic(...)`/`await` as primary expression operands, so
           // they compose with surrounding operators/contexts (e.g.
@@ -2915,7 +2915,7 @@ impl Parser {
                       if p2.type == .Identifier {
                         fit p2.data {
                           .Sval(s2) -> { in_sizeof = equals(s2, "sizeof"); }
-                          _ -> {}
+                          _         -> {}
                         }
                       }
                     }
@@ -3053,7 +3053,7 @@ impl Parser {
           .Number(data) -> {
             fit data {
               .Dec(_) -> { rhs_is_dec = true; }
-              _ -> {}
+              _       -> {}
             }
           }
           _ -> {}
@@ -3108,7 +3108,7 @@ impl Parser {
         }
       }
       .Bracket(inner2) -> { self._fix_chained_tuple_access(inner2); }
-      _ -> {}
+      _                -> {}
     }
   }
 
@@ -3131,9 +3131,9 @@ impl Parser {
       .Some(last) -> {
         has_value = node_is_value_type(last);
         fit last.kind {
-          .Nil -> { has_value = true; }
+          .Nil        -> { has_value = true; }
           .Boolean(_) -> { has_value = true; }
-          _ -> {}
+          _           -> {}
         }
       }
       .None -> {}
@@ -3201,7 +3201,7 @@ impl Parser {
               flag names_as = false;
               fit callee.right.kind {
                 .Identifier(cname) -> { names_as = equals(cname, "__fun_as"); }
-                _ -> {}
+                _                  -> {}
               }
               if !names_as {
                 ret;
@@ -3265,7 +3265,7 @@ impl Parser {
         }
       }
       .ExpressionParenthesis(inner) -> { self._fix_member_conversion(inner); }
-      .Unary(u) -> { self._fix_member_conversion(u.operand); }
+      .Unary(u)                     -> { self._fix_member_conversion(u.operand); }
       .TupleLiteral(tl) -> {
         for el : tl.elements {
           self._fix_member_conversion(el);
@@ -3318,14 +3318,14 @@ impl Parser {
         }
       }
       .ExpressionParenthesis(inner) -> { self._fix_ternary_shape(inner); }
-      .Unary(u) -> { self._fix_ternary_shape(u.operand); }
+      .Unary(u)                     -> { self._fix_ternary_shape(u.operand); }
       .TupleLiteral(tl) -> {
         for el : tl.elements {
           self._fix_ternary_shape(el);
         }
       }
       .Bracket(inner2) -> { self._fix_ternary_shape(inner2); }
-      _ -> {}
+      _                -> {}
     }
   }
 
@@ -3646,7 +3646,7 @@ impl Parser {
     str unary_op = "";
     fit unary_tok.data {
       .Sval(s) -> { unary_op = s; }
-      _ -> {}
+      _        -> {}
     }
 
     // Bound the operand the same way `parse_for_indirection_unary` does:
@@ -3702,7 +3702,7 @@ impl Parser {
     str unary_op = "";
     fit tok.unwrap().data {
       .Sval(s) -> { unary_op = s; }
-      _ -> {}
+      _        -> {}
     }
     if is_indirection_operator(unary_op) {
       let ind_err = self.parse_for_indirection_unary();
@@ -3820,7 +3820,7 @@ impl Parser {
     str op = "";
     fit t.data {
       .Sval(s) -> { op = s; }
-      _ -> {}
+      _        -> {}
     }
     let op_pos = t.pos;
 
@@ -3856,7 +3856,7 @@ impl Parser {
         str variant_name = "";
         fit idt.data {
           .Sval(s) -> { variant_name = s; }
-          _ -> {}
+          _        -> {}
         }
         Node right = node_new(.Identifier(variant_name));
         right.pos = idt.pos;
@@ -4247,7 +4247,7 @@ impl Parser {
     } else {
       fit ident_tok.data {
         .Sval(s) -> { name = s; }
-        _ -> {}
+        _        -> {}
       }
     }
 
@@ -4354,8 +4354,8 @@ impl Parser {
   // entity directly into the CURRENT (enclosing) scope, since these names
   // live for the rest of it, exactly like an ordinary `let`.
   _parse_destructure_body(
-    flag is_public,
-    flag has_declared_type,
+    flag      is_public,
+    flag      has_declared_type,
     DataType* declared_dt
   ) Option<ParseErrorKind> {
     let start_tok = self.state.token_peek_next();
@@ -4382,7 +4382,7 @@ impl Parser {
       str nname = "";
       fit nt.unwrap().data {
         .Sval(s) -> { nname = s; }
-        _ -> {}
+        _        -> {}
       }
       if self.state.get_redeclared_entity(nname) != nil {
         let msg = format("variable '{str}' already declared", nname);
@@ -4564,7 +4564,7 @@ impl Parser {
     if t.type == .Keyword {
       fit t.data {
         .Sval(s) -> { kw = s; }
-        _ -> {}
+        _        -> {}
       }
     }
 
@@ -5052,7 +5052,7 @@ impl Parser {
     } else {
       fit ident_tok.data {
         .Sval(s) -> { fname = s; }
-        _ -> {}
+        _        -> {}
       }
     }
 
@@ -5195,13 +5195,13 @@ impl Parser {
         if rt.type == .Keyword {
           fit rt.data {
             .Sval(s) -> { looks_like_type = keyword_starts_type(s); }
-            _ -> {}
+            _        -> {}
           }
         }
         if rt.type == .Operator {
           fit rt.data {
             .Sval(s) -> { looks_like_type = looks_like_type || equals(s, "("); }
-            _ -> {}
+            _        -> {}
           }
         }
         if looks_like_type {
@@ -5297,7 +5297,7 @@ impl Parser {
     str item_name = "";
     fit first.unwrap().data {
       .Sval(s) -> { item_name = s; }
-      _ -> {}
+      _        -> {}
     }
     if self.state.next_token_is_operator(",") {
       index_name = item_name;
@@ -5313,7 +5313,7 @@ impl Parser {
       }
       fit second.unwrap().data {
         .Sval(s) -> { item_name = s; }
-        _ -> {}
+        _        -> {}
       }
       let dcerr = self.state.expect_op("::");
       if dcerr.is_some() {
@@ -5516,7 +5516,7 @@ impl Parser {
       str nname = "";
       fit nt.unwrap().data {
         .Sval(s) -> { nname = s; }
-        _ -> {}
+        _        -> {}
       }
       names.push(nname);
       if !self.state.next_token_is_operator(",") {
@@ -5763,8 +5763,8 @@ impl Parser {
   // fills `*out_bindings` with the binding-position names in order, and
   // sets `*out_matched` true. On no match, consumes nothing.
   _try_parse_fit_tuple_pattern(
-    flag* out_matched,
-    Node* out_condition,
+    flag*     out_matched,
+    Node*     out_condition,
     Vec<str>* out_bindings
   ) Option<ParseErrorKind> {
     *out_matched = false;
@@ -5790,7 +5790,7 @@ impl Parser {
           str ename = "";
           fit nt.data {
             .Sval(s) -> { ename = s; }
-            _ -> {}
+            _        -> {}
           }
           Node el = node_new(.Identifier(ename));
           el.pos = nt.pos;
@@ -5866,8 +5866,8 @@ impl Parser {
   // Whether `Type` actually implements the subject's shape is also a
   // typecheck-time question - the parser has no type information.
   _try_parse_fit_shape_destructure(
-    flag* out_matched,
-    Node* out_condition,
+    flag*     out_matched,
+    Node*     out_condition,
     Vec<str>* out_bindings
   ) Option<ParseErrorKind> {
     *out_matched = false;
@@ -5929,7 +5929,7 @@ impl Parser {
     str type_name = "";
     fit sp0.data {
       .Sval(s) -> { type_name = s; }
-      _ -> {}
+      _        -> {}
     }
     Pos type_pos = sp0.pos;
     self.state.token_next(); // Type
@@ -5974,7 +5974,7 @@ impl Parser {
       str sbname = "";
       fit sbt.unwrap().data {
         .Sval(s) -> { sbname = s; }
-        _ -> {}
+        _        -> {}
       }
       sbinds.push(sbname);
       if !self.state.next_token_is_operator(",") {
@@ -6007,8 +6007,8 @@ impl Parser {
   // trailing `(`, so a payload-less `Enum.Variant`/`.Variant` arm still
   // goes through the ordinary path.
   _try_parse_fit_destructure(
-    flag* out_matched,
-    Node* out_condition,
+    flag*     out_matched,
+    Node*     out_condition,
     Vec<str>* out_bindings
   ) Option<ParseErrorKind> {
     *out_matched = false;
@@ -6062,7 +6062,7 @@ impl Parser {
       str enum_name = "";
       fit p0.data {
         .Sval(s) -> { enum_name = s; }
-        _ -> {}
+        _        -> {}
       }
       left = node_new(.Identifier(enum_name));
       left.pos = p0.pos;
@@ -6076,7 +6076,7 @@ impl Parser {
     str variant_name = "";
     fit variant_tok.data {
       .Sval(s) -> { variant_name = s; }
-      _ -> {}
+      _        -> {}
     }
     Node right = node_new(.Identifier(variant_name));
     right.pos = variant_tok.pos;
@@ -6103,7 +6103,7 @@ impl Parser {
       str bname = "";
       fit bt.unwrap().data {
         .Sval(s) -> { bname = s; }
-        _ -> {}
+        _        -> {}
       }
       binds.push(bname);
       if !self.state.next_token_is_operator(",") {
@@ -6152,7 +6152,7 @@ impl Parser {
           str op = "";
           fit t.data {
             .Sval(s) -> { op = s; }
-            _ -> {}
+            _        -> {}
           }
           is_dot_shorthand = equals(op, ".");
         }
@@ -6678,13 +6678,13 @@ impl Parser {
         if rt.type == .Keyword {
           fit rt.data {
             .Sval(s) -> { looks_like_type = keyword_starts_type(s); }
-            _ -> {}
+            _        -> {}
           }
         }
         if rt.type == .Operator {
           fit rt.data {
             .Sval(s) -> { looks_like_type = looks_like_type || equals(s, "("); }
-            _ -> {}
+            _        -> {}
           }
         }
         if looks_like_type {
@@ -6728,7 +6728,7 @@ impl Parser {
         for ca : cur.args {
           fit ca.kind {
             .Variable(cv) -> { csig.params.push(cv.var_type); }
-            _ -> {}
+            _             -> {}
           }
         }
         FnTypeSig* csig_ptr = malloc(sizeof(FnTypeSig));
@@ -6971,7 +6971,7 @@ impl Parser {
       str name = "";
       fit name_tok.unwrap().data {
         .Sval(s) -> { name = s; }
-        _ -> {}
+        _        -> {}
       }
 
       let colon_tok = self.state.token_next();
@@ -6993,7 +6993,7 @@ impl Parser {
       str constraint = "";
       fit constraint_tok.unwrap().data {
         .Sval(s) -> { constraint = s; }
-        _ -> {}
+        _        -> {}
       }
 
       let eqerr = self.state.expect_op("=");
@@ -7049,7 +7049,7 @@ impl Parser {
       str cname = "";
       fit ctok.unwrap().data {
         .Sval(s) -> { cname = s; }
-        _ -> {}
+        _        -> {}
       }
       list.push(cname);
 
@@ -7230,7 +7230,7 @@ impl Parser {
       }
       fit arch_val_tok.unwrap().data {
         .Sval(s) -> { arch_name = s; }
-        _ -> {}
+        _        -> {}
       }
       has_arch = true;
     }
@@ -7271,7 +7271,7 @@ impl Parser {
         str section = "";
         fit section_tok.unwrap().data {
           .Sval(s) -> { section = s; }
-          _ -> {}
+          _        -> {}
         }
         if equals(section, "in") {
           let ierr = self._parse_asm_operand_list(&inputs);
@@ -7311,7 +7311,7 @@ impl Parser {
       self.state.token_next();
       fit bt.data {
         .Sval(s) -> { template = s; }
-        _ -> {}
+        _        -> {}
       }
       is_string_literal = true;
     } elif token_is_symbol(bt, '{') {
@@ -7382,7 +7382,7 @@ impl Parser {
     str name = "";
     fit name_tok.unwrap().data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     self.state.new_scope();
@@ -7462,7 +7462,7 @@ impl Parser {
     str name = "";
     fit name_tok.unwrap().data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     self.state.new_scope();
@@ -7552,13 +7552,13 @@ impl Parser {
   // enclosing function); everything else needs a function to check inside.
   _warning_control_is_valid_in_module_scope(WarningId id) flag {
     fit id {
-      .UnusedVariable -> { ret true; }
-      .UnusedImport -> { ret true; }
-      .UnusedFunction -> { ret true; }
-      .UnusedCompound -> { ret true; }
+      .UnusedVariable  -> { ret true; }
+      .UnusedImport    -> { ret true; }
+      .UnusedFunction  -> { ret true; }
+      .UnusedCompound  -> { ret true; }
       .UnusedTypeAlias -> { ret true; }
-      .NoCover -> { ret true; }
-      _ -> { ret false; }
+      .NoCover         -> { ret true; }
+      _                -> { ret false; }
     }
   }
 
@@ -7576,7 +7576,7 @@ impl Parser {
     str id_name = "";
     fit id_tok.unwrap().data {
       .Sval(s) -> { id_name = s; }
-      _ -> {}
+      _        -> {}
     }
     let maybe_ref = warning_id_or_plural_from_string(id_name);
     if maybe_ref.is_none() {
@@ -7622,7 +7622,7 @@ impl Parser {
     str reason = "";
     fit reason_tok.unwrap().data {
       .Sval(s) -> { reason = s; }
-      _ -> {}
+      _        -> {}
     }
 
     WarningCtrlNode wc;
@@ -7817,7 +7817,7 @@ impl Parser {
       str kw = "";
       fit t.data {
         .Sval(s) -> { kw = s; }
-        _ -> {}
+        _        -> {}
       }
       if keyword_starts_type(kw) {
         ret self._parse_bare_type_variable_declaration(false);
@@ -7884,7 +7884,7 @@ impl Parser {
       str name = "";
       fit t.data {
         .Sval(s) -> { name = s; }
-        _ -> {}
+        _        -> {}
       }
       if equals(name, "fork") {
         let after = self.state.token_peek_n(1);
@@ -8017,7 +8017,7 @@ impl Parser {
           str s = "";
           fit t.data {
             .Sval(sv) -> { s = sv; }
-            _ -> {}
+            _         -> {}
           }
           leading_dots = leading_dots + len(s);
         }
@@ -8039,7 +8039,7 @@ impl Parser {
     str folder_name = "";
     fit folder_tok.unwrap().data {
       .Sval(s) -> { folder_name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     str path = folder_name;
@@ -8077,12 +8077,12 @@ impl Parser {
       str dot_op = "";
       fit dot_tok.data {
         .Sval(s) -> { dot_op = s; }
-        _ -> {}
+        _        -> {}
       }
       str part_name = "";
       fit part_tok.unwrap().data {
         .Sval(s) -> { part_name = s; }
-        _ -> {}
+        _        -> {}
       }
       str next_path = format("{str}{str}{str}", path, dot_op, part_name);
       if path_owned {
@@ -8106,7 +8106,7 @@ impl Parser {
       }
       fit alias_tok.unwrap().data {
         .Sval(s) -> { alias = s; }
-        _ -> {}
+        _        -> {}
       }
       has_alias = true;
     }
@@ -8162,7 +8162,7 @@ impl Parser {
     str name = "";
     fit name_tok.unwrap().data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     Vec<str> type_params;
@@ -8246,7 +8246,7 @@ impl Parser {
         str fname = "";
         fit field_tok.unwrap().data {
           .Sval(s) -> { fname = s; }
-          _ -> {}
+          _        -> {}
         }
 
         // Only the first field in a combined multi-name list may be an
@@ -8341,7 +8341,7 @@ impl Parser {
     str name = "";
     fit name_tok.unwrap().data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     Vec<str> type_params;
@@ -8379,7 +8379,7 @@ impl Parser {
       str vname = "";
       fit vtok.unwrap().data {
         .Sval(s) -> { vname = s; }
-        _ -> {}
+        _        -> {}
       }
 
       EnumVariant variant = enum_variant_new();
@@ -8514,7 +8514,7 @@ impl Parser {
     str name = "";
     fit name_tok.unwrap().data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     Vec<str> type_params;
@@ -8640,7 +8640,7 @@ impl Parser {
     str name = "";
     fit name_tok.unwrap().data {
       .Sval(s) -> { name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     Vec<str> type_params;
@@ -8685,7 +8685,7 @@ impl Parser {
       str mname = "";
       fit mname_tok.unwrap().data {
         .Sval(s) -> { mname = s; }
-        _ -> {}
+        _        -> {}
       }
 
       let lperr = self.state.expect_op("(");
@@ -8717,7 +8717,7 @@ impl Parser {
         str aname = "";
         fit aname_tok.unwrap().data {
           .Sval(s) -> { aname = s; }
-          _ -> {}
+          _        -> {}
         }
 
         ShapeArg qa;
@@ -8748,13 +8748,13 @@ impl Parser {
           if rt.type == .Keyword {
             fit rt.data {
               .Sval(s) -> { looks_like_type = keyword_starts_type(s); }
-              _ -> {}
+              _        -> {}
             }
           }
           if rt.type == .Operator {
             fit rt.data {
               .Sval(s) -> { looks_like_type = looks_like_type || equals(s, "("); }
-              _ -> {}
+              _        -> {}
             }
           }
           if looks_like_type {
@@ -8842,7 +8842,7 @@ impl Parser {
     str base_type_name = "";
     fit type_tok.unwrap().data {
       .Sval(s) -> { base_type_name = s; }
-      _ -> {}
+      _        -> {}
     }
 
     Vec<str> type_params;
@@ -8927,7 +8927,7 @@ impl Parser {
       str qname = "";
       fit shape_tok.unwrap().data {
         .Sval(s) -> { qname = s; }
-        _ -> {}
+        _        -> {}
       }
       shape_name = qname;
       has_shape_name = true;
@@ -9023,12 +9023,12 @@ impl Parser {
   // node to `out_methods`. See `parse_impl`'s doc comment for the
   // generated-name and implicit-`self` scheme this implements.
   _parse_impl_method(
-    flag impl_is_public,
-    str type_name,
-    DataType* concrete_dt,
-    Vec<str> type_params,
-    str shape_name,
-    flag has_shape_name,
+    flag        impl_is_public,
+    str         type_name,
+    DataType*   concrete_dt,
+    Vec<str>    type_params,
+    str         shape_name,
+    flag        has_shape_name,
     Vec<Node*>* out_methods
   ) Option<ParseErrorKind> {
     flag method_is_public = impl_is_public;
@@ -9061,7 +9061,7 @@ impl Parser {
     str mname = "";
     fit mname_tok.unwrap().data {
       .Sval(s) -> { mname = s; }
-      _ -> {}
+      _        -> {}
     }
 
     str gen_name = "";
@@ -9233,13 +9233,13 @@ impl Parser {
         if rt.type == .Keyword {
           fit rt.data {
             .Sval(s) -> { looks_like_type = keyword_starts_type(s); }
-            _ -> {}
+            _        -> {}
           }
         }
         if rt.type == .Operator {
           fit rt.data {
             .Sval(s) -> { looks_like_type = looks_like_type || equals(s, "("); }
-            _ -> {}
+            _        -> {}
           }
         }
         if looks_like_type {
@@ -9313,7 +9313,7 @@ impl Parser {
     }
     fit t.unwrap().data {
       .Sval(w) -> { ret w; }
-      _ -> { ret ""; }
+      _        -> { ret ""; }
     }
   }
 
@@ -9357,7 +9357,7 @@ impl Parser {
         token_is_symbol(close.unwrap(), ')') {
         fit size.unwrap().data {
           .Num(n) -> { aligned = n; }
-          _ -> {}
+          _       -> {}
         }
         if aligned <= 0 || (aligned & (aligned - 1)) != 0 {
           self.state.err("align(N) needs a power of two");
@@ -9439,7 +9439,7 @@ impl Parser {
       str kw = "";
       fit t.data {
         .Sval(s) -> { kw = s; }
-        _ -> {}
+        _        -> {}
       }
 
       if equals(kw, "use") {
@@ -9497,7 +9497,7 @@ impl Parser {
         if nt_is_keyword {
           fit nt.data {
             .Sval(s) -> { nkw = s; }
-            _ -> {}
+            _        -> {}
           }
           if keyword_is_datatype(nkw) || equals(nkw, "volatile") {
             ret self._parse_bare_type_variable_declaration(true);
@@ -9661,7 +9661,7 @@ test "token cursor advances past whitespace/newlines and reports EOF" {
   assert second.is_some(), "expected a second token";
   fit second.unwrap().data {
     .Sval(s) -> { assert equals(s, "x"), "second token should be identifier 'x'"; }
-    _ -> { panic("second token should carry Sval"); }
+    _        -> { panic("second token should carry Sval"); }
   }
 
   let third = st.token_next();
@@ -9675,31 +9675,31 @@ test "token_peek_next does not consume, token_peek_n looks further ahead" {
   assert peeked.is_some(), "expected a peeked token";
   fit peeked.unwrap().data {
     .Sval(s) -> { assert equals(s, "a"), "peek should see 'a' without consuming it"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 
   // Peeking again returns the same token (not consumed).
   let peeked_again = st.token_peek_next();
   fit peeked_again.unwrap().data {
     .Sval(s) -> { assert equals(s, "a"), "second peek should still see 'a'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 
   // n=1 looks one significant token further ahead without consuming anything.
   let ahead = st.token_peek_n(1);
   fit ahead.unwrap().data {
     .Sval(s) -> { assert equals(s, "b"), "token_peek_n(1) should see 'b'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 
   // Cursor is still at 'a': a real consume gets 'a', then 'b'.
   fit st.token_next().unwrap().data {
     .Sval(s) -> { assert equals(s, "a"), "first consume should still be 'a'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
   fit st.token_next().unwrap().data {
     .Sval(s) -> { assert equals(s, "b"), "second consume should be 'b'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 }
 
@@ -9968,7 +9968,7 @@ test "parse_for_parenthesis builds a TupleLiteral for a bare 2+ comma-separated 
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .TupleLiteral(tl) -> { assert tl.elements.len == 3, "expected three elements"; }
-    _ -> { panic("expected a TupleLiteral node"); }
+    _                 -> { panic("expected a TupleLiteral node"); }
   }
 }
 
@@ -10118,11 +10118,11 @@ test "token_peek_prev/token_peek_prev_n look backward from the last consumed tok
   st.token_next();
   fit st.token_peek_prev().unwrap().data {
     .Sval(s) -> { assert equals(s, "b"), "prev of 'c' should be 'b'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
   fit st.token_peek_prev_n(1).unwrap().data {
     .Sval(s) -> { assert equals(s, "a"), "prev_n(1) of 'c' should be 'a'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 }
 
@@ -10134,7 +10134,7 @@ test "token_peek_prev_stream_n looks backward from the not-yet-consumed token" {
   // consuming 'b', without actually consuming it.
   fit st.token_peek_prev_stream_n(0).unwrap().data {
     .Sval(s) -> { assert equals(s, "a"), "prev_stream_n(0) should see 'a'"; }
-    _ -> { panic("expected Sval"); }
+    _        -> { panic("expected Sval"); }
   }
 }
 
@@ -10147,7 +10147,7 @@ test "parse_single_token_to_node reads number/dec/char literals" {
     .Number(d) -> {
       fit d {
         .Num(v) -> { assert v == 42, "expected 42"; }
-        _ -> { panic("expected Num"); }
+        _       -> { panic("expected Num"); }
       }
     }
     _ -> { panic("expected Number node"); }
@@ -10159,7 +10159,7 @@ test "parse_single_token_to_node reads number/dec/char literals" {
   let n2 = st2.nodes.get(0);
   fit n2.kind {
     .Character(c) -> { assert c == 'x', "expected 'x'"; }
-    _ -> { panic("expected Character node"); }
+    _             -> { panic("expected Character node"); }
   }
 }
 
@@ -10170,7 +10170,7 @@ test "parse_single_token_to_node reads string and boolean literals" {
   let n = st.nodes.get(0);
   fit n.kind {
     .String(s) -> { assert equals(s, "hi"), "expected 'hi'"; }
-    _ -> { panic("expected String node"); }
+    _          -> { panic("expected String node"); }
   }
 
   ParseState st2 = _state_from("true");
@@ -10179,7 +10179,7 @@ test "parse_single_token_to_node reads string and boolean literals" {
   let n2 = st2.nodes.get(0);
   fit n2.kind {
     .Boolean(b) -> { assert b, "expected true"; }
-    _ -> { panic("expected Boolean node"); }
+    _           -> { panic("expected Boolean node"); }
   }
 }
 
@@ -10199,7 +10199,7 @@ test "parse_single_token_to_node accepts a declared identifier" {
   let n = st.nodes.get(0);
   fit n.kind {
     .Identifier(s) -> { assert equals(s, "x"), "expected identifier 'x'"; }
-    _ -> { panic("expected Identifier node"); }
+    _              -> { panic("expected Identifier node"); }
   }
 }
 
@@ -10246,11 +10246,11 @@ test "make_expression_node builds a binary Expression node from two operands" {
       assert e.has_left && e.has_right, "expected both operands set";
       fit e.left.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected left 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "b"), "expected right 'b'"; }
-        _ -> { panic("expected Identifier 'b'"); }
+        _              -> { panic("expected Identifier 'b'"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -10301,18 +10301,18 @@ test "parse_reorder_expression rotates a right-heavy naive parse when the outer 
           assert equals(le.op, "*"), "expected the new left child's op to stay '*'";
           fit le.left.kind {
             .Identifier(s) -> { assert equals(s, "a"), "expected left-left 'a'"; }
-            _ -> { panic("expected Identifier 'a'"); }
+            _              -> { panic("expected Identifier 'a'"); }
           }
           fit le.right.kind {
             .Identifier(s) -> { assert equals(s, "b"), "expected left-right 'b'"; }
-            _ -> { panic("expected Identifier 'b'"); }
+            _              -> { panic("expected Identifier 'b'"); }
           }
         }
         _ -> { panic("expected the new left child to be an Expression"); }
       }
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "c"), "expected the outer right to stay 'c'"; }
-        _ -> { panic("expected Identifier 'c'"); }
+        _              -> { panic("expected Identifier 'c'"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -10416,13 +10416,13 @@ test "parse_reorder_expression rotates a chain needing two rotations" {
     .Expression(top) -> {
       fit top.right.kind {
         .Identifier(s) -> { assert equals(s, "d"), "expected the outermost right to be 'd'"; }
-        _ -> { panic("expected Identifier 'd'"); }
+        _              -> { panic("expected Identifier 'd'"); }
       }
       fit top.left.kind {
         .Expression(mid) -> {
           fit mid.right.kind {
             .Identifier(s) -> { assert equals(s, "c"), "expected the middle right to be 'c'"; }
-            _ -> { panic("expected Identifier 'c'"); }
+            _              -> { panic("expected Identifier 'c'"); }
           }
           fit mid.left.kind {
             .Expression(inner) -> {
@@ -10495,14 +10495,14 @@ test "parse_node_move_right_left_to_left rotates a call/comma-shaped pair" {
       assert equals(e.op, ","), "expected the top op to become ','";
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "y"), "expected the top right to be 'y'"; }
-        _ -> { panic("expected Identifier 'y'"); }
+        _              -> { panic("expected Identifier 'y'"); }
       }
       fit e.left.kind {
         .Expression(le) -> {
           assert equals(le.op, "()"), "expected the new left op to stay '()'";
           fit le.right.kind {
             .Identifier(s) -> { assert equals(s, "x"), "expected the new left's right to be 'x'"; }
-            _ -> { panic("expected Identifier 'x'"); }
+            _              -> { panic("expected Identifier 'x'"); }
           }
         }
         _ -> { panic("expected the new left to be an Expression"); }
@@ -10552,11 +10552,11 @@ test "parse_expressionable_root parses a simple binary expression" {
       assert equals(e.op, "+"), "expected op '+'";
       fit e.left.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected left 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "b"), "expected right 'b'"; }
-        _ -> { panic("expected Identifier 'b'"); }
+        _              -> { panic("expected Identifier 'b'"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -10582,7 +10582,7 @@ test "parse_expressionable_root parses a negative-literal right-hand side after 
           assert equals(u.op, "-"), "expected the right operand to be a unary '-'";
           fit u.operand.kind {
             .Number(_) -> {}
-            _ -> { panic("expected the unary operand to be a Number"); }
+            _          -> { panic("expected the unary operand to be a Number"); }
           }
         }
         _ -> { panic("expected the right operand to be a Unary node"); }
@@ -10608,11 +10608,11 @@ test "parse_expressionable_root respects operator precedence (a * b + c)" {
       assert equals(e.op, "+"), "expected the outer op to be '+'";
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "c"), "expected the outer right to be 'c'"; }
-        _ -> { panic("expected Identifier 'c'"); }
+        _              -> { panic("expected Identifier 'c'"); }
       }
       fit e.left.kind {
         .Expression(le) -> { assert equals(le.op, "*"), "expected the left child's op to be '*'"; }
-        _ -> { panic("expected the left child to be an Expression"); }
+        _               -> { panic("expected the left child to be an Expression"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -10635,11 +10635,11 @@ test "parse_expressionable_root respects operator precedence (a + b * c)" {
       assert equals(e.op, "+"), "expected the outer op to be '+'";
       fit e.left.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected the outer left to be 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
       fit e.right.kind {
         .Expression(re) -> { assert equals(re.op, "*"), "expected the right child's op to be '*'"; }
-        _ -> { panic("expected the right child to be an Expression"); }
+        _               -> { panic("expected the right child to be an Expression"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -10669,11 +10669,11 @@ test "parse_expressionable_root builds a ternary with condition-operator precede
       }
       fit t.then_val.kind {
         .Identifier(s) -> { assert equals(s, "c"), "expected the then-branch to be 'c'"; }
-        _ -> { panic("expected the then-branch to be Identifier 'c'"); }
+        _              -> { panic("expected the then-branch to be Identifier 'c'"); }
       }
       fit t.else_val.kind {
         .Identifier(s) -> { assert equals(s, "d"), "expected the else-branch to be 'd'"; }
-        _ -> { panic("expected the else-branch to be Identifier 'd'"); }
+        _              -> { panic("expected the else-branch to be Identifier 'd'"); }
       }
     }
     _ -> { panic("expected a Ternary node"); }
@@ -10697,17 +10697,17 @@ test "parse_expressionable_root chains a ternary right-associatively (a ? b : c 
     .Ternary(outer) -> {
       fit outer.cond.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected the outer condition to be 'a'"; }
-        _ -> { panic("expected the outer condition to be Identifier 'a'"); }
+        _              -> { panic("expected the outer condition to be Identifier 'a'"); }
       }
       fit outer.then_val.kind {
         .Identifier(s) -> { assert equals(s, "b"), "expected the outer then-branch to be 'b'"; }
-        _ -> { panic("expected the outer then-branch to be Identifier 'b'"); }
+        _              -> { panic("expected the outer then-branch to be Identifier 'b'"); }
       }
       fit outer.else_val.kind {
         .Ternary(inner) -> {
           fit inner.cond.kind {
             .Identifier(s) -> { assert equals(s, "c"), "expected the inner condition to be 'c'"; }
-            _ -> { panic("expected the inner condition to be Identifier 'c'"); }
+            _              -> { panic("expected the inner condition to be Identifier 'c'"); }
           }
         }
         _ -> { panic("expected the outer else-branch to be a nested Ternary"); }
@@ -10749,7 +10749,7 @@ test "parse_expressionable_root parses a parenthesized group" {
       assert equals(e.op, "*"), "expected the outer op to be '*'";
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "c"), "expected the outer right to be 'c'"; }
-        _ -> { panic("expected Identifier 'c'"); }
+        _              -> { panic("expected Identifier 'c'"); }
       }
       fit e.left.kind {
         .ExpressionParenthesis(inner) -> {
@@ -10780,13 +10780,13 @@ test "parse_expressionable_root parses a zero-arg call" {
       assert equals(e.op, "()"), "expected op '()'";
       fit e.left.kind {
         .Identifier(s) -> { assert equals(s, "foo"), "expected callee 'foo'"; }
-        _ -> { panic("expected Identifier 'foo'"); }
+        _              -> { panic("expected Identifier 'foo'"); }
       }
       fit e.right.kind {
         .ExpressionParenthesis(inner) -> {
           fit inner.kind {
             .Blank -> {}
-            _ -> { panic("expected a Blank node for the empty arg list"); }
+            _      -> { panic("expected a Blank node for the empty arg list"); }
           }
         }
         _ -> { panic("expected an ExpressionParenthesis for the arg list"); }
@@ -10812,7 +10812,7 @@ test "parse_expressionable_root parses a one-arg call" {
         .ExpressionParenthesis(inner) -> {
           fit inner.kind {
             .Identifier(s) -> { assert equals(s, "x"), "expected the arg to be 'x'"; }
-            _ -> { panic("expected the arg list contents to be Identifier 'x'"); }
+            _              -> { panic("expected the arg list contents to be Identifier 'x'"); }
           }
         }
         _ -> { panic("expected an ExpressionParenthesis for the arg list"); }
@@ -10836,7 +10836,7 @@ test "parse_expressionable_root parses 'sizeof(Type)' as an ordinary call" {
       assert equals(e.op, "()"), "expected op '()'";
       fit e.left.kind {
         .Identifier(s) -> { assert equals(s, "sizeof"), "expected callee 'sizeof'"; }
-        _ -> { panic("expected Identifier 'sizeof'"); }
+        _              -> { panic("expected Identifier 'sizeof'"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -10858,7 +10858,7 @@ test "parse_expressionable_root parses 'sizeof(flag)' with a builtin type keywor
       assert equals(e.op, "()"), "expected op '()'";
       fit e.left.kind {
         .Identifier(s) -> { assert equals(s, "sizeof"), "expected callee 'sizeof'"; }
-        _ -> { panic("expected Identifier 'sizeof'"); }
+        _              -> { panic("expected Identifier 'sizeof'"); }
       }
       fit e.right.kind {
         .ExpressionParenthesis(inner) -> {
@@ -10914,13 +10914,13 @@ test "parse_expressionable_root parses array indexing" {
       assert equals(e.op, "[]"), "expected op '[]'";
       fit e.left.kind {
         .Identifier(s) -> { assert equals(s, "arr"), "expected receiver 'arr'"; }
-        _ -> { panic("expected Identifier 'arr'"); }
+        _              -> { panic("expected Identifier 'arr'"); }
       }
       fit e.right.kind {
         .Bracket(inner) -> {
           fit inner.kind {
             .Identifier(s) -> { assert equals(s, "i"), "expected index 'i'"; }
-            _ -> { panic("expected Identifier 'i' inside the bracket"); }
+            _              -> { panic("expected Identifier 'i' inside the bracket"); }
           }
         }
         _ -> { panic("expected a Bracket node"); }
@@ -10942,7 +10942,7 @@ test "parse_expressionable_root parses an array literal (no left operand)" {
       // this parses at all as a bare Bracket, not misread as indexing.
       fit inner.kind {
         .Expression(e) -> { assert equals(e.op, ","), "expected the elements joined by ','"; }
-        _ -> { panic("expected a comma-Expression for multiple elements"); }
+        _              -> { panic("expected a comma-Expression for multiple elements"); }
       }
     }
     _ -> { panic("expected a Bracket node"); }
@@ -10997,7 +10997,7 @@ test "a long array literal stays shallow and keeps its order" {
           .Number(data) -> {
             fit data {
               .Num(v) -> { assert v == k, "expected the elements in the order written"; }
-              _ -> { panic("expected a whole number"); }
+              _       -> { panic("expected a whole number"); }
             }
           }
           _ -> { panic("expected a number element"); }
@@ -11022,7 +11022,7 @@ test "parse_expressionable_root parses chained indexing after a call" {
       assert equals(e.op, "[]"), "expected the outer op to be '[]'";
       fit e.left.kind {
         .Expression(call) -> { assert equals(call.op, "()"), "expected the receiver to be a call"; }
-        _ -> { panic("expected an Expression call as the receiver"); }
+        _                 -> { panic("expected an Expression call as the receiver"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -11068,7 +11068,7 @@ test "parse_expressionable_root parses a named compound-literal initializer" {
       assert equals(f0.name, "x"), "expected field 'x'";
       fit f0.value.kind {
         .Number(_) -> {}
-        _ -> { panic("expected a Number value for field 'x'"); }
+        _          -> { panic("expected a Number value for field 'x'"); }
       }
       let f1 = ci.fields.get(1);
       assert equals(f1.name, "y"), "expected field 'y'";
@@ -11128,7 +11128,7 @@ test "parse_expressionable_root parses a prefix unary expression" {
       assert !u.has_indirection, "expected no indirection info for a plain '-'";
       fit u.operand.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected operand 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
     }
     _ -> { panic("expected a Unary node"); }
@@ -11150,7 +11150,7 @@ test "parse_expressionable_root parses pointer indirection with depth" {
       assert u.indirection_depth == 2, "expected indirection depth 2";
       fit u.operand.kind {
         .Identifier(s) -> { assert equals(s, "p"), "expected operand 'p'"; }
-        _ -> { panic("expected Identifier 'p'"); }
+        _              -> { panic("expected Identifier 'p'"); }
       }
     }
     _ -> { panic("expected a Unary node"); }
@@ -11171,7 +11171,7 @@ test "parse_expressionable_root parses a postfix unary expression" {
       assert u.is_left_operanded_unary, "expected a postfix (left-operanded) unary";
       fit u.operand.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected operand 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
     }
     _ -> { panic("expected a Unary node"); }
@@ -11219,7 +11219,7 @@ test "parse_expressionable_root parses postfix '?' and '!' propagation" {
       assert u.is_left_operanded_unary, "expected a postfix (left-operanded) unary";
       fit u.operand.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected operand 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
     }
     _ -> { panic("expected a Unary node"); }
@@ -11254,11 +11254,11 @@ test "parse_expressionable_root parses postfix '?!(err)' and '!?' propagation" {
       assert u.has_error_arg, "expected '?!' to carry its own error-value argument";
       fit u.operand.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected operand 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
       fit u.error_arg.kind {
         .Number(_) -> {}
-        _ -> { panic("expected the error argument to be the parsed number literal"); }
+        _          -> { panic("expected the error argument to be the parsed number literal"); }
       }
     }
     _ -> { panic("expected a Unary node"); }
@@ -11331,7 +11331,7 @@ test "a postfix propagation binds tighter than a prefix operator, for all four s
   let top2 = st2.nodes.get(st2.nodes.len - 1);
   fit top2.kind {
     .Unary(u2) -> { assert equals(u2.op, "?"), "expected the outer node to be the propagation"; }
-    _ -> { panic("expected a Unary node"); }
+    _          -> { panic("expected a Unary node"); }
   }
 }
 
@@ -11360,7 +11360,7 @@ test "postfix '?'/'!' work in full expression position, not just statement-final
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Expression(e) -> { assert equals(e.op, "()"), "expected the outer node to be a call"; }
-    _ -> { panic("expected a call Expression node"); }
+    _              -> { panic("expected a call Expression node"); }
   }
 
   // Chained: field access right after the propagation.
@@ -11442,7 +11442,7 @@ test "'self.half()?' propagates the whole method-call chain, not just 'half()'" 
               assert equals(dot_e.op, "."), "expected the call's own left to be 'self.half'";
               fit dot_e.left.kind {
                 .Identifier(s) -> { assert equals(s, "self"), "expected 'self' as the receiver"; }
-                _ -> { panic("expected 'self' as the '.' left side"); }
+                _              -> { panic("expected 'self' as the '.' left side"); }
               }
               fit dot_e.right.kind {
                 .Identifier(m) -> {
@@ -11484,14 +11484,14 @@ test "parse_expressionable_root parses a unary operand followed by a binary cont
           assert equals(u.op, "-"), "expected the left side to be unary '-'";
           fit u.operand.kind {
             .Identifier(s) -> { assert equals(s, "a"), "expected the unary's operand to be 'a'"; }
-            _ -> { panic("expected Identifier 'a'"); }
+            _              -> { panic("expected Identifier 'a'"); }
           }
         }
         _ -> { panic("expected the left side to be a Unary node"); }
       }
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "b"), "expected right 'b'"; }
-        _ -> { panic("expected Identifier 'b'"); }
+        _              -> { panic("expected Identifier 'b'"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -11527,7 +11527,7 @@ test "parse_expressionable_root parses pointer-indirection assignment without sw
       }
       fit e.right.kind {
         .Number(_) -> {}
-        _ -> { panic("expected the assigned value to be a Number"); }
+        _          -> { panic("expected the assigned value to be a Number"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -11544,11 +11544,11 @@ test "parse_expressionable_root parses a bare enum-variant shorthand" {
       assert equals(e.op, "."), "expected op '.'";
       fit e.left.kind {
         .Blank -> {}
-        _ -> { panic("expected a Blank left side (no explicit enum name)"); }
+        _      -> { panic("expected a Blank left side (no explicit enum name)"); }
       }
       fit e.right.kind {
         .Identifier(s) -> { assert equals(s, "None"), "expected variant name 'None'"; }
-        _ -> { panic("expected Identifier 'None'"); }
+        _              -> { panic("expected Identifier 'None'"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -11571,11 +11571,11 @@ test "parse_expressionable_root parses an enum-variant shorthand with a payload"
           assert equals(dot.op, "."), "expected the callee to be a '.' shorthand expression";
           fit dot.left.kind {
             .Blank -> {}
-            _ -> { panic("expected a Blank left side (no explicit enum name)"); }
+            _      -> { panic("expected a Blank left side (no explicit enum name)"); }
           }
           fit dot.right.kind {
             .Identifier(s) -> { assert equals(s, "Some"), "expected variant name 'Some'"; }
-            _ -> { panic("expected Identifier 'Some'"); }
+            _              -> { panic("expected Identifier 'Some'"); }
           }
         }
         _ -> { panic("expected the callee to be an Expression"); }
@@ -11584,7 +11584,7 @@ test "parse_expressionable_root parses an enum-variant shorthand with a payload"
         .ExpressionParenthesis(inner) -> {
           fit inner.kind {
             .Identifier(s) -> { assert equals(s, "x"), "expected the payload arg to be 'x'"; }
-            _ -> { panic("expected the payload arg to be Identifier 'x'"); }
+            _              -> { panic("expected the payload arg to be Identifier 'x'"); }
           }
         }
         _ -> { panic("expected an ExpressionParenthesis for the payload"); }
@@ -11610,11 +11610,11 @@ test "parse_body parses a sequence of expression statements" {
       let s1 = b.statements.get(1);
       fit s0.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected first statement 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
       fit s1.kind {
         .Identifier(s) -> { assert equals(s, "b"), "expected second statement 'b'"; }
-        _ -> { panic("expected Identifier 'b'"); }
+        _              -> { panic("expected Identifier 'b'"); }
       }
     }
     _ -> { panic("expected a Body node"); }
@@ -11639,7 +11639,7 @@ test "parse_body parses a let declaration" {
             .Number(d) -> {
               fit d {
                 .Num(n) -> { assert n == 1, "expected initializer 1"; }
-                _ -> { panic("expected Num"); }
+                _       -> { panic("expected Num"); }
               }
             }
             _ -> { panic("expected a Number initializer"); }
@@ -11792,7 +11792,7 @@ test "parse_body parses a nested body" {
           let inner_s0 = inner.statements.get(0);
           fit inner_s0.kind {
             .Identifier(s) -> { assert equals(s, "a"), "expected inner statement 'a'"; }
-            _ -> { panic("expected Identifier 'a'"); }
+            _              -> { panic("expected Identifier 'a'"); }
           }
         }
         _ -> { panic("expected the inner statement to be a Body node"); }
@@ -11837,7 +11837,7 @@ test "parse_return parses a bare ret" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .StatementReturn(exp) -> { assert exp == nil, "expected no return value"; }
-    _ -> { panic("expected a StatementReturn node"); }
+    _                     -> { panic("expected a StatementReturn node"); }
   }
 }
 
@@ -11854,7 +11854,7 @@ test "parse_return parses ret with a value" {
       assert exp != nil, "expected a return value";
       fit exp.kind {
         .Expression(e) -> { assert equals(e.op, "+"), "expected op '+'"; }
-        _ -> { panic("expected an Expression return value"); }
+        _              -> { panic("expected an Expression return value"); }
       }
     }
     _ -> { panic("expected a StatementReturn node"); }
@@ -11874,7 +11874,7 @@ test "parse_assert parses a condition with no message" {
       assert !a.has_message, "expected no message";
       fit a.condition.kind {
         .Identifier(s) -> { assert equals(s, "cond"), "expected condition 'cond'"; }
-        _ -> { panic("expected Identifier 'cond'"); }
+        _              -> { panic("expected Identifier 'cond'"); }
       }
     }
     _ -> { panic("expected a StatementAssert node"); }
@@ -11894,11 +11894,11 @@ test "parse_assert parses a condition with a message" {
       assert a.has_message, "expected a message";
       fit a.condition.kind {
         .Identifier(s) -> { assert equals(s, "cond"), "expected condition 'cond'"; }
-        _ -> { panic("expected Identifier 'cond'"); }
+        _              -> { panic("expected Identifier 'cond'"); }
       }
       fit a.message.kind {
         .String(s) -> { assert equals(s, "boom"), "expected message 'boom'"; }
-        _ -> { panic("expected String message 'boom'"); }
+        _          -> { panic("expected String message 'boom'"); }
       }
     }
     _ -> { panic("expected a StatementAssert node"); }
@@ -11921,15 +11921,15 @@ test "parse_body parses a body mixing let, ret, and assert statements" {
       let s2 = b.statements.get(2);
       fit s0.kind {
         .Variable(v) -> { assert equals(v.name, "x"), "expected first statement to declare 'x'"; }
-        _ -> { panic("expected a Variable statement"); }
+        _            -> { panic("expected a Variable statement"); }
       }
       fit s1.kind {
         .StatementAssert(a) -> {}
-        _ -> { panic("expected a StatementAssert statement"); }
+        _                   -> { panic("expected a StatementAssert statement"); }
       }
       fit s2.kind {
         .StatementReturn(exp) -> {}
-        _ -> { panic("expected a StatementReturn statement"); }
+        _                     -> { panic("expected a StatementReturn statement"); }
       }
     }
     _ -> { panic("expected a Body node"); }
@@ -11953,11 +11953,11 @@ test "parse_if_statement parses a simple condition and block body" {
     .StatementIf(ifn) -> {
       fit ifn.condition.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected condition 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
       fit ifn.body.kind {
         .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the body"; }
-        _ -> { panic("expected a Body node"); }
+        _         -> { panic("expected a Body node"); }
       }
     }
     _ -> { panic("expected a StatementIf node"); }
@@ -11981,7 +11981,7 @@ test "parse_if_statement parses a single-statement body without braces" {
     .StatementIf(ifn) -> {
       fit ifn.body.kind {
         .StatementReturn(exp) -> {}
-        _ -> { panic("expected a StatementReturn body (no braces)"); }
+        _                     -> { panic("expected a StatementReturn body (no braces)"); }
       }
     }
     _ -> { panic("expected a StatementIf node"); }
@@ -12036,7 +12036,7 @@ test "parse_if_statement preserves explicit grouping through a following binary 
           assert equals(e.op, "&&"), "expected the outer condition op to be '&&'";
           fit e.right.kind {
             .Identifier(s) -> { assert equals(s, "c"), "expected the outer right to be 'c'"; }
-            _ -> { panic("expected Identifier 'c'"); }
+            _              -> { panic("expected Identifier 'c'"); }
           }
           fit e.left.kind {
             .ExpressionParenthesis(inner) -> {
@@ -12045,11 +12045,11 @@ test "parse_if_statement preserves explicit grouping through a following binary 
                   assert equals(ie.op, "||"), "expected the grouped inner op to be '||'";
                   fit ie.left.kind {
                     .Identifier(s) -> { assert equals(s, "a"), "expected inner left 'a'"; }
-                    _ -> { panic("expected Identifier 'a'"); }
+                    _              -> { panic("expected Identifier 'a'"); }
                   }
                   fit ie.right.kind {
                     .Identifier(s) -> { assert equals(s, "b"), "expected inner right 'b'"; }
-                    _ -> { panic("expected Identifier 'b'"); }
+                    _              -> { panic("expected Identifier 'b'"); }
                   }
                 }
                 _ -> { panic("expected the grouped contents to be an Expression"); }
@@ -12089,7 +12089,7 @@ test "parse_elif_statement parses a condition and block body" {
     .StatementElseIf(ifn) -> {
       fit ifn.condition.kind {
         .Identifier(s) -> { assert equals(s, "a"), "expected condition 'a'"; }
-        _ -> { panic("expected Identifier 'a'"); }
+        _              -> { panic("expected Identifier 'a'"); }
       }
     }
     _ -> { panic("expected a StatementElseIf node"); }
@@ -12119,7 +12119,7 @@ test "parse_else_statement parses a block body" {
     .StatementElse(body) -> {
       fit body.kind {
         .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the else body"; }
-        _ -> { panic("expected a Body node"); }
+        _         -> { panic("expected a Body node"); }
       }
     }
     _ -> { panic("expected a StatementElse node"); }
@@ -12140,18 +12140,18 @@ test "parse_function parses args, an explicit return type, and a body" {
       let a1 = f.args.get(1);
       fit a0.kind {
         .Variable(v) -> { assert equals(v.name, "a"), "expected first arg 'a'"; }
-        _ -> { panic("expected a Variable arg"); }
+        _            -> { panic("expected a Variable arg"); }
       }
       fit a1.kind {
         .Variable(v) -> { assert equals(v.name, "b"), "expected second arg 'b'"; }
-        _ -> { panic("expected a Variable arg"); }
+        _            -> { panic("expected a Variable arg"); }
       }
       assert f.has_rtype, "expected an rtype";
       assert equals(f.rtype.type_str, "num"), "expected rtype 'num'";
       assert f.has_body, "expected a body";
       fit f.body.kind {
         .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the body"; }
-        _ -> { panic("expected a Body node"); }
+        _         -> { panic("expected a Body node"); }
       }
     }
     _ -> { panic("expected a Function node"); }
@@ -12174,7 +12174,7 @@ test "parse_array_brackets parses a bare '[]' and a sized '[5]'" {
     .Bracket(inner) -> {
       fit inner.kind {
         .Number(_) -> {}
-        _ -> { panic("expected a Number size expression"); }
+        _          -> { panic("expected a Number size expression"); }
       }
     }
     _ -> { panic("expected a Bracket node"); }
@@ -12266,7 +12266,7 @@ test "parse_impl parses an array-typed method return type" {
       let m0 = i.methods.get(0);
       fit m0.kind {
         .Function(f) -> { assert f.rtype.is_array, "expected the return type to be an array"; }
-        _ -> { panic("expected a Function node"); }
+        _            -> { panic("expected a Function node"); }
       }
     }
     _ -> { panic("expected an Impl node"); }
@@ -12301,7 +12301,7 @@ test "parse_function defaults to a void return type with no args" {
       assert equals(f.rtype.type_str, "void"), "expected the default rtype 'void'";
       fit f.rtype.kind {
         .Void -> {}
-        _ -> { panic("expected .Void"); }
+        _     -> { panic("expected .Void"); }
       }
     }
     _ -> { panic("expected a Function node"); }
@@ -12635,11 +12635,11 @@ test "parse_top_level_declaration dispatches 'als' and 'pub als'" {
   assert st.nodes.len == 2, "expected 2 top-level nodes";
   fit st.nodes.get(0).kind {
     .TypeAlias(a) -> { assert !st.nodes.get(0).flags.is_public, "expected 'A' not public"; }
-    _ -> { panic("expected a TypeAlias node"); }
+    _             -> { panic("expected a TypeAlias node"); }
   }
   fit st.nodes.get(1).kind {
     .TypeAlias(a) -> { assert st.nodes.get(1).flags.is_public, "expected 'B' public"; }
-    _ -> { panic("expected a TypeAlias node"); }
+    _             -> { panic("expected a TypeAlias node"); }
   }
 }
 
@@ -12655,7 +12655,7 @@ test "parse_function parses variadic arguments and registers a 'vargs' scope ent
       let a0 = f.args.get(0);
       fit a0.kind {
         .Variable(v) -> { assert equals(v.name, "fmt"), "expected the named arg 'fmt'"; }
-        _ -> { panic("expected a Variable arg"); }
+        _            -> { panic("expected a Variable arg"); }
       }
     }
     _ -> { panic("expected a Function node"); }
@@ -12685,11 +12685,11 @@ test "parse parses multiple top-level function declarations" {
   assert st.nodes.len == 2, "expected 2 top-level nodes";
   fit st.nodes.get(0).kind {
     .Function(f) -> { assert equals(f.name, "add"), "expected the first function to be 'add'"; }
-    _ -> { panic("expected a Function node"); }
+    _            -> { panic("expected a Function node"); }
   }
   fit st.nodes.get(1).kind {
     .Function(f) -> { assert equals(f.name, "main"), "expected the second function to be 'main'"; }
-    _ -> { panic("expected a Function node"); }
+    _            -> { panic("expected a Function node"); }
   }
 }
 
@@ -12793,7 +12793,7 @@ test "parse_import parses leading '..' parent-traversal segments" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Import(impn) -> { assert equals(impn.path, "..lexer.token"), "expected path '..lexer.token'"; }
-    _ -> { panic("expected an Import node"); }
+    _             -> { panic("expected an Import node"); }
   }
 }
 
@@ -12812,7 +12812,7 @@ test "parse parses an import at the top level" {
   assert st.nodes.len == 2, "expected 2 top-level nodes";
   fit st.nodes.get(0).kind {
     .Import(impn) -> { assert equals(impn.path, "std.vec"), "expected path 'std.vec'"; }
-    _ -> { panic("expected an Import node"); }
+    _             -> { panic("expected an Import node"); }
   }
 }
 
@@ -12835,7 +12835,7 @@ test "parse_for_statement parses an infinite loop with no condition" {
           assert !fc.has_condition, "expected no condition for an infinite loop";
           fit fc.body.kind {
             .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the body"; }
-            _ -> { panic("expected a Body node"); }
+            _         -> { panic("expected a Body node"); }
           }
         }
         _ -> { panic("expected .Cond"); }
@@ -12865,7 +12865,7 @@ test "parse_for_statement parses a condition loop" {
           assert fc.has_condition, "expected a condition";
           fit fc.condition.kind {
             .Expression(e) -> { assert equals(e.op, "<"), "expected condition op '<'"; }
-            _ -> { panic("expected an Expression condition"); }
+            _              -> { panic("expected an Expression condition"); }
           }
         }
         _ -> { panic("expected .Cond"); }
@@ -12911,7 +12911,7 @@ test "parse_for_statement parses a range loop" {
           }
           fit fi.body.kind {
             .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the body"; }
-            _ -> { panic("expected a Body node"); }
+            _         -> { panic("expected a Body node"); }
           }
         }
         _ -> { panic("expected .Iter"); }
@@ -12941,7 +12941,7 @@ test "parse_for_statement parses an iterator loop with no index" {
           assert equals(fi.item_name, "item"), "expected item name 'item'";
           fit fi.iterable.kind {
             .Identifier(s) -> { assert equals(s, "arr"), "expected iterable 'arr'"; }
-            _ -> { panic("expected Identifier 'arr'"); }
+            _              -> { panic("expected Identifier 'arr'"); }
           }
         }
         _ -> { panic("expected .Iter"); }
@@ -13001,7 +13001,7 @@ test "parse_for_statement parses a destructuring iterator loop" {
           assert equals(fi.item_destructure_names.get(1), "v"), "expected the second name 'v'";
           fit fi.iterable.kind {
             .Identifier(s) -> { assert equals(s, "pairs"), "expected iterable 'pairs'"; }
-            _ -> { panic("expected Identifier 'pairs'"); }
+            _              -> { panic("expected Identifier 'pairs'"); }
           }
         }
         _ -> { panic("expected .Iter"); }
@@ -13088,7 +13088,7 @@ test "parse_statement dispatches 'for' to parse_for_statement" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .StatementFor(fk) -> {}
-    _ -> { panic("expected a StatementFor node"); }
+    _                 -> { panic("expected a StatementFor node"); }
   }
 }
 
@@ -13099,7 +13099,7 @@ test "parse_break_statement parses 'break;'" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .StatementBreak -> {}
-    _ -> { panic("expected a StatementBreak node"); }
+    _               -> { panic("expected a StatementBreak node"); }
   }
 }
 
@@ -13110,7 +13110,7 @@ test "parse_continue_statement parses 'continue;'" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .StatementContinue -> {}
-    _ -> { panic("expected a StatementContinue node"); }
+    _                  -> { panic("expected a StatementContinue node"); }
   }
 }
 
@@ -13130,7 +13130,7 @@ test "parse_defer_statement parses a deferred expression" {
     .StatementDefer(body) -> {
       fit body.kind {
         .Expression(e) -> { assert equals(e.op, "()"), "expected a call expression"; }
-        _ -> { panic("expected an Expression node"); }
+        _              -> { panic("expected an Expression node"); }
       }
     }
     _ -> { panic("expected a StatementDefer node"); }
@@ -13153,7 +13153,7 @@ test "parse_defer_statement parses a deferred block" {
     .StatementDefer(body) -> {
       fit body.kind {
         .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the deferred body"; }
-        _ -> { panic("expected a Body node"); }
+        _         -> { panic("expected a Body node"); }
       }
     }
     _ -> { panic("expected a StatementDefer node"); }
@@ -13175,11 +13175,11 @@ test "parse_statement dispatches 'defer'/'break'/'continue'" {
   assert p.parse_statement().is_none(), "expected parse_statement to dispatch 'continue'";
   fit st.nodes.get(0).kind {
     .StatementBreak -> {}
-    _ -> { panic("expected a StatementBreak node"); }
+    _               -> { panic("expected a StatementBreak node"); }
   }
   fit st.nodes.get(1).kind {
     .StatementContinue -> {}
-    _ -> { panic("expected a StatementContinue node"); }
+    _                  -> { panic("expected a StatementContinue node"); }
   }
 }
 
@@ -13190,7 +13190,7 @@ test "parse_expressionable_root parses 'nil' as a primary operand" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Nil -> {}
-    _ -> { panic("expected a Nil node"); }
+    _    -> { panic("expected a Nil node"); }
   }
 }
 
@@ -13207,7 +13207,7 @@ test "parse_expressionable_root composes 'nil' with a following binary operator"
       assert equals(e.op, "!="), "expected op '!='";
       fit e.right.kind {
         .Nil -> {}
-        _ -> { panic("expected the RHS to be a Nil node"); }
+        _    -> { panic("expected the RHS to be a Nil node"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -13223,7 +13223,7 @@ test "parse_panic_expr parses a panic expression" {
     .Panic(msg) -> {
       fit msg.kind {
         .String(s) -> { assert equals(s, "boom"), "expected message 'boom'"; }
-        _ -> { panic("expected a String message"); }
+        _          -> { panic("expected a String message"); }
       }
     }
     _ -> { panic("expected a Panic node"); }
@@ -13237,7 +13237,7 @@ test "parse_statement dispatches a standalone 'panic(...)' statement" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Panic(_) -> {}
-    _ -> { panic("expected a Panic node"); }
+    _         -> { panic("expected a Panic node"); }
   }
 }
 
@@ -13296,7 +13296,7 @@ test "parse_fork_statement parses a fire-and-forget spawn" {
     .StatementFork(expr) -> {
       fit expr.kind {
         .Expression(e) -> { assert equals(e.op, "()"), "expected the forked expr to be a call"; }
-        _ -> { panic("expected an Expression call"); }
+        _              -> { panic("expected an Expression call"); }
       }
     }
     _ -> { panic("expected a StatementFork node"); }
@@ -13338,11 +13338,11 @@ test "parse_normal_expression desugars a channel receive to '.recv()'" {
           assert equals(dot.op, "."), "expected the callee to be a '.' member-access expression";
           fit dot.left.kind {
             .Identifier(s) -> { assert equals(s, "ch"), "expected receiver 'ch'"; }
-            _ -> { panic("expected Identifier 'ch'"); }
+            _              -> { panic("expected Identifier 'ch'"); }
           }
           fit dot.right.kind {
             .Identifier(s) -> { assert equals(s, "recv"), "expected method 'recv'"; }
-            _ -> { panic("expected Identifier 'recv'"); }
+            _              -> { panic("expected Identifier 'recv'"); }
           }
         }
         _ -> { panic("expected the callee to be an Expression"); }
@@ -13367,7 +13367,7 @@ test "parse_normal_expression splits a chained tuple positional access into two 
         .Number(data) -> {
           fit data {
             .Num(n) -> { assert n == 1, "expected the outer access's own index to be 1"; }
-            _ -> { panic("expected a plain integer index on the outer access, not a Dec"); }
+            _       -> { panic("expected a plain integer index on the outer access, not a Dec"); }
           }
         }
         _ -> { panic("expected a Number node on the outer access's own right side"); }
@@ -13377,7 +13377,7 @@ test "parse_normal_expression splits a chained tuple positional access into two 
           assert equals(inner.op, "."), "expected the inner node to also be a '.' access";
           fit inner.left.kind {
             .Identifier(s) -> { assert equals(s, "t"), "expected the innermost receiver 't'"; }
-            _ -> { panic("expected Identifier 't'"); }
+            _              -> { panic("expected Identifier 't'"); }
           }
           fit inner.right.kind {
             .Number(data2) -> {
@@ -13459,14 +13459,14 @@ test "parse_normal_expression desugars a channel send to '.send(v)'" {
           assert equals(dot.op, "."), "expected the callee to be a '.' member-access expression";
           fit dot.right.kind {
             .Identifier(s) -> { assert equals(s, "send"), "expected method 'send'"; }
-            _ -> { panic("expected Identifier 'send'"); }
+            _              -> { panic("expected Identifier 'send'"); }
           }
         }
         _ -> { panic("expected the callee to be an Expression"); }
       }
       fit call.right.kind {
         .Identifier(s) -> { assert equals(s, "v"), "expected the send value 'v'"; }
-        _ -> { panic("expected Identifier 'v' as the call argument"); }
+        _              -> { panic("expected Identifier 'v' as the call argument"); }
       }
     }
     _ -> { panic("expected an Expression node"); }
@@ -13556,7 +13556,7 @@ test "parse_statement dispatches 'allow' and 'expect'" {
   assert p.parse_statement().is_none(), "expected the second 'allow' to dispatch";
   fit st.nodes.get(0).kind {
     .StatementWarningControl(wc) -> { assert wc.id == .UnusedImport, "expected id UnusedImport"; }
-    _ -> { panic("expected a StatementWarningControl node"); }
+    _                            -> { panic("expected a StatementWarningControl node"); }
   }
 }
 
@@ -13570,7 +13570,7 @@ test "parse_test_declaration parses a named test body" {
       assert equals(td.name, "adds two numbers"), "expected test name 'adds two numbers'";
       fit td.body.kind {
         .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the test body"; }
-        _ -> { panic("expected a Body node"); }
+        _         -> { panic("expected a Body node"); }
       }
     }
     _ -> { panic("expected a Test node"); }
@@ -13606,7 +13606,7 @@ test "a plain 'test' block defaults is_sequential to false" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Test(td) -> { assert !td.is_sequential, "expected is_sequential to default to false"; }
-    _ -> { panic("expected a Test node"); }
+    _         -> { panic("expected a Test node"); }
   }
 }
 
@@ -13625,7 +13625,7 @@ test "parse_top_level_declaration dispatches 'test'" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Test(td) -> { assert equals(td.name, "noop"), "expected test name 'noop'"; }
-    _ -> { panic("expected a Test node"); }
+    _         -> { panic("expected a Test node"); }
   }
 }
 
@@ -13653,7 +13653,7 @@ test "parse_fuzz_declaration parses a named fuzz body with its two fixed-type pa
       }
       fit fd.body.kind {
         .Body(bn) -> { assert bn.statements.len == 1, "expected 1 statement in the fuzz body"; }
-        _ -> { panic("expected a Body node"); }
+        _         -> { panic("expected a Body node"); }
       }
     }
     _ -> { panic("expected a Fuzz node"); }
@@ -13683,7 +13683,7 @@ test "parse_top_level_declaration dispatches 'fuzz'" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Fuzz(fd) -> { assert equals(fd.name, "noop"), "expected fuzz name 'noop'"; }
-    _ -> { panic("expected a Fuzz node"); }
+    _         -> { panic("expected a Fuzz node"); }
   }
 }
 
@@ -13820,11 +13820,11 @@ test "parse_top_level_declaration dispatches 'compound' and 'enum'" {
   assert p.parse_top_level_declaration().is_none(), "expected 'enum' to dispatch";
   fit st.nodes.get(0).kind {
     .Compound(c) -> { assert equals(c.name, "Point"), "expected compound name 'Point'"; }
-    _ -> { panic("expected a Compound node"); }
+    _            -> { panic("expected a Compound node"); }
   }
   fit st.nodes.get(1).kind {
     .Enum(e) -> { assert equals(e.name, "Color"), "expected enum name 'Color'"; }
-    _ -> { panic("expected an Enum node"); }
+    _        -> { panic("expected an Enum node"); }
   }
 }
 
@@ -13865,7 +13865,7 @@ test "parse_shape parses a method argument and defaults an omitted return type t
       assert equals(a0.dtype.type_str, "str"), "expected arg type 'str'";
       fit m0.rtype.kind {
         .Void -> {}
-        _ -> { panic("expected an omitted return type to default to void"); }
+        _     -> { panic("expected an omitted return type to default to void"); }
       }
     }
     _ -> { panic("expected a Shape node"); }
@@ -13903,7 +13903,7 @@ test "parse_top_level_declaration dispatches 'shape'" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Shape(q) -> { assert equals(q.name, "Sized"), "expected shape name 'Sized'"; }
-    _ -> { panic("expected a Shape node"); }
+    _         -> { panic("expected a Shape node"); }
   }
 }
 
@@ -14022,7 +14022,7 @@ test "parse_impl parses a bodyless method declaration" {
           assert !f.has_body, "expected no body";
           fit f.rtype.kind {
             .Void -> {}
-            _ -> { panic("expected an omitted return type to default to void"); }
+            _     -> { panic("expected an omitted return type to default to void"); }
           }
         }
         _ -> { panic("expected a Function node"); }
@@ -14051,7 +14051,7 @@ test "parse_impl parses pub/async method modifiers and a method's own generic ty
           let a1 = f.args.get(1);
           fit a1.kind {
             .Variable(v) -> { assert equals(v.name, "x"), "expected explicit arg 'x'"; }
-            _ -> { panic("expected a Variable arg"); }
+            _            -> { panic("expected a Variable arg"); }
           }
         }
         _ -> { panic("expected a Function node"); }
@@ -14076,7 +14076,7 @@ test "parse_top_level_declaration dispatches 'impl'" {
   let top = st.nodes.get(st.nodes.len - 1);
   fit top.kind {
     .Impl(i) -> { assert equals(i.type_name, "Point"), "expected type name 'Point'"; }
-    _ -> { panic("expected an Impl node"); }
+    _        -> { panic("expected an Impl node"); }
   }
 }
 
@@ -14096,13 +14096,13 @@ test "parse_fit_statement parses literal patterns with a default branch" {
       assert f.has_default_branch, "expected a default branch";
       fit f.exp.kind {
         .Identifier(s) -> { assert equals(s, "x"), "expected fit condition 'x'"; }
-        _ -> { panic("expected Identifier 'x' as the fit condition"); }
+        _              -> { panic("expected Identifier 'x' as the fit condition"); }
       }
       let first = f.branches.get(0);
       assert first.has_condition, "expected the first branch to have a condition";
       fit first.condition.kind {
         .Number(_) -> {}
-        _ -> { panic("expected a Number condition for the first branch"); }
+        _          -> { panic("expected a Number condition for the first branch"); }
       }
       let last = f.branches.get(1);
       assert !last.has_condition, "expected the default branch to have no condition";
@@ -14132,11 +14132,11 @@ test "parse_fit_statement parses bare enum-variant shorthand patterns" {
           assert equals(e.op, "."), "expected op '.'";
           fit e.left.kind {
             .Blank -> {}
-            _ -> { panic("expected a Blank left side (no explicit enum name)"); }
+            _      -> { panic("expected a Blank left side (no explicit enum name)"); }
           }
           fit e.right.kind {
             .Identifier(s) -> { assert equals(s, "A"), "expected variant name 'A'"; }
-            _ -> { panic("expected Identifier 'A'"); }
+            _              -> { panic("expected Identifier 'A'"); }
           }
         }
         _ -> { panic("expected an Expression node for the '.' shorthand pattern"); }
@@ -14167,11 +14167,11 @@ test "parse_fit_statement parses a shorthand destructuring pattern, binding name
           assert equals(e.op, "."), "expected op '.'";
           fit e.left.kind {
             .Blank -> {}
-            _ -> { panic("expected a Blank left side (shorthand -- no explicit enum name)"); }
+            _      -> { panic("expected a Blank left side (shorthand -- no explicit enum name)"); }
           }
           fit e.right.kind {
             .Identifier(s) -> { assert equals(s, "Circle"), "expected variant name 'Circle'"; }
-            _ -> { panic("expected Identifier 'Circle'"); }
+            _              -> { panic("expected Identifier 'Circle'"); }
           }
         }
         _ -> { panic("expected an Expression node for the destructuring pattern"); }
@@ -14209,7 +14209,7 @@ test "parse_fit_statement parses a qualified destructuring pattern with multiple
           }
           fit e.right.kind {
             .Identifier(s) -> { assert equals(s, "Rect"), "expected variant name 'Rect'"; }
-            _ -> { panic("expected Identifier 'Rect'"); }
+            _              -> { panic("expected Identifier 'Rect'"); }
           }
         }
         _ -> { panic("expected an Expression node for the destructuring pattern"); }
@@ -14386,9 +14386,9 @@ test "parse_statement dispatches 'fit' to parse_fit_statement" {
 fun _scope_entity_name(Node* node) str {
   fit node.kind {
     .Identifier(s) -> { ret s; }
-    .Function(f) -> { ret f.name; }
-    .Variable(v) -> { ret v.name; }
-    _ -> { ret ""; }
+    .Function(f)   -> { ret f.name; }
+    .Variable(v)   -> { ret v.name; }
+    _              -> { ret ""; }
   }
 }
 
@@ -14403,7 +14403,7 @@ fun _is_dot_run_operator(Token t) flag {
   str s = "";
   fit t.data {
     .Sval(sv) -> { s = sv; }
-    _ -> { ret false; }
+    _         -> { ret false; }
   }
   ret equals(s, ".") || equals(s, "..") || equals(s, "...");
 }
@@ -14505,7 +14505,7 @@ fun _is_c_macro_ident(str name) flag {
 fun _is_expression_kind(Node* n) flag {
   fit n.kind {
     .Expression(e) -> { ret true; }
-    _ -> { ret false; }
+    _              -> { ret false; }
   }
 }
 
@@ -14513,7 +14513,7 @@ fun _is_expression_kind(Node* n) flag {
 fun _sval_text(Token t) str {
   fit t.data {
     .Sval(s) -> { ret s; }
-    _ -> { ret ""; }
+    _        -> { ret ""; }
   }
   ret "";
 }

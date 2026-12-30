@@ -11,7 +11,7 @@ use std.option;
 // widths are accepted syntactically): its signedness and bit width.
 pub compound DynamicIntType {
   flag is_signed;
-  num bits;
+  num  bits;
 }
 
 // Parses `s` as a `iN`/`uN` sized-integer type name (e.g. `i32`, `u8`), or
@@ -69,13 +69,13 @@ pub fun keyword_starts_type(str s) flag {
 // user-defined/identifier-based type name).
 pub fun get_datatype_type(str s) DataTypeType {
   fit s {
-    "void" -> { ret .Void; }
-    "raw" -> { ret .Raw; }
-    "chr" -> { ret .Chr; }
-    "str" -> { ret .Str; }
+    "void"              -> { ret .Void; }
+    "raw"               -> { ret .Raw; }
+    "chr"               -> { ret .Chr; }
+    "str"               -> { ret .Str; }
     "dec", "f32", "f64" -> { ret .Dec; }
-    "num" -> { ret .Num; }
-    "flag" -> { ret .Bin; }
+    "num"               -> { ret .Num; }
+    "flag"              -> { ret .Bin; }
     _ -> {
       if is_dynamic_int_datatype(s) {
         ret .Num;
@@ -105,12 +105,12 @@ pub fun render_datatype_bound(DataType* dt) str {
   } else {
     fit dt.kind {
       .Void -> { base = "void"; }
-      .Raw -> { base = "raw"; }
-      .Chr -> { base = "chr"; }
-      .Str -> { base = "str"; }
-      .Dec -> { base = "dec"; }
-      .Num -> { base = "num"; }
-      .Bin -> { base = "flag"; }
+      .Raw  -> { base = "raw"; }
+      .Chr  -> { base = "chr"; }
+      .Str  -> { base = "str"; }
+      .Dec  -> { base = "dec"; }
+      .Num  -> { base = "num"; }
+      .Bin  -> { base = "flag"; }
       .Unknown -> {
         if !equals(dt.type_str, "") {
           base = dt.type_str;

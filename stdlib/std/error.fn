@@ -25,13 +25,13 @@ pub compound Error {
   // Error category.
   ErrorKind kind;
   // Numeric error code.
-  num code;
+  num       code;
   // Human-readable message.
-  str message;
+  str       message;
   // Optional context string.
-  str context;
+  str       context;
   // Optional cause detail.
-  str cause;
+  str       cause;
 }
 
 impl Error {

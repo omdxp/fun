@@ -228,7 +228,7 @@ pub fun signature_help(AnalysisCache* cache, Document doc, num line, num charact
   if found.is_some() {
     fit found.unwrap().kind {
       .Function -> { is_function = true; }
-      _ -> {}
+      _         -> {}
     }
   }
   if !is_function || c.indexed {
@@ -280,13 +280,13 @@ fun _fn_value_label(str name, str type_text, flag indexed) str {
 // bare qualified enum-variant construction), and which positional
 // argument (0-based) the cursor currently sits on.
 compound CallSite {
-  str callee;
+  str   callee;
   Token callee_token;
   // Called through one of its elements (`handlers[v](`).
-  flag indexed;
-  flag has_receiver;
-  str receiver_name;
-  num active_param;
+  flag  indexed;
+  flag  has_receiver;
+  str   receiver_name;
+  num   active_param;
 }
 
 // Walks backward from `line`/`character` to the nearest unmatched
@@ -338,7 +338,7 @@ fun _enclosing_call(Vec<Token>* tokens, num line, num character) Option<CallSite
   }
   fit ct.type {
     .Identifier -> {}
-    _ -> { ret .None; }
+    _           -> { ret .None; }
   }
   num callee_index = index_of_token(tokens, ct);
   let dot = token_before(tokens, callee_index);

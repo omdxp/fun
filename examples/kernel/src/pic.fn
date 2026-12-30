@@ -4,9 +4,9 @@
 use port;
 
 const u16 PIC1_COMMAND = 0x20;
-const u16 PIC1_DATA = 0x21;
+const u16 PIC1_DATA    = 0x21;
 const u16 PIC2_COMMAND = 0xA0;
-const u16 PIC2_DATA = 0xA1;
+const u16 PIC2_DATA    = 0xA1;
 
 pub const num IRQ_BASE = 32;
 

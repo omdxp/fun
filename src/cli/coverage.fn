@@ -16,7 +16,7 @@ use std.path;
 
 // The hit count of every counted line in one file.
 pub compound CoverFile {
-  str path;
+  str           path;
   // Line number to how many times it ran. A line that is counted but never
   // ran is present with 0.
   Map<num, num> counts;
@@ -24,7 +24,7 @@ pub compound CoverFile {
 
 pub compound CoverReport {
   Vec<CoverFile> files;
-  Map<str, num> index;
+  Map<str, num>  index;
 }
 
 pub fun cover_report_new() CoverReport {
