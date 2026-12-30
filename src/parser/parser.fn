@@ -7997,7 +7997,7 @@ impl Parser {
   }
 
   // Parses `use path;` or `use path as alias;`, including parent-
-  // traversal path segments (`use ..defs.user;`, `use ...deep.thing;`).
+  // traversal path segments (`use ..defs.user;`, `use ....deep.thing;`).
   // Each pair of leading dots means "go up one directory"; `leading_dots`
   // sums the length of every leading all-dot operator token, so this
   // works whether the lexer handed back `..` as one token or `.` `.` as
@@ -8025,7 +8025,7 @@ impl Parser {
       }
     }
     if leading_dots % 2 != 0 {
-      self.state.err("invalid import path: expected '.' after '.'");
+      self.state.err("each folder up in an import is two dots: '..name' for one, '....name' for two");
       ret .Some(.InvalidIdentifier);
     }
 

@@ -1998,7 +1998,10 @@ fun read_cr0() u64 {
 
 - **Standard library**: `use std.c.io;` maps to C standard headers;
   `use std.string;` imports Fun-native stdlib modules.
-- **Relative imports**: `use ..foo.bar;` for user modules.
+- **Relative imports**: `use foo.bar;` is `foo/bar.fn` beside the
+  importing file, and each `..` in front goes up a folder: `use
+  ..foo.bar;` is `../foo/bar.fn`, `use ....foo.bar;` is
+  `../../foo/bar.fn`.
 - **Import alias**: `use mod1 as one;`, then call symbols as
   `one.some_fn()`.
 - **Duplicate export collisions**: import modules that export the same

@@ -993,7 +993,6 @@ fun _preload_one_file(PreloadShared* shared, str path, str source) Option<str> {
 
   ParseState state = parse_state_new(path, src);
   state.tokens = tok_result.unwrap();
-  state.emit_stderr = false;
   Parser p = parser_new(&state);
   // `state.nodes` (the handful of Import nodes parsed below) and
   // `state`'s own scratch (scope chain, symbol tables, forward-type
