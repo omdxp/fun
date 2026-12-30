@@ -8,6 +8,7 @@ use std.string;
 use std.result;
 use std.vec;
 use std.fs;
+use std.range;
 
 fun header() str {
   ret `#ifndef DEMO_H_
@@ -108,21 +109,38 @@ fun header() str {
   `#endif /* DEMO_H_ */`;
 }
 
+// `code` with the spaces that line its columns up taken out, so what is
+// bound can be looked for without its layout.
+fun without_columns(str code) str {
+  StringBuilder b = string_builder_init(len(code));
+  flag indent = true;
+  chr last = '\n';
+  for i : 0..len(code) {
+    chr c = code[i];
+    if c != ' ' || indent || last != ' ' {
+      b.append_char(c);
+    }
+    indent = c == '\n' || (indent && c == ' ');
+    last = c;
+  }
+  ret b.build();
+}
+
 fun generate(str src, str prefix) str {
   Vec<str> defines;
   defines.init(0);
   BindgenOptions opts = BindgenOptions{
-    name = "Demo",
-    prefix = prefix,
-    defines = defines,
-    header_name = "demo.h",
+    name          = "Demo",
+    prefix        = prefix,
+    defines       = defines,
+    header_name   = "demo.h",
     allow_missing = false
   };
   let out = bindgen_source(src, &opts);
   if out.is_err() {
     ret format("ERROR {str}", out.unwrap_err());
   }
-  ret out.unwrap();
+  ret without_columns(out.unwrap());
 }
 
 test "constants become typed Fun constants" {
@@ -228,10 +246,10 @@ test "-allow-missing leaves a function the library lacks nil instead of failing 
   Vec<str> defines;
   defines.init(0);
   BindgenOptions opts = BindgenOptions{
-    name = "Demo",
-    prefix = "DEMO_",
-    defines = defines,
-    header_name = "demo.h",
+    name          = "Demo",
+    prefix        = "DEMO_",
+    defines       = defines,
+    header_name   = "demo.h",
     allow_missing = true
   };
   let out = bindgen_source(header(), &opts);
@@ -247,15 +265,15 @@ test "a define picks the branch it names" {
   defines.init(1);
   defines.push("DEMO_DOUBLE");
   BindgenOptions opts = BindgenOptions{
-    name = "Demo",
-    prefix = "",
-    defines = defines,
-    header_name = "demo.h",
+    name          = "Demo",
+    prefix        = "",
+    defines       = defines,
+    header_name   = "demo.h",
     allow_missing = false
   };
   let out = bindgen_source(header(), &opts);
   assert out.is_ok(), "expected the header bound";
-  assert contains(out.unwrap(), "fun(f64) void DEMO_OnlyDouble;"), "expected the branch's function, prefix kept";
+  assert contains(without_columns(out.unwrap()), "fun(f64) void DEMO_OnlyDouble;"), "expected the branch's function, prefix kept";
 }
 
 test "variadic functions are reported as left out" {

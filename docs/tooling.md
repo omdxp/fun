@@ -380,6 +380,23 @@ that flag) for the full list.
 - `fun -fmt-diag -no-exec` formats and collects diagnostics in a single
   pass, avoiding two sequential compiler invocations.
 - Asm block contents are preserved as raw text.
+- What neighbouring lines have in common is lined up: the names of fields,
+  and of parameters on lines of their own, the `=` of constants, enum
+  values and a literal's fields, the `->` of one-line `fit` arms, and
+  comments after code:
+
+  ```fun
+  pub compound Account {
+    str           name; // as shown
+    // Paid in, by month.
+    Map<str, num> deposits;
+    flag          open; // false once closed
+  }
+  ```
+
+  A blank line or a change of indent starts new columns. A type or a name
+  wider than 32 columns stands on its own instead of pushing the others
+  out, and code is never moved past 100 columns.
 
 ## Linting
 
