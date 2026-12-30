@@ -515,6 +515,18 @@ impl Lexer {
     }
   }
 
+  // The error for a string opened at `start` and not closed on its line,
+  // reported there rather than where reading it stopped.
+  _open_string(Pos start) Result<Token, Error> {
+    self.line = start.line;
+    self.col = start.start_col;
+    ret err_kind(
+      .Parse,
+      "this string isn't closed on its own line: write a line break in it as \\n, or use a multi-line raw string",
+      token_zero()
+    );
+  }
+
   // Reads a `"..."` string literal. Escapes are passed through verbatim
   // into the buffer (kept as a literal `\` + the escape char); codegen
   // emits the text straight into a C string literal, which interprets `\n`
@@ -526,7 +538,7 @@ impl Lexer {
     let b = string_builder_init(16);
     for {
       if self.pos >= self.len {
-        ret err_kind(.Parse, "unexpected end of file while reading string", token_zero());
+        ret self._open_string(start);
       }
       let c = self._advance();
       if c == '"' {
@@ -534,11 +546,14 @@ impl Lexer {
       }
       if c == '\\' {
         if self.pos >= self.len {
-          ret err_kind(.Parse, "unexpected end of file while reading string", token_zero());
+          ret self._open_string(start);
         }
         b.append_char(c);
         b.append_char(self._advance());
         continue;
+      }
+      if c == '\n' {
+        ret self._open_string(start);
       }
       b.append_char(c);
     }
@@ -1032,7 +1047,7 @@ impl Lexer {
     if c == '"' {
       let r = self._read_string();
       if r.is_err() {
-        ret err_kind(.Parse, "invalid string literal", .None);
+        ret .Err(r.unwrap_err());
       }
       ret .Ok(.Some(r.unwrap()));
     }
@@ -1040,7 +1055,7 @@ impl Lexer {
     if c == '`' {
       let r = self._read_raw_string();
       if r.is_err() {
-        ret err_kind(.Parse, "invalid raw string literal", .None);
+        ret .Err(r.unwrap_err());
       }
       ret .Ok(.Some(r.unwrap()));
     }
@@ -1277,6 +1292,14 @@ test "lexes a raw string with an embedded double-quote needing no escaping" {
     }
     _ -> { panic("expected Sval"); }
   }
+}
+
+test "a string left open at the end of its line is an error where it starts" {
+  let r = tokenize("x\n = \"one\ntwo\"", "t.fn");
+  assert r.is_err(), "expected the open string to be refused";
+  str message = r.unwrap_err().message;
+  assert contains(message, "isn't closed"), message;
+  assert ends_with(message, "Location: t.fn:2:4"), message;
 }
 
 test "lexes a multi-line raw string block, implicitly closed" {
