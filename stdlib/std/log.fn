@@ -4,13 +4,15 @@
 // as one JSON object per line, and routes output to any `std.io.Sink`
 // (stdout, stderr, a file, or a rotating file). Records may carry typed
 // key/value fields, either via direct calls (`l.info(...)`) or a chainable
-// builder (`l.info_r(...).str_field(...).emit()`).
+// builder (`l.info_r(...).str_field(...).emit()`). Text records are colored
+// where they are shown on a terminal that takes colors (see `std.term`).
 
 use std.io;
 use std.string;
 use std.vec;
 use std.time;
 use std.fs;
+use std.term;
 use std.c.mem;
 
 // Log severity levels with explicit ordered values, so filtering is a stable
@@ -36,6 +38,16 @@ pub enum LogFormat {
   Text,
   // One JSON object per line: `{"level":..,"ts":..,"msg":..,<fields>}`.
   Json
+}
+
+// Whether text records are colored.
+pub enum LogColor {
+  // Where they are shown on a terminal that takes colors.
+  Auto,
+  // Wherever they go.
+  Always,
+  // Nowhere.
+  Never
 }
 
 // A typed structured-field value. A data-carrying enum is the reflection-free way
@@ -108,6 +120,8 @@ pub compound Logger {
   str name;
   // When true, Warn/Error/Fatal go to stderr even if `sink` is stdout.
   flag route_err;
+  // Whether text records are colored.
+  LogColor color;
 }
 
 // Creates a Text logger writing to stdout with timestamps on, filtering below `level`.
@@ -117,7 +131,8 @@ pub fun logger_init(
   Sink sink = .Stdout,
   flag with_timestamp = true,
   str name = "",
-  flag route_err = false
+  flag route_err = false,
+  LogColor color = .Auto
 ) Logger {
   Logger l;
   l.level = level;
@@ -126,6 +141,7 @@ pub fun logger_init(
   l.with_timestamp = with_timestamp;
   l.name = name;
   l.route_err = route_err;
+  l.color = color;
   ret l;
 }
 
@@ -147,6 +163,28 @@ pub fun level_name(LogLevel level) str {
     .Fatal -> { ret "FATAL"; }
   }
   ret "INFO";
+}
+
+// How a record's level is shown, by how much it matters.
+fun level_style(LogLevel level) Style {
+  fit level {
+    .Trace -> { ret style(.Gray); }
+    .Debug -> { ret style(.BrightBlue); }
+    .Info -> { ret style(.Green); }
+    .Warn -> { ret style(.Yellow).bold(); }
+    .Error -> { ret style(.Red).bold(); }
+    .Fatal -> { ret style(.BrightWhite).on(.Red).bold(); }
+  }
+  ret style();
+}
+
+// Append `text` to `b`, in `s` when `colored`.
+fun styled_into(StringBuilder* b, str text, Style s, flag colored) {
+  if colored {
+    s.wrap_into(b, text);
+  } else {
+    b.append(text);
+  }
 }
 
 // Append a JSON-escaped string (contents only, no surrounding quotes) to `b`.
@@ -260,6 +298,8 @@ pub compound LogRecord {
   // Copied from the logger: whether an `Error`/`Fatal` record also
   // goes to stderr, even when `sink` points elsewhere.
   flag route_err;
+  // Copied from the logger: whether a text record is colored.
+  LogColor color;
   // False when this record is below the logger's threshold; every builder
   // method and `emit()` become no-ops so filtered-out logging stays cheap.
   flag live;
@@ -329,12 +369,13 @@ impl LogRecord {
 
     fit self.format {
       .Text -> {
+        flag colored = self.color == .Always || (self.color == .Auto && has_color(dest));
         sb.append_char('[');
-        sb.append(level_name(self.level));
+        styled_into(&sb, level_name(self.level), level_style(self.level), colored);
         sb.append_char(']');
         if self.with_timestamp {
           sb.append_char(' ');
-          sb.append(ts_buf);
+          styled_into(&sb, ts_buf, style(.Gray), colored);
         }
         if len(self.name) > 0 {
           sb.append(" [");
@@ -347,7 +388,7 @@ impl LogRecord {
         for i < n {
           let f = self.fields.get(i);
           sb.append_char(' ');
-          sb.append(f.key);
+          styled_into(&sb, f.key, style(.Cyan), colored);
           sb.append_char('=');
           field_val_text_into(&sb, &f.val);
           i = i + 1;
@@ -438,6 +479,12 @@ impl Logger {
     ret *self;
   }
 
+  // Sets whether text records are colored; chainable.
+  pub with_color(LogColor color) Logger {
+    self.color = color;
+    ret *self;
+  }
+
   // Toggles whether records are prefixed with a timestamp; chainable.
   pub with_timestamps(flag on) Logger {
     self.with_timestamp = on;
@@ -457,6 +504,7 @@ impl Logger {
     r.with_timestamp = self.with_timestamp;
     r.name = self.name;
     r.route_err = self.route_err;
+    r.color = self.color;
     r.live = level >= self.level;
     ret r;
   }
@@ -689,6 +737,17 @@ test "a logger with timestamps writes an ISO time after the level" {
   assert starts_with(out, "[INFO] 20"), "expected a year after the level";
   assert contains(out, "Z tick\n"), "expected the UTC marker before the message";
   assert !contains(out, " [] "), "expected no empty name brackets";
+}
+
+test "a text logger colors its level and field names when told to, and a json one never" {
+  str path = "fun-out/log_color_test.txt";
+  Logger l = _test_logger(path, .Info, .Text).with_color(.Always);
+  l.warn_r("low").num_field("left", 3).emit();
+  str out = _test_output(l, path);
+  assert equals(out, "[\x1b[0;1;33mWARN\x1b[0m] [app] low \x1b[0;36mleft\x1b[0m=3\n"), "expected the level and the field's name colored";
+  Logger j = _test_logger(path, .Info, .Json).with_color(.Always);
+  j.info("plain");
+  assert !contains(_test_output(j, path), "\x1b"), "expected JSON left alone";
 }
 
 test "every level has its uppercase name" {
