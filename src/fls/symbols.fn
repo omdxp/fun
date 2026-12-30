@@ -8372,8 +8372,18 @@ fun _for_iter_detail_from_tree(
       }
       ret format("{str} it", substr(pointer_type, 0, pn - 1));
     }
-    // An array literal, `for p : [a, b]`, holds what its first element is.
+    // An array literal, `for p : [a, b]`, is what a `let` holding it would
+    // be, or an array of whatever its first element is.
     .Bracket(inner) -> {
+      if tokens != nil && iterable.has_pos {
+        let open = token_at(tokens, iterable.pos.line - 1, iterable.pos.col - 1);
+        if open.is_some() && token_is_operator(open.unwrap(), "[") {
+          str whole = _infer_type(tokens, open.unwrap(), program, file, line, nil, 0);
+          if ends_with(whole, "]") {
+            ret format("{str} it", whole);
+          }
+        }
+      }
       Node* first = inner;
       for first != nil {
         fit first.kind {

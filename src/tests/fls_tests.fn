@@ -6249,6 +6249,42 @@ test "inlay hints infer a let local's own type from a literal, a plain call, and
   assert equals(inlay_hints(&reads, doc, 0, 0), "[]"), "expected no hints outside the requested range";
 }
 
+test "a loop over an array literal types its variable from every element" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc = _audit_doc(
+    "array_loops.fn",
+    `fun main() num {
+    `  dec total = 0.0;
+    `  for up : [1.0, -1.0] {
+    `    total += up;
+    `  }
+    `  for word : ["a", "b"] {
+    `    total += 1.0;
+    `  }
+    `  for mixed : [1, 2.5] {
+    `    total += mixed;
+    `  }
+    `  for i, row :: [[1, 2], [3, 4]] {
+    `    total += 1.0;
+    `  }
+    `  for at : [&total] {
+    `    *at += 1.0;
+    `  }
+    `  ret 0;
+    `}`
+  );
+  assert contains(hover(&reads, doc, 2, 7), "dec up"), "expected a list of fractions to walk dec";
+  assert contains(hover(&reads, doc, 3, 14), "dec up"), "expected the same inside the loop";
+  assert contains(hover(&reads, doc, 5, 7), "str word"), "expected a list of strings to walk str";
+  assert contains(hover(&reads, doc, 8, 7), "dec mixed"), "expected one fraction to make them all dec";
+  assert contains(hover(&reads, doc, 11, 10), "num[] row"), "expected a nested list to walk its rows";
+  assert contains(hover(&reads, doc, 14, 7), "dec* at"), "expected a list of addresses to walk pointers";
+  str hints = inlay_hints(&reads, doc, 0, 20);
+  assert contains(hints, `"line":2,"character":8`), "expected a hint after the loop's own name";
+  assert contains(hints, `"label":": dec"`), "expected the hint to say dec";
+}
+
 test "hover on a tuple's own positional access shows the real element type, not a bare number literal" {
   // A bare digit right after '.' on a value (`t.0`) used to fall
   // straight into the ordinary `.Number` literal-doc branch, showing
