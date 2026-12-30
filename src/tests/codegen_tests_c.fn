@@ -4146,6 +4146,42 @@ test "a captured closure called as a method's receiver inside another closure" {
   assert contains(out, "scaled 6"), "expected the inner closure's call through the captured one";
 }
 
+test "a method on what a held function value returns is an operand of an overloaded operator" {
+  str src = `use std.c.io;
+  `compound V {
+  `  num x;
+  `}
+  `impl V {
+  `  pub scale(num k) V {
+  `    ret V{x = self.x * k};
+  `  }
+  `  op_add(V o) V {
+  `    ret V{x = self.x + o.x};
+  `  }
+  `}
+  `fun one(num a) V {
+  `  ret V{x = a};
+  `}
+  `fun main() num {
+  `  num k = 2;
+  `  let make = fun(num a) V {
+  `    ret V{x = a * k};
+  `  };
+  `  fun(num) V plain = one;
+  `  V b = V{x = 1};
+  `  V right = b + make(4).scale(3);
+  `  V left = make(4).scale(3) + b + plain(5).scale(2);
+  `  printf("right %lld left %lld\n", right.x, left.x);
+  `  ret 0;
+  `}`;
+  str out = run_source(
+    src,
+    "held_function_method_operand",
+    "a method on what a held function value returns is an operand of an overloaded operator"
+  );
+  assert contains(out, "right 25 left 35"), "expected each sum through op_add";
+}
+
 test "integer constants fold where C needs a constant: array sizes and constants made from others" {
   str src = `use std.c.io;
   `const num BASE = 2;

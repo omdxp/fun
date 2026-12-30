@@ -6181,19 +6181,23 @@ impl Codegen {
         if equals(inner_e.op, "()") && inner_e.has_left {
           fit inner_e.left.kind {
             .Identifier(call_name) -> {
-              if self.lookup_local_type_name(call_name).is_some() {
-                ret .None;
+              let call_rt = self._held_function_rtype(call_name);
+              if call_rt.is_none() {
+                if self.lookup_local_type_name(call_name).is_some() {
+                  ret .None;
+                }
+                call_rt = self.lookup_function_rtype(call_name);
               }
-              let call_rt = self.lookup_function_rtype(call_name)?;
-              let call_type_name = self.resolve_type_name(*call_rt)?;
+              DataType* call_dt = call_rt?;
+              let call_type_name = self.resolve_type_name(*call_dt)?;
               if !self.compound_names.contains(call_type_name) {
                 ret .None;
               }
               ChainResolution call_r;
               call_r.text = "";
               call_r.type_name = call_type_name;
-              call_r.is_pointer = dtype_is_pointer(*call_rt);
-              call_r.dtype = .Some(*call_rt);
+              call_r.is_pointer = dtype_is_pointer(*call_dt);
+              call_r.dtype = .Some(*call_dt);
               call_r.is_call_result = true;
               ret .Some(call_r);
             }
@@ -8386,6 +8390,17 @@ impl Codegen {
       }
       _ -> { ret _is_name_chain(n); }
     }
+  }
+
+  // What calling the local `name` returns, when it holds a function value
+  // or a closure. Such a local hides a function of the same name.
+  _held_function_rtype(str name) Option<DataType*> {
+    DataType held = self.lookup_local_dtype(name)?;
+    FnTypeSig* sig = dtype_signature(&held);
+    if sig == nil {
+      ret .None;
+    }
+    ret .Some(sig.rtype);
   }
 
   // The type a method call returns, read from declarations alone, when its
@@ -12093,6 +12108,10 @@ impl Codegen {
     }
     fit inner_e.left.kind {
       .Identifier(fn_name) -> {
+        let held = self._held_function_rtype(fn_name);
+        if held.is_some() {
+          ret .Some(*held.unwrap());
+        }
         let rt = self.lookup_function_rtype(fn_name);
         if rt.is_some() {
           call_rtype = .Some(*rt.unwrap());
