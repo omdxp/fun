@@ -637,9 +637,9 @@ pub compound Codegen {
   num                        closure_stmt_depth;
   Option<num>                root_stmt_start_pos;
   // Bumped each time `emit_statements` starts a statement. Keys
-  // `materialize_operator_operand`'s memo, so an operand rendered more
-  // than once for the same statement (a type query, then the real
-  // emission) is rendered, and its temps hoisted, only once.
+  // `_render_once`'s memo, so a node asked for more than once in the same
+  // statement (a type query, then the real emission) is rendered, and its
+  // temps hoisted, only once.
   num                        stmt_serial;
   Vec<Node*>                 op_memo_nodes;
   Vec<str>                   op_memo_texts;
@@ -6346,17 +6346,27 @@ impl Codegen {
     if !recv_r.is_call_result || !equals(recv_r.text, "") {
       ret .Some(recv_r);
     }
-    // Already rendered for this statement: reuse that text rather than
-    // render again, which would hoist a second, unused copy of every
-    // temp the operand needs, and run its calls again.
-    num memo_i = self.op_memo_nodes.len - 1;
-    for memo_i >= 0 && self.op_memo_serials.get(memo_i) == self.stmt_serial {
-      if self.op_memo_nodes.get(memo_i) == operand {
-        ChainResolution memo_r = recv_r;
-        memo_r.text = self.op_memo_texts.get(memo_i);
-        ret .Some(memo_r);
+    ChainResolution r;
+    r.text = self._render_once(operand, operand)?;
+    r.type_name = recv_r.type_name;
+    r.is_pointer = recv_r.is_pointer;
+    r.dtype = recv_r.dtype;
+    r.is_call_result = true;
+    ret .Some(r);
+  }
+
+  // `node`'s C text, rendered the first time it's asked for in a statement
+  // and the same text after that: rendering again would hoist a second copy
+  // of every temp it needs, and run its calls again. `key` is what tells
+  // one node from another, a node of the tree's own, since `node` itself
+  // may be a copy.
+  _render_once(Node* node, Node* key) Option<str> {
+    num i = self.op_memo_nodes.len - 1;
+    for i >= 0 && self.op_memo_serials.get(i) == self.stmt_serial {
+      if self.op_memo_nodes.get(i) == key {
+        ret .Some(self.op_memo_texts.get(i));
       }
-      memo_i = memo_i - 1;
+      i = i - 1;
     }
     if self.op_memo_nodes.len > 0 &&
       self.op_memo_serials.get(self.op_memo_serials.len - 1) != self.stmt_serial {
@@ -6364,47 +6374,11 @@ impl Codegen {
       self.op_memo_texts.clear();
       self.op_memo_serials.clear();
     }
-    if self.hoist_scratch_depth == 0 {
-      self.root_state = self.state;
-      self.root_hoist_pos = self.hoist_insert_pos;
-      self.root_stmt_start_pos = self.current_stmt_start_pos;
-    }
-    self.hoist_scratch_depth = self.hoist_scratch_depth + 1;
-    CodegenState op_scratch = self.new_scratch_state();
-    CodegenState* saved_op_state = self.state;
-    let saved_op_hoist_pos = self.hoist_insert_pos;
-    let saved_op_stmt_start_pos = self.current_stmt_start_pos;
-    let prev_op_suppress = self.suppress_generic_impl_method_draining;
-    self.state = &op_scratch;
-    self.hoist_insert_pos = .None;
-    self.current_stmt_start_pos = .None;
-    self.suppress_generic_impl_method_draining = true;
-    let operr = self.emit_expr(*operand);
-    self.state = saved_op_state;
-    self.hoist_insert_pos = saved_op_hoist_pos;
-    self.current_stmt_start_pos = saved_op_stmt_start_pos;
-    self.suppress_generic_impl_method_draining = prev_op_suppress;
-    self.hoist_scratch_depth = self.hoist_scratch_depth - 1;
-    if self.hoist_scratch_depth == 0 {
-      self.current_stmt_start_pos = self.root_stmt_start_pos;
-      self.hoist_insert_pos = self.root_hoist_pos;
-    }
-    if !prev_op_suppress && !self.draining_generic_impl_methods {
-      self.drain_pending_generic_impl_methods();
-    }
-    if operr.is_some() {
-      ret .None;
-    }
-    ChainResolution r;
-    r.text = op_scratch.out.build();
-    r.type_name = recv_r.type_name;
-    r.is_pointer = recv_r.is_pointer;
-    r.dtype = recv_r.dtype;
-    r.is_call_result = true;
-    self.op_memo_nodes.push(operand);
-    self.op_memo_texts.push(r.text);
+    str text = self._render_expr_isolated(node)?;
+    self.op_memo_nodes.push(key);
+    self.op_memo_texts.push(text);
     self.op_memo_serials.push(self.stmt_serial);
-    ret .Some(r);
+    ret .Some(text);
   }
 
   // Only a value reaches its type's operator, as the checker has it: a
@@ -12479,7 +12453,7 @@ impl Codegen {
           let rdt = self._resolve_call_rtype(inner_e)?;
           let resolved_name = self.resolve_type_name(rdt)?;
 
-          let call_text = self._render_expr_isolated(recv)?;
+          let call_text = self._render_once(recv, inner_e.left)?;
 
           // The call's rendered text is an rvalue: fine to embed for a
           // further `.field` read, but not addressable, so a caller
