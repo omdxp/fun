@@ -1,0 +1,9 @@
+// The `pub` and private constants and variables privconst_main_*.fn read.
+const num     HIDDEN = 4;
+pub const num SHOWN  = 5;
+num COUNT = 1;
+
+// A private constant as a default is read here, not where it's left out.
+pub fun scaled(num x, num by = HIDDEN) num {
+  ret x * by + COUNT;
+}

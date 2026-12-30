@@ -1,0 +1,6 @@
+use privconst_lib;
+
+fun main() num {
+  num HIDDEN = 2;
+  ret HIDDEN + SHOWN + scaled(3);
+}

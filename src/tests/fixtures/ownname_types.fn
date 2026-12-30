@@ -1,0 +1,10 @@
+// A program's own public names, each also public in std.term, which
+// std.log brings along.
+pub compound Color {
+  num r;
+  num g;
+}
+
+pub fun paint(Color c) num {
+  ret c.r + c.g;
+}

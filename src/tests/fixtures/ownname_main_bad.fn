@@ -1,0 +1,6 @@
+use std.term;
+use ownname_types;
+
+fun main() num {
+  ret paint(Color{r = 1, g = 2});
+}

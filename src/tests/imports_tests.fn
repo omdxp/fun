@@ -182,6 +182,30 @@ test "an alias-qualified read of a private global is rejected" {
   assert equals(check_file("src/tests/fixtures/privglob_main_ok.fn"), ""), "expected the public global still reachable";
 }
 
+test "a private constant or variable read by its plain name from another file is rejected" {
+  str read = check_file("src/tests/fixtures/privconst_main_bad.fn");
+  assert contains(read, "constant 'HIDDEN' is not public"), read;
+  str written = check_file("src/tests/fixtures/privconst_main_assign_bad.fn");
+  assert contains(written, "variable 'COUNT' is not public"), written;
+  // A local of the same name is its own, and a default is the declaring
+  // file's.
+  str fine = check_file("src/tests/fixtures/privconst_main_ok.fn");
+  assert equals(fine, ""), fine;
+}
+
+test "a program's public name wins over one in a standard module it doesn't import itself" {
+  str fine = check_file("src/tests/fixtures/ownname_main.fn");
+  assert equals(fine, ""), fine;
+  let out = emit_file(
+    "src/tests/fixtures/ownname_main.fn",
+    "a program's own Color beside std.log"
+  );
+  assert contains(out, "Color__std_term"), "expected the library's own renamed";
+  // Imported by the program itself, the two are one name declared twice.
+  str clash = check_file("src/tests/fixtures/ownname_main_bad.fn");
+  assert contains(clash, "is already declared"), clash;
+}
+
 test "an alias-qualified read of a public global compiles" {
   let out = emit_file(
     "src/tests/fixtures/privglob_main_ok.fn",

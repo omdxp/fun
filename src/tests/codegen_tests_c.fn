@@ -4467,6 +4467,132 @@ test "a function named like a socket call compiles where the headers declare one
   assert contains(msvc_out, "5"), msvc_out;
 }
 
+test "functions named like the ones some system's headers declare compile everywhere" {
+  str src = `use std.io;
+  `
+  `fun open(num x) num { ret x + 1; }
+  `fun read(str s) num { ret len(s); }
+  `fun write(num a, num b) num { ret a * b; }
+  `fun stat() num { ret 2; }
+  `fun time(num t) num { ret t; }
+  `pub fun tell() num { ret 100; }
+  `
+  `fun twice(fun(num) num f, num x) num { ret f(f(x)); }
+  `
+  `fun main() num {
+  `  println_fmt("{num}", twice(open, 1) + read("abc") + write(2, 5) + stat() + time(20) + tell());
+  `  ret 0;
+  `}`;
+  str label = "functions named like a system's";
+  str out = run_source(src, "system_named_functions", label);
+  assert contains(out, "138"), out;
+  str msvc_out = run_source_forcing_msvc(src, "system_named_functions_msvc", label);
+  assert contains(msvc_out, "138"), msvc_out;
+
+  // Nothing is included in a freestanding build, and what's linked with it
+  // looks its functions up by name.
+  let bare = transpile_source_freestanding("pub fun read(num port) num { ret port; }");
+  assert bare.is_ok() && contains(bare.unwrap(), " read("), "expected the name kept";
+  assert !contains(bare.unwrap(), "__fun_shadow__read"), "expected no prefix";
+}
+
+test "a method called on a choice between two values calls it on the one chosen" {
+  str src = `use std.io;
+  `
+  `compound N { num v; }
+  `
+  `impl N {
+  `  pub two(num k) N { ret N{v = self.v + k}; }
+  `  pub one(num k) N { ret N{v = self.v - k}; }
+  `  pub scale(num s) N { ret N{v = self.v * s}; }
+  `  pub pick(flag n) N { ret (n ? self.two(3) : self.one(3)).scale(-1); }
+  `}
+  `
+  `fun main() num {
+  `  N a = N{v = 10};
+  `  N b = N{v = 20};
+  `  N* pa = &a;
+  `  N* pb = &b;
+  `  flag up = a.v > b.v;
+  `  println_fmt("{num} {num}", a.pick(true).v, a.pick(false).v);
+  `  println_fmt("{num} {num}", (up ? a : b).scale(2).v, (up ? pa : pb).scale(3).v);
+  `  println_fmt("{num}", (up ? a.one(1) : b.two(1)).v);
+  `  println_fmt("{num}", a.scale(2).v + (up ? a : b).two(1).scale(2).v);
+  `  ret 0;
+  `}`;
+  str label = "a method called on a choice";
+  str out = run_source(src, "choice_receiver", label);
+  assert contains(out, "-13 -7") && contains(out, "40 60"), out;
+  assert contains(out, "21") && contains(out, "62"), out;
+  str msvc_out = run_source_forcing_msvc(src, "choice_receiver_msvc", label);
+  assert contains(msvc_out, "-13 -7") && contains(msvc_out, "40 60"), msvc_out;
+  assert contains(msvc_out, "62"), msvc_out;
+}
+
+test "a chain of calls on what each returns runs each call once" {
+  str src = `use std.io;
+  `
+  `compound N { num v; }
+  `
+  `num made = 0;
+  `
+  `impl N {
+  `  pub plus(num k) N { made += 1; ret N{v = self.v + k}; }
+  `  pub scale(num s) N { ret N{v = self.v * s}; }
+  `}
+  `
+  `fun mk(num v) N { made += 1; ret N{v = v}; }
+  `
+  `fun main() num {
+  `  println_fmt("{num}", mk(3).plus(1).scale(2).v);
+  `  println_fmt("made {num}", made);
+  `  made = 0;
+  `  num x = mk(3).plus(1).scale(2).v + mk(1).plus(1).v;
+  `  println_fmt("{num} made {num}", x, made);
+  `  made = 0;
+  `  flag up = x > 0;
+  `  num y = (up ? mk(3) : mk(4)).plus(1).scale(2).v;
+  `  println_fmt("{num} made {num}", y, made);
+  `  ret 0;
+  `}`;
+  str label = "a chain runs each call once";
+  str out = run_source(src, "chain_runs_once", label);
+  assert contains(out, "8\nmade 2\n") || contains(out, "8\r\nmade 2"), out;
+  assert contains(out, "10 made 4") && contains(out, "8 made 2"), out;
+  str msvc_out = run_source_forcing_msvc(src, "chain_runs_once_msvc", label);
+  assert contains(msvc_out, "10 made 4") && contains(msvc_out, "8 made 2"), msvc_out;
+}
+
+test "a value taken with ? is formatted as the type it holds" {
+  str src = `use std.io;
+  `use std.option;
+  `
+  `compound K { num v; }
+  `
+  `impl K {
+  `  pub name(num x) Option<str> { ret .Some("inner"); }
+  `  pub go() Option<str> {
+  `    println_fmt("{str} {dec}", name()?, half()?);
+  `    ret .Some(format("({str} {num})", self.name(1)?, count()?));
+  `  }
+  `}
+  `
+  `fun name() Option<str> { ret .Some("free"); }
+  `fun half() Option<dec> { ret .Some(0.5); }
+  `fun count() Option<num> { ret .Some(4); }
+  `
+  `fun main() num {
+  `  K k = K{v = 1};
+  `  println(k.go().unwrap());
+  `  ret 0;
+  `}`;
+  str label = "a propagated value formatted";
+  str out = run_source(src, "format_propagated", label);
+  assert contains(out, "free 0.5") && contains(out, "(inner 4)"), out;
+  str msvc_out = run_source_forcing_msvc(src, "format_propagated_msvc", label);
+  assert contains(msvc_out, "free 0.5") && contains(msvc_out, "(inner 4)"), msvc_out;
+}
+
 test "a decimal literal beside an f32 is an f32, so it compares equal to one" {
   str src = `use std.io;
   `

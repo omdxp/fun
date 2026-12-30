@@ -1,0 +1,5 @@
+use privconst_lib;
+
+fun main() num {
+  ret HIDDEN;
+}

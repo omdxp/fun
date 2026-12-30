@@ -1,0 +1,6 @@
+use privconst_lib;
+
+fun main() num {
+  COUNT = 3;
+  ret SHOWN;
+}

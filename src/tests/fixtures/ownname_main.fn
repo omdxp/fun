@@ -1,0 +1,9 @@
+use std.log;
+use std.io;
+use ownname_types;
+
+fun main() {
+  Logger logger = logger_init(.Info);
+  logger.info("started");
+  println_fmt("{num}", paint(Color{r = 40, g = 2}));
+}
