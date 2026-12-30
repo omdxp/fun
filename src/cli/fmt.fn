@@ -824,6 +824,92 @@ fun _starts_operand(Token t) flag {
   }
 }
 
+// Whether the token at `idx` sits directly in brackets nothing can be
+// declared in: a call's arguments, a grouped value or an array literal,
+// but not the parameters of a function written where it's used.
+fun _among_values(Vec<Token>* tokens, num idx) flag {
+  num open = _open_bracket_before(tokens, idx);
+  if open < 0 || equals(token_text(tokens.get(open)), "{") {
+    ret false;
+  }
+  if equals(token_text(tokens.get(open)), "[") {
+    ret true;
+  }
+  ret !_opens_parameters(tokens, open);
+}
+
+// Whether the `(` at `open` begins the parameters of something declared
+// there: a function, a method, a closure or a fuzz block.
+fun _opens_parameters(Vec<Token>* tokens, num open) flag {
+  num before = _prev_significant(tokens, open);
+  // `fun[&seen](...)` names what it captures first.
+  if before >= 0 && equals(token_text(tokens.get(before)), "]") {
+    before = _prev_significant(tokens, _open_bracket_before(tokens, before));
+  }
+  // `name<T>(...)` its type parameters.
+  num angles = before >= 0 ? _is_close_run(token_text(tokens.get(before))) : 0;
+  for before >= 0 && angles > 0 {
+    before = _prev_significant(tokens, before);
+    if before >= 0 {
+      str text = token_text(tokens.get(before));
+      angles += _is_close_run(text) - (equals(text, "<") ? 1 : 0);
+      if angles == 0 {
+        before = _prev_significant(tokens, before);
+      }
+    }
+  }
+  if before < 0 {
+    ret false;
+  }
+  Token named = tokens.get(before);
+  str name = token_text(named);
+  if equals(name, "fun") || equals(name, "closure") || named.type == .String {
+    ret true;
+  }
+  num leads = _prev_significant(tokens, before);
+  str lead = leads >= 0 ? token_text(tokens.get(leads)) : "{";
+  if equals(lead, "fun") || equals(lead, "pub") {
+    ret true;
+  }
+  // A method begins where a statement would, its body or what it returns
+  // straight after its parameters.
+  if !equals(lead, "{") && !equals(lead, "}") && !equals(lead, ";") {
+    ret false;
+  }
+  num depth = 0;
+  for i : open..tokens.len {
+    str text = token_text(tokens.get(i));
+    depth += equals(text, "(") ? 1 : 0;
+    depth -= equals(text, ")") ? 1 : 0;
+    if depth == 0 {
+      num after = _next_significant(tokens, i + 1);
+      ret after >= 0 &&
+        (equals(token_text(tokens.get(after)), "{") ||
+        _is_type_token(tokens.get(after)));
+    }
+  }
+  ret false;
+}
+
+// The bracket the token at `idx` sits directly in, or -1.
+fun _open_bracket_before(Vec<Token>* tokens, num idx) num {
+  num depth = 0;
+  num i = _prev_significant(tokens, idx);
+  for i >= 0 {
+    str text = token_text(tokens.get(i));
+    if equals(text, ")") || equals(text, "]") || equals(text, "}") {
+      depth += 1;
+    } elif equals(text, "(") || equals(text, "[") || equals(text, "{") {
+      if depth == 0 {
+        ret i;
+      }
+      depth -= 1;
+    }
+    i = _prev_significant(tokens, i);
+  }
+  ret -1;
+}
+
 // True when the `*` at `idx` spells a pointer type rather than a
 // multiplication. A pointer star follows a type and is followed by a
 // name, a closing generic argument, or the end of a declaration.
@@ -931,6 +1017,9 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
     (next.type == .Keyword && (equals(nt, "nil") || equals(nt, "panic"))) ||
     next.type == .Boolean;
   if names_declaration {
+    if !in_decl_only && _among_values(tokens, idx) {
+      ret false;
+    }
     // Nothing is declared where an operand is expected: `y += SIZE * n;`
     // multiplies.
     num before_base = base_idx >= 0 ? _prev_significant(tokens, base_idx) : -1;
