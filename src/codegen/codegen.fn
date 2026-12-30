@@ -61,6 +61,16 @@ compound ArrayLiteralElemInfo {
   Vec<num> dims;
 }
 
+// What an array literal takes from the array it's passed or copied as: its
+// element's C type and its sizes as C writes them, `[3][2]`, each "" where
+// the literal's own stands.
+compound LiteralAs {
+  str elem;
+  str sizes;
+}
+
+const LiteralAs LITERAL_AS_WRITTEN = LiteralAs{elem = "", sizes = ""};
+
 // A resolved compound field's declared type name and pointer-ness.
 // `dtype` optionally carries the field's full declared `DataType`,
 // generic args intact, when the recording call site had one on hand.
@@ -281,9 +291,9 @@ pub compound Codegen {
   // loop to wrap each element in the same coercion every other shape-
   // typed destination already gets. "" means no coercion is needed.
   str                        expected_array_elem_shape_type;
-  // The C element type an array literal being copied into a fixed-size
-  // array takes from that array, or "" to infer it from the elements.
-  str                        copied_literal_elem_c_type;
+  // What an array literal takes from the place it's put in, when it isn't
+  // that place's own initializer.
+  LiteralAs                  literal_as;
   // True only for a global array (set alongside `expected_array_elem_
   // shape_type` above): each element's own coercion is inlined as a
   // constant brace literal rather than a `__fun_coerce_` function
@@ -952,7 +962,7 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.in_array_initializer = false;
   g.in_bare_initializer_context = false;
   g.expected_array_elem_shape_type = "";
-  g.copied_literal_elem_c_type = "";
+  g.literal_as = LITERAL_AS_WRITTEN;
   g.expected_array_elem_shape_coerce_as_constant = false;
   g.in_global_constant_initializer = false;
   g.shape_names.init(0);
@@ -3308,8 +3318,8 @@ impl Codegen {
       self.state.write(")(void* self");
       for qarg3 : qm.args {
         self.state.write(", ");
-        let qpwt = self.write_type(*qarg3.dtype);
-        if qpwt.is_none() {
+        let qperr = self.write_param_type(*qarg3.dtype, "");
+        if qperr.is_some() {
           q_write_err = true;
         }
       }
@@ -3463,9 +3473,9 @@ impl Codegen {
                 self.state.write(", ");
               }
               pfirst = false;
-              let pt = self.write_type(*p);
-              if pt.is_none() {
-                ret .Some(.UnsupportedNode);
+              let perr = self.write_param_type(*p, "");
+              if perr.is_some() {
+                ret perr;
               }
             }
             self.state.write(")");
@@ -3473,16 +3483,10 @@ impl Codegen {
             // An unsized array parameter's decay star must be added
             // here too, or the prototype and the definition disagree;
             // see `emit_function_param`.
-            flag arr_as_ptr = dtype_param_is_array_pointer(*v.var_type);
-            let wt = self.write_type(*v.var_type);
-            if wt.is_none() {
-              ret .Some(.UnsupportedNode);
+            let perr = self.write_param_type(*v.var_type, v.name);
+            if perr.is_some() {
+              ret perr;
             }
-            if arr_as_ptr {
-              self.state.write("*");
-            }
-            self.state.write(" ");
-            self.state.write(v.name);
           }
         }
         _ -> { ret .Some(.InvalidNode); }
@@ -4438,7 +4442,7 @@ impl Codegen {
       self.state.write("* self");
       for pm_pt4 : pm_param_types {
         self.state.write(", ");
-        self.write_type(*pm_pt4);
+        _ = self.write_param_type(*pm_pt4, "");
       }
       self.state.write(");\n");
     }
@@ -4600,12 +4604,7 @@ impl Codegen {
           self.state.write(", ");
         }
         pf_first = false;
-        self.write_type(*pf_pt4);
-        // An array parameter decays to a pointer, matching what the
-        // definition writes.
-        if dtype_param_is_array_pointer(*pf_pt4) {
-          self.state.write("*");
-        }
+        _ = self.write_param_type(*pf_pt4, "");
       }
       if pf_first {
         self.state.write("void");
@@ -7729,16 +7728,26 @@ impl Codegen {
       // own declared type.
       .Bracket(inner) -> {
         // Taken by this literal alone, never one nested in it or after it.
-        str copied_elem = self.copied_literal_elem_c_type;
-        self.copied_literal_elem_c_type = "";
+        LiteralAs as_type = self.literal_as;
+        self.literal_as = LITERAL_AS_WRITTEN;
+        flag prev_arr_init = self.in_array_initializer;
         if !self.in_array_initializer {
           self.state.write("(");
-          if !equals(copied_elem, "") {
-            self.state.write(copied_elem);
+          if !equals(as_type.elem, "") {
+            self.state.write(as_type.elem);
           } else {
             self.state.write(self.infer_array_literal_elem_c_type(inner));
           }
-          self.state.write("[])");
+          num literal_depth = self.array_literal_nesting_depth(&node);
+          if !equals(as_type.sizes, "") {
+            self.state.write(as_type.sizes);
+          } else {
+            self.state.write("[]");
+            self.emit_multidim_inner_declarators(&node, literal_depth - 1);
+          }
+          self.state.write(")");
+          // Its rows are part of it, not literals of their own.
+          self.in_array_initializer = literal_depth > 1;
         }
         // An array literal whose own declared element type is a
         // shape (`Sized[2] arr = [&a, &b];`) needs the identical
@@ -7802,9 +7811,11 @@ impl Codegen {
             }
           }
           if eerr.is_some() {
+            self.in_array_initializer = prev_arr_init;
             ret eerr;
           }
         }
+        self.in_array_initializer = prev_arr_init;
         self.state.write("}");
         ret .None;
       }
@@ -7835,8 +7846,8 @@ impl Codegen {
         // always correct regardless of what it is. An array literal in
         // either branch takes the element type the whole value is copied
         // as, never one in the condition.
-        str branch_elem = self.copied_literal_elem_c_type;
-        self.copied_literal_elem_c_type = "";
+        LiteralAs branch_as = self.literal_as;
+        self.literal_as = LITERAL_AS_WRITTEN;
         self.state.write("(");
         let cerr = self.emit_expr(*t.cond);
         if cerr.is_some() {
@@ -7846,16 +7857,16 @@ impl Codegen {
         // rather than ahead of the whole statement.
         self.state.write(") ? (");
         self.cond_eval_depth = self.cond_eval_depth + 1;
-        self.copied_literal_elem_c_type = _yields_bracket_literal(t.then_val) ? branch_elem : "";
+        self.literal_as = _yields_bracket_literal(t.then_val) ? branch_as : LITERAL_AS_WRITTEN;
         let therr = self.emit_expr(*t.then_val);
         if therr.is_some() {
           self.cond_eval_depth = self.cond_eval_depth - 1;
           ret therr;
         }
         self.state.write(") : (");
-        self.copied_literal_elem_c_type = _yields_bracket_literal(t.else_val) ? branch_elem : "";
+        self.literal_as = _yields_bracket_literal(t.else_val) ? branch_as : LITERAL_AS_WRITTEN;
         let eerr = self.emit_expr(*t.else_val);
-        self.copied_literal_elem_c_type = "";
+        self.literal_as = LITERAL_AS_WRITTEN;
         self.cond_eval_depth = self.cond_eval_depth - 1;
         if eerr.is_some() {
           ret eerr;
@@ -8144,11 +8155,11 @@ impl Codegen {
           if _yields_bracket_literal(e.right) {
             let target_dt = self.infer_arg_dtype(e.left);
             if target_dt.is_some() {
-              self.copied_literal_elem_c_type = self.array_elem_c_type(target_dt.unwrap());
+              self.literal_as = self._literal_as(target_dt.unwrap());
             }
           }
           let arerr = self.emit_expr(*e.right);
-          self.copied_literal_elem_c_type = "";
+          self.literal_as = LITERAL_AS_WRITTEN;
           if arerr.is_some() {
             ret arerr;
           }
@@ -8317,38 +8328,44 @@ impl Codegen {
     }
   }
 
-  // Writes the inner dimension declarators `[N1][N2]...` for a
-  // multi-dimensional array local. The leading dimension stays unsized (C
-  // infers it from the initializer) but every other must be explicit, so
-  // sizes are derived by counting the first element at each nesting
-  // level, assuming a rectangular literal. `outer_lit` is the `.Bracket`
-  // node at the current level, `remaining` how many dimensions are left.
-  emit_multidim_inner_declarators(Node* outer_lit, num remaining) {
-    if remaining == 0 {
-      ret;
+  // Writes the inner dimension declarators `[N1][N2]...` for `remaining`
+  // dimensions past the first of array literal `lit`. The first stays
+  // unsized, counted by C from the initializer, but every other must be
+  // explicit.
+  emit_multidim_inner_declarators(Node* lit, num remaining) {
+    Vec<num> sizes = self._literal_sizes(lit);
+    defer sizes.free();
+    num last = remaining + 1 < sizes.len ? remaining + 1 : sizes.len;
+    for d : 1..last {
+      self.state.write("[");
+      self.state.write(format_num(sizes.get(d)));
+      self.state.write("]");
     }
-    fit outer_lit.kind {
-      .Bracket(outer_inner) -> {
-        Vec<Node*> outer_elems;
-        outer_elems.init(0);
-        self.flatten_call_args(outer_inner, &outer_elems);
-        if outer_elems.len == 0 {
-          ret;
+  }
+
+  // The size of each dimension of array literal `lit`, that of its longest
+  // row where they differ.
+  _literal_sizes(Node* lit) Vec<num> {
+    Vec<num> sizes;
+    sizes.init(2);
+    self._widen_sizes(lit, 0, &sizes);
+    ret sizes;
+  }
+
+  _widen_sizes(Node* lit, num depth, Vec<num>* sizes) {
+    fit lit.kind {
+      .Bracket(inner) -> {
+        Vec<Node*> elems;
+        elems.init(0);
+        defer elems.free();
+        self.flatten_call_args(inner, &elems);
+        if depth == sizes.len {
+          sizes.push(elems.len);
+        } elif sizes.get(depth) < elems.len {
+          sizes.set(depth, elems.len);
         }
-        let first_elem = outer_elems.get(0);
-        fit first_elem.kind {
-          .Bracket(first_inner) -> {
-            Vec<Node*> inner_elems;
-            inner_elems.init(0);
-            self.flatten_call_args(first_inner, &inner_elems);
-            self.state.write("[");
-            self.state.write(format_num(inner_elems.len));
-            self.state.write("]");
-            if remaining > 1 {
-              self.emit_multidim_inner_declarators(first_elem, remaining - 1);
-            }
-          }
-          _ -> {}
+        for e : elems {
+          self._widen_sizes(e, depth + 1, sizes);
         }
       }
       _ -> {}
@@ -9151,7 +9168,7 @@ impl Codegen {
             // declared as the pointer it is, not as a number.
             let va_dt = self.infer_arg_dtype(va_arg);
             if va_dt.is_some() && dtype_is_pointer(va_dt.unwrap()) {
-              let va_text = self._c_type_text(va_dt.unwrap());
+              let va_text = self._c_type_text(va_dt.unwrap(), false);
               if va_text.is_some() {
                 va_c_type = va_text.unwrap();
               }
@@ -9874,29 +9891,11 @@ impl Codegen {
         self.state.write(", ");
       }
       needs_separator = true;
-      str prev_expected_e = self.expected_enum_type;
-      str prev_expected_c = self.expected_compound_type;
-      flag prev_has_expected_tuple3 = self.has_expected_tuple_type;
-      DataType prev_expected_tuple3 = self.expected_tuple_type;
-      if param_types.is_some() {
-        let ptypes = param_types.unwrap();
-        if i < ptypes.len {
-          if ptypes.get(i).is_tuple {
-            self.has_expected_tuple_type = true;
-            self.expected_tuple_type = *ptypes.get(i);
-          }
-          let resolved = self.resolve_type_name(*ptypes.get(i));
-          if resolved.is_some() {
-            self.expected_enum_type = resolved.unwrap();
-            self.expected_compound_type = resolved.unwrap();
-          }
-        }
+      Option<DataType*> ptype = .None;
+      if param_types.is_some() && i < param_types.unwrap().len {
+        ptype = .Some(param_types.unwrap().get(i));
       }
-      let derr = self.emit_expr(*d);
-      self.expected_enum_type = prev_expected_e;
-      self.expected_compound_type = prev_expected_c;
-      self.has_expected_tuple_type = prev_has_expected_tuple3;
-      self.expected_tuple_type = prev_expected_tuple3;
+      let derr = ptype.is_some() ? self.emit_expr_as(d, *ptype.unwrap()) : self.emit_expr(*d);
       if derr.is_some() {
         ret derr;
       }
@@ -10763,7 +10762,7 @@ impl Codegen {
           // A fixed-size array captured by value is held whole, its
           // sizes after the field's name.
           if _is_fixed_array_dtype(env_dtypes.get(ei)) && !env_dtypes.get(ei).has_fn_sig {
-            let ebr = self._write_array_brackets(env_dtypes.get(ei));
+            let ebr = self._write_array_brackets(env_dtypes.get(ei), 0);
             if ebr.is_some() {
               self.state = saved_state_env;
               ret ebr;
@@ -10875,14 +10874,14 @@ impl Codegen {
         // the closure sits in (a declaration's initializer, a type it is
         // expected to have) applies to the statements inside it.
         flag saved_in_array_init = self.in_array_initializer;
-        str saved_copied_elem = self.copied_literal_elem_c_type;
+        LiteralAs saved_literal_as = self.literal_as;
         str saved_elem_shape = self.expected_array_elem_shape_type;
         flag saved_elem_shape_const = self.expected_array_elem_shape_coerce_as_constant;
         let saved_let_dt = self.expected_let_dt;
         str saved_enum_type = self.expected_enum_type;
         str saved_compound_type = self.expected_compound_type;
         self.in_array_initializer = false;
-        self.copied_literal_elem_c_type = "";
+        self.literal_as = LITERAL_AS_WRITTEN;
         self.expected_array_elem_shape_type = "";
         self.expected_array_elem_shape_coerce_as_constant = false;
         self.expected_let_dt = .None;
@@ -10890,7 +10889,7 @@ impl Codegen {
         self.expected_compound_type = "";
         let body_err = self.emit_function_named(synth_node, body_name);
         self.in_array_initializer = saved_in_array_init;
-        self.copied_literal_elem_c_type = saved_copied_elem;
+        self.literal_as = saved_literal_as;
         self.expected_array_elem_shape_type = saved_elem_shape;
         self.expected_array_elem_shape_coerce_as_constant = saved_elem_shape_const;
         self.expected_let_dt = saved_let_dt;
@@ -10948,7 +10947,7 @@ impl Codegen {
           fit own.kind {
             .Variable(ov) -> {
               self.state.write(", ");
-              let owt = self.write_named_type(*ov.var_type, ov.name);
+              let owt = self.write_param_type(*ov.var_type, ov.name);
               if owt.is_some() {
                 self.state = saved_state_entry;
                 ret owt;
@@ -11094,11 +11093,10 @@ impl Codegen {
     self.state.write(" (*)(const __fun_closure_t*");
     for p : closure_sig.params {
       self.state.write(", ");
-      let pt = self._c_type_text(*p);
-      if pt.is_none() {
-        ret .Some(.UnsupportedNode);
+      let perr = self.write_param_type(*p, "");
+      if perr.is_some() {
+        ret perr;
       }
-      self.state.write(pt.unwrap());
     }
     self.state.write("))");
     self.state.write(callee_text);
@@ -11118,12 +11116,13 @@ impl Codegen {
   }
 
   // The C spelling of `dt` as an abstract declarator, the way a cast or
-  // a parameter list without names writes it (`int64_t`, `R (*)(T)`).
-  _c_type_text(DataType dt) Option<str> {
+  // a parameter list without names writes it (`int64_t`, `R (*)(T)`), as
+  // a parameter's where it's one.
+  _c_type_text(DataType dt, flag param) Option<str> {
     CodegenState scratch = self.new_scratch_state();
     CodegenState* saved = self.state;
     self.state = &scratch;
-    let err = self.write_named_type(dt, "");
+    let err = param ? self.write_param_type(dt, "") : self.write_named_type(dt, "");
     self.state = saved;
     if err.is_some() {
       ret .None;
@@ -11138,7 +11137,7 @@ impl Codegen {
     // An array literal takes the element type of the array it is passed
     // as, so its bytes are what the parameter reads.
     if target.is_array && _yields_bracket_literal(arg) {
-      self.copied_literal_elem_c_type = self.array_elem_c_type(target);
+      self.literal_as = self._literal_as(target);
     }
     str prev_expected = self.expected_enum_type;
     str prev_expected_compound = self.expected_compound_type;
@@ -11163,7 +11162,9 @@ impl Codegen {
     if resolved.is_some() {
       self.expected_enum_type = resolved.unwrap();
       self.expected_compound_type = resolved.unwrap();
-      did_shape_coerce = self._open_shape_coerce(resolved.unwrap(), arg);
+      if !dtype_is_pointer(target) {
+        did_shape_coerce = self._open_shape_coerce(resolved.unwrap(), arg);
+      }
     }
     flag did_closure_coerce = false;
     if !did_shape_coerce {
@@ -11246,7 +11247,7 @@ impl Codegen {
   // held in a closure's `target` with `sig`'s parameters, emitted once per
   // distinct C signature.
   _fn_as_closure_trampoline(FnTypeSig* sig) Option<str> {
-    let rt_text = self._c_type_text(*sig.rtype)?;
+    let rt_text = self._c_type_text(*sig.rtype, false)?;
     StringBuilder key_sb = string_builder_init(32);
     key_sb.append(rt_text);
     key_sb.append("(");
@@ -11254,7 +11255,7 @@ impl Codegen {
     ptexts.init(sig.params.len);
     defer ptexts.free();
     for p : sig.params {
-      let pt = self._c_type_text(*p)?;
+      let pt = self._c_type_text(*p, true)?;
       key_sb.append(pt);
       key_sb.append(",");
       ptexts.push(pt);
@@ -11473,37 +11474,9 @@ impl Codegen {
     num arg_idx = 0;
     for arg : args {
       self.state.write(", ");
-      // A bare enum-variant shorthand resolves against the callee
-      // method's declared parameter type at this position, as in
-      // `emit_call`. Anything unresolvable leaves the expected types
-      // untouched.
+      // Emitted as the method's parameter type, as a plain call's is.
       let ptype = self.lookup_impl_method_param_type(recv_r.type_name, method_name, arg_idx);
-      str prev_expected = self.expected_enum_type;
-      str prev_expected_compound = self.expected_compound_type;
-      flag marg_did_shape_coerce = false;
-      if ptype.is_some() {
-        let resolved = self.resolve_type_name(*ptype.unwrap());
-        if resolved.is_some() {
-          self.expected_enum_type = resolved.unwrap();
-          self.expected_compound_type = resolved.unwrap();
-          if !dtype_is_pointer(*ptype.unwrap()) {
-            marg_did_shape_coerce = self._open_shape_coerce(resolved.unwrap(), arg);
-          }
-        }
-      }
-      flag marg_did_closure_coerce = false;
-      if ptype.is_some() && !marg_did_shape_coerce {
-        marg_did_closure_coerce = self._open_closure_coerce(*ptype.unwrap(), arg);
-      }
-      let aerr = self.emit_expr(*arg);
-      if marg_did_shape_coerce {
-        self.state.write(")");
-      }
-      if marg_did_closure_coerce {
-        self.state.write("))");
-      }
-      self.expected_enum_type = prev_expected;
-      self.expected_compound_type = prev_expected_compound;
+      let aerr = ptype.is_some() ? self.emit_expr_as(arg, *ptype.unwrap()) : self.emit_expr(*arg);
       if aerr.is_some() {
         ret aerr;
       }
@@ -13701,7 +13674,7 @@ impl Codegen {
             }
           } elif !is_let && !arr_as_ptr && v.var_type.is_array {
             if v.var_type.array_brackets.len > 0 {
-              let berr = self._write_array_brackets(*v.var_type);
+              let berr = self._write_array_brackets(*v.var_type, 0);
               if berr.is_some() {
                 ret berr;
               }
@@ -13751,10 +13724,10 @@ impl Codegen {
           // An array literal the value may be takes the declared element
           // type, so its bytes match what they're copied into.
           if _yields_bracket_literal(v.val) {
-            self.copied_literal_elem_c_type = self.array_elem_c_type(*v.var_type);
+            self.literal_as = self._literal_as(*v.var_type);
           }
           let cerr = self.emit_expr(*v.val);
-          self.copied_literal_elem_c_type = "";
+          self.literal_as = LITERAL_AS_WRITTEN;
           if cerr.is_some() {
             ret cerr;
           }
@@ -17671,6 +17644,20 @@ impl Codegen {
     ret self.write_type_text(elem);
   }
 
+  // What an array literal put where a `dt` is wanted takes from it.
+  _literal_as(DataType dt) LiteralAs {
+    LiteralAs l = LiteralAs{elem = self.array_elem_c_type(dt), sizes = ""};
+    if _is_fixed_array_dtype(dt) {
+      CodegenState scratch = self.new_scratch_state();
+      CodegenState* saved = self.state;
+      self.state = &scratch;
+      let err = self._write_array_brackets(dt, 0);
+      self.state = saved;
+      l.sizes = err.is_none() ? scratch.out.build() : "";
+    }
+    ret l;
+  }
+
   // Copies each fixed-size array parameter, which arrived as a pointer,
   // into a local of its own name, so the body works on its own copy.
   emit_array_param_copies(Vec<Node*> args, Pos pos) Option<CodegenErrorKind> {
@@ -17685,7 +17672,7 @@ impl Codegen {
           let wt = self.write_type(*v.var_type)?!(.UnsupportedNode);
           self.state.write(" ");
           self.state.write(v.name);
-          let berr = self._write_array_brackets(*v.var_type);
+          let berr = self._write_array_brackets(*v.var_type, 0);
           if berr.is_some() {
             ret berr;
           }
@@ -17704,8 +17691,10 @@ impl Codegen {
     ret .None;
   }
 
-  _write_array_brackets(DataType dt) Option<CodegenErrorKind> {
-    for bnode : dt.array_brackets {
+  // Writes the sizes of array type `dt` from its dimension `from` on.
+  _write_array_brackets(DataType dt, num from) Option<CodegenErrorKind> {
+    for bi : from..dt.array_brackets.len {
+      let bnode = dt.array_brackets.get(bi);
       self.state.write("[");
       // A size made of literals and constants is written as its number:
       // C takes a named constant there only as an extension, if at all.
@@ -17747,6 +17736,32 @@ impl Codegen {
     }
   }
 
+  // Writes `dt` as C declares a parameter of it, called `name` unless
+  // that's "". An array arrives as a pointer to its first element, or to
+  // its first row where it has several dimensions.
+  write_param_type(DataType dt, str name) Option<CodegenErrorKind> {
+    if dt.has_closure_sig || dt.has_fn_sig {
+      ret self.write_named_type(dt, name);
+    }
+    if self.write_type(dt).is_none() {
+      ret .Some(.UnsupportedNode);
+    }
+    if _is_fixed_array_dtype(dt) && dt.array_brackets.len > 1 {
+      self.state.write(" (*");
+      self.state.write(name);
+      self.state.write(")");
+      ret self._write_array_brackets(dt, 1);
+    }
+    if dtype_param_is_array_pointer(dt) {
+      self.state.write("*");
+    }
+    if !equals(name, "") {
+      self.state.write(" ");
+      self.state.write(name);
+    }
+    ret .None;
+  }
+
   write_named_type(DataType dtype, str name) Option<CodegenErrorKind> {
     // A closure-typed value is the ordinary two-word `__fun_closure_t`
     // struct, never a function-pointer declarator (unlike `fun(...)R`
@@ -17781,7 +17796,7 @@ impl Codegen {
     // An array of function values, `R (*name[N])(T)`: the sizes sit
     // inside the declarator, next to the name.
     if dtype.is_array {
-      let aerr = self._write_array_brackets(dtype);
+      let aerr = self._write_array_brackets(dtype, 0);
       if aerr.is_some() {
         ret aerr;
       }
@@ -17796,9 +17811,9 @@ impl Codegen {
         self.state.write(", ");
       }
       first = false;
-      let pt = self.write_type(*p);
-      if pt.is_none() {
-        ret .Some(.UnsupportedNode);
+      let perr = self.write_param_type(*p, "");
+      if perr.is_some() {
+        ret perr;
       }
     }
     self.state.write(")");
@@ -17839,9 +17854,9 @@ impl Codegen {
               self.state.write(", ");
             }
             first = false;
-            let pt = self.write_type(*p);
-            if pt.is_none() {
-              ret .Some(.UnsupportedNode);
+            let perr = self.write_param_type(*p, "");
+            if perr.is_some() {
+              ret perr;
             }
           }
           self.state.write(")");
@@ -17859,11 +17874,7 @@ impl Codegen {
         // of its own, and the body starts by copying it into a local of
         // the parameter's name: arrays pass as values.
         if _is_fixed_array_dtype(*v.var_type) {
-          let fwt = self.write_type(*v.var_type)?!(.UnsupportedNode);
-          _ = fwt;
-          self.state.write("* __fun_arr_");
-          self.state.write(v.name);
-          ret .None;
+          ret self.write_param_type(*v.var_type, format("__fun_arr_{str}", v.name));
         }
         flag arr_as_ptr = dtype_is_array_as_pointer(*v.var_type);
         let wt = self.write_type(*v.var_type)?!(.UnsupportedNode);
@@ -19230,7 +19241,7 @@ impl Codegen {
           // exactly when there are bracket sizes to write, and without
           // this the field silently became a bare scalar.
           if f.dtype.is_array && !fld_arr_ptr && f.dtype.array_brackets.len > 0 {
-            let ferr = self._write_array_brackets(*f.dtype);
+            let ferr = self._write_array_brackets(*f.dtype, 0);
             if ferr.is_some() {
               ret ferr;
             }
@@ -19688,7 +19699,7 @@ impl Codegen {
           }
         } elif !is_let && !arr_as_ptr && v.var_type.is_array {
           if v.var_type.array_brackets.len > 0 {
-            let berr = self._write_array_brackets(*v.var_type);
+            let berr = self._write_array_brackets(*v.var_type, 0);
             if berr.is_some() {
               ret berr;
             }
@@ -20478,9 +20489,8 @@ impl Codegen {
 
   // Infers a bare array literal's Fun-level element type name and nesting
   // depth, for `let arr = [1, 2, 3];`, which has no declared type to
-  // read. Only the first element at each level is inspected, assuming a
-  // rectangular literal, as `emit_multidim_inner_declarators` does on the
-  // declaration side. `.None` when the first element's type can't be
+  // read. Only the first element at each level is inspected for its type,
+  // and the longest row for its size. `.None` when the first element's type can't be
   // determined, or the literal is empty.
   infer_array_literal_elem_type_and_depth(Node* lit) Option<ArrayLiteralElemInfo> {
     fit lit.kind {
@@ -20498,13 +20508,7 @@ impl Codegen {
             ArrayLiteralElemInfo r;
             r.type_name = s.type_name;
             r.depth = s.depth + 1;
-            r.dims.init(s.dims.len + 1);
-            r.dims.push(elems.len);
-            num sub_di = 0;
-            for sub_di < s.dims.len {
-              r.dims.push(s.dims.get(sub_di));
-              sub_di = sub_di + 1;
-            }
+            r.dims = self._literal_sizes(lit);
             ret .Some(r);
           }
           _ -> {
@@ -22129,9 +22133,9 @@ impl Codegen {
                     fit arg.kind {
                       .Variable(v) -> {
                         self.state.write(", ");
-                        let pwt = self.write_type(*v.var_type);
-                        if pwt.is_none() {
-                          ret .Some(.UnsupportedNode);
+                        let perr = self.write_param_type(*v.var_type, "");
+                        if perr.is_some() {
+                          ret perr;
                         }
                       }
                       _ -> {}
@@ -22218,9 +22222,9 @@ impl Codegen {
                         self.state.write(", ");
                       }
                       proto_first = false;
-                      let ppt = self.write_type(*pv.var_type);
-                      if ppt.is_none() {
-                        ret .Some(.UnsupportedNode);
+                      let perr = self.write_param_type(*pv.var_type, "");
+                      if perr.is_some() {
+                        ret perr;
                       }
                     }
                     _ -> {}
@@ -22267,15 +22271,11 @@ impl Codegen {
                   fit arg.kind {
                     .Variable(v) -> {
                       self.state.write(", ");
-                      let pwt2 = self.write_type(*v.var_type);
-                      if pwt2.is_none() {
-                        ret .Some(.UnsupportedNode);
+                      str an = format("__fun_a{num}", arg_i);
+                      let perr = self.write_param_type(*v.var_type, an);
+                      if perr.is_some() {
+                        ret perr;
                       }
-                      StringBuilder an_sb = string_builder_init(8);
-                      an_sb.append(" __fun_a");
-                      an_sb.append(format_num(arg_i));
-                      str an = an_sb.build();
-                      self.state.write(an);
                       arg_names.push(an);
                       arg_i = arg_i + 1;
                     }

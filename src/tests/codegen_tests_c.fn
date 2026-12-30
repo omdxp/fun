@@ -4068,6 +4068,47 @@ test "an array literal passed to a call inside a closure declared by let is a co
   assert_not_emits(src, "show({", "a bare brace list in the closure's call");
 }
 
+test "an array literal is passed as the array its parameter is, to anything called" {
+  str src = `use std.io;
+  `compound Point { num x; }
+  `compound Holder<T> { T v; }
+  `shape Taker { third(f32[3] a) f32; }
+  `impl Holder<T> { mid(T[3] a) T { ret a[1]; } }
+  `impl Point { last(f32[3] a) f32 { ret a[2]; } }
+  `impl Point as Taker { third(f32[3] a) f32 { ret a[2]; } }
+  `fun ends(u8[4] a) num { ret (a[0] as num) * 10 + (a[3] as num); }
+  `fun usual(f32[2] a = [1, 2]) f32 { ret a[1]; }
+  `fun main() {
+  `  Point p = Point{x = 1};
+  `  Taker t = &p;
+  `  Holder<f32> h = Holder<f32>{v = 1};
+  `  let c = fun(f32[3] a) f32 { ret a[0]; };
+  `  println_fmt("{dec} {dec} {dec} {dec}", p.last([1, 2, 3]), t.third([1, 2, 4]), h.mid([1, 5, 3]), c([6, 2, 3]));
+  `  println_fmt("{num} {num} {dec}", ends([1, 2, 3, 4]), ends([7]), usual());
+  `  c.free();
+  `}`;
+  str out = run_source(src, "literal_as_param", "array literals passed to every kind of call");
+  assert contains(out, "3 4 5 6"), format("expected each read as f32s, got {str}", out);
+  assert contains(out, "14 70 2"), format("expected what's left out to be 0, got {str}", out);
+}
+
+test "an array of several dimensions passes to a function, written there or not" {
+  str src = `use std.io;
+  `fun last(str[3][2] rows) str { ret rows[2][1]; }
+  `fun main() {
+  `  str[3][2] own = [["a", "b"], ["c", "d"], ["e", "f"]];
+  `  let c = fun(num[2][2] a) num { ret a[1][0]; };
+  `  println_fmt("{str}{str}{num}", last(own), last([["g", "h"], ["i", "j"], ["k", "l"]]), c([[1, 2], [3, 4]]));
+  `  c.free();
+  `  let rows = [[1, 2], [3, 4, 5]];
+  `  println_fmt("{num} {num}", rows[1][2], rows[0][2]);
+  `}`;
+  str out = run_source(src, "rows_as_param", "rows passed to a function");
+  assert contains(out, "fl3"), format("expected the last of each, got {str}", out);
+  assert contains(out, "5 0"), format("expected the longest row to size them all, got {str}", out);
+  assert_emits(src, "(*__fun_arr_rows)[2]", "a pointer to a row");
+}
+
 test "a generic's type comes from a typed argument over a literal beside it" {
   str src = `fun pick<T: num | f32 | f64>(T a, T b) T {
   `  ret a < b ? a : b;
