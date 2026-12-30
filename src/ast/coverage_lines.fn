@@ -136,6 +136,21 @@ pub fun cover_display_path(str filename, str pwd) str {
   ret path;
 }
 
+// `filename` as a failed assertion or a panic names it. A standard library
+// file is named from `std`, and outside a test run a file from elsewhere only
+// by its own name, so a shipped program holds no path of the machine it was
+// built on.
+pub fun failure_path(str filename, str base_dir, flag for_test) str {
+  str path = cover_display_path(filename, base_dir);
+  num std_at = index_of_str(path, "/stdlib/std/");
+  if std_at >= 0 {
+    num from = std_at + len("/stdlib/");
+    ret substr(path, from, len(path) - from);
+  }
+  flag elsewhere = starts_with(path, "/") || starts_with(path, "../") || contains(path, ":/");
+  ret elsewhere && !for_test ? basename(path) : path;
+}
+
 // `text` as the inside of a C string literal.
 pub fun c_string_escape(str text) str {
   StringBuilder sb = string_builder_init(len(text) + 8);

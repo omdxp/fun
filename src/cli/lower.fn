@@ -30,12 +30,31 @@ use std.result;
 use std.io;
 use std.fs;
 use std.path;
+use std.process;
+use std.atomic;
 
 // Where a coverage-instrumented test binary writes its counts. `nil`
 // means no instrumentation.
 pub compound CoverPlan {
   str out_path;
-  str pwd;
+}
+
+// The working directory, with forward slashes, found once: the shell's
+// `PWD` isn't set by every shell (not by `cmd.exe` or PowerShell) and goes
+// stale when one that doesn't update it changes directory.
+Once working_dir_found;
+str working_dir_path;
+
+// The directory paths in reports and failures are shown relative to, empty
+// when it can't be found, leaving paths as they came.
+pub fun working_dir() str {
+  if working_dir_found.begin() {
+    str found = current_dir();
+    working_dir_path = replace_char(found, '\\', '/');
+    free(found);
+    working_dir_found.finish();
+  }
+  ret working_dir_path;
 }
 
 // Prints one warning in the CLI's own reporting shape.
@@ -363,12 +382,12 @@ pub fun lower_to_c(
   // code, never from Fun, so nothing can be pruned as unreachable.
   cg.prune_unreachable = prune_unreachable && !cg.freestanding;
   cg.debug_info = debug_info;
+  cg.base_dir = working_dir();
   cg.memcheck = memcheck;
   cg.memcheck_leaks = memcheck_leaks;
   if cover != nil {
     cg.coverage = true;
     cg.cover_out = cover.out_path;
-    cg.cover_pwd = cover.pwd;
   }
   cg.import_aliases = merged.aliases;
   cg.alias_rename_keys = merged.alias_rename_keys;

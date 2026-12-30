@@ -73,6 +73,21 @@ test "assert emits abort and message" {
   assert contains(out, "abort()"), "expected the abort call";
 }
 
+test "a failed assertion and a panic say where they are" {
+  str src = `fun main() {
+  `  num n = 1;
+  `  assert n == 1, "ok";
+  `    assert n == 1;
+  `  panic("over");
+  `}`;
+  let out = emit_c(src, "a failed assertion and a panic say where they are");
+  assert contains(out, "\"Assertion failed: %s\\n  at "), "expected a place after the message";
+  assert contains(out, "\"Assertion failed\\n  at "), "expected a place without a message too";
+  assert contains(out, "\"panic: %s\\n  at "), "expected a place after a panic's message";
+  assert contains(out, ":3:3\\n\"") && contains(out, ":4:5\\n\"") &&
+    contains(out, ":5:3\\n\""), "expected each one's own line and column";
+}
+
 test "compounds + shapes + impl vtables transpile" {
   str src = `compound Point { num x; num y; }
   `shape HasX { getX() num; }

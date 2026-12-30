@@ -764,15 +764,15 @@ pub compound Codegen {
   // equally in ordinary, test, and fuzz mode - all three lower to the
   // same statement-emission path this flag gates.
   flag debug_info;
+  // The directory paths in a report or a failure are shown relative to.
+  str base_dir;
   // Count how often each statement of the measured files runs (`-cover`):
   // every such statement gets a counter bumped in front of it, and the test
-  // binary writes the counts to `cover_out` when it exits. `cover_pwd` is the
-  // directory absolute paths are shown relative to. Statements inside a
+  // binary writes the counts to `cover_out` when it exits. Statements inside a
   // `test`/`fuzz` block (`cover_skip_*`) are the instrument, not the code
   // measured.
   flag coverage;
   str cover_out;
-  str cover_pwd;
   Map<str, num> cover_ids;
   Vec<str> cover_id_files;
   Vec<num> cover_id_lines;
@@ -918,7 +918,7 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.root_state = state;
   g.coverage = false;
   g.cover_out = "";
-  g.cover_pwd = "";
+  g.base_dir = "";
   g.cover_ids.init(64);
   g.cover_id_files.init(64);
   g.cover_id_lines.init(64);
@@ -7345,7 +7345,7 @@ impl Codegen {
         // is unreachable (it is `noreturn`) but still needs to be
         // well-typed C.
         if self.msvc_mode {
-          self.state.write("(fprintf(stderr_stream(), \"panic: %s\\n\", ");
+          self.write_failure_print("(", "panic: %s", node);
           let merr = self.emit_expr(*msg);
           if merr.is_some() {
             if panic_trailing_owned {
@@ -7357,7 +7357,7 @@ impl Codegen {
           self.state.write(panic_trailing);
           self.state.write(")");
         } else {
-          self.state.write("({ fprintf(stderr_stream(), \"panic: %s\\n\", ");
+          self.write_failure_print("({ ", "panic: %s", node);
           let merr2 = self.emit_expr(*msg);
           if merr2.is_some() {
             if panic_trailing_owned {
@@ -13920,7 +13920,7 @@ impl Codegen {
         // is a plain block rather than the expression form, whose
         // placeholder value would only be discarded.
         self.state.write_indent();
-        self.state.write("{ fprintf(stderr_stream(), \"panic: %s\\n\", ");
+        self.write_failure_print("{ ", "panic: %s", node);
         let perr = self.emit_expr(*msg);
         if perr.is_some() {
           ret perr;
@@ -13968,7 +13968,7 @@ impl Codegen {
         }
         self.state.write(")) { ");
         if a.has_message {
-          self.state.write("fprintf(stderr_stream(), \"Assertion failed: %s\\n\", ");
+          self.write_failure_print("", "Assertion failed: %s", node);
           // MSVC-mode's own variadic call-site hoisting (see
           // `write_hoisted`'s callers) splices a vararg's temp
           // declaration BEFORE the enclosing statement - which, for a
@@ -14026,6 +14026,9 @@ impl Codegen {
           }
           self.state.write(assert_msg_scratch.out.build());
           self.state.write("); ");
+        } else {
+          self.write_failure_print("", "Assertion failed", node);
+          self.state.write("\"\"); ");
         }
         if self.test_mode {
           self.state.write("longjmp(__fun_test_jmp, 1); }\n");
@@ -17427,6 +17430,25 @@ impl Codegen {
     ret .None;
   }
 
+  // Opens the call that reports a failure: `text`, then where in the source
+  // it happened. The caller writes the last argument and closes the call.
+  write_failure_print(str open, str text, Node node) {
+    self.state.write(open);
+    self.state.write("fprintf(stderr_stream(), \"");
+    self.state.write(text);
+    if node.has_pos && !equals(node.pos.filename, "") {
+      str shown = failure_path(node.pos.filename, self.base_dir, self.test_mode);
+      str escaped = c_string_escape(shown);
+      str path = replace_str(escaped, "%", "%%");
+      str at = format("\\n  at {str}:{num}:{num}", path, node.pos.line, node.pos.start_col);
+      self.state.write(at);
+      free(at);
+      free(path);
+      free(escaped);
+    }
+    self.state.write("\\n\", ");
+  }
+
   // Puts a counter in front of `stmt` when it is a counted statement of a
   // measured file (see `coverage_counts_statement`). One counter serves
   // every statement starting on the same line, so a line is either reached
@@ -17444,7 +17466,7 @@ impl Codegen {
     ) {
       ret;
     }
-    str path = cover_display_path(stmt.pos.filename, self.cover_pwd);
+    str path = cover_display_path(stmt.pos.filename, self.base_dir);
     if !cover_is_measured(path) {
       ret;
     }

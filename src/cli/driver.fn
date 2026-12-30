@@ -3156,7 +3156,6 @@ test "a coverage compile counts each measured statement once and leaves the test
   defer defines.free();
   CoverPlan plan;
   plan.out_path = "counts.cov";
-  plan.pwd = "";
   str out_path = "src/cli/coverage_samples/sample.cover.test.c";
   let lowered = compile_to_c_cover(
     "src/cli/coverage_samples/sample.fn",
@@ -4051,24 +4050,6 @@ pub fun apply_manifest_coverage(CoverOptions* cover) {
   }
 }
 
-// The working directory, with forward slashes, found once: the shell's
-// `PWD` isn't set by every shell (not by `cmd.exe` or PowerShell) and goes
-// stale when one that doesn't update it changes directory.
-Once working_dir_found;
-str working_dir_path;
-
-// The directory absolute paths are shown relative to in a coverage report
-// (empty when it can't be found, leaving paths as they came).
-fun _cover_pwd() str {
-  if working_dir_found.begin() {
-    str found = current_dir();
-    working_dir_path = replace_char(found, '\\', '/');
-    free(found);
-    working_dir_found.finish();
-  }
-  ret working_dir_path;
-}
-
 // Where the test binary built for `input` writes its raw counts. Absolute
 // when the working directory is known, so a test that changes directory
 // cannot send them somewhere else.
@@ -4076,7 +4057,7 @@ fun _cover_counts_path(str input, str tag) str {
   str name = format("{str}{str}.cov", strip_ext(basename(input)), tag);
   make_dir_all(out_dir());
   str rel = path_join(out_dir(), name);
-  str pwd = _cover_pwd();
+  str pwd = working_dir();
   if equals(pwd, "") {
     ret rel;
   }
@@ -4250,7 +4231,6 @@ pub fun run_tests(
     c_path = default_c_path(input, ".test.c");
   }
   CoverPlan plan;
-  plan.pwd = _cover_pwd();
   plan.out_path = _cover_counts_path(input, ".test");
   CoverPlan* plan_ptr = nil;
   if cover.enabled {
@@ -4458,7 +4438,6 @@ fun _run_tests_captured(
 
   str c_path = default_c_path(input, format(".w{num}.test.c", compile_tag));
   CoverPlan plan;
-  plan.pwd = _cover_pwd();
   plan.out_path = _cover_counts_path(input, format(".w{num}", compile_tag));
   CoverPlan* plan_ptr = nil;
   if cover.enabled {
@@ -4624,6 +4603,16 @@ fun _slow_line_ms(str line) num {
   ret parse_int(number);
 }
 
+// Line `number` of the file at `path` without its indentation, or an empty
+// string when it can't be read.
+fun _source_line(str path, num number) str {
+  str source = read_to_string(path);
+  defer free(source);
+  Vec<str> lines = split_lines(source);
+  defer _free_strs(&lines);
+  ret number > 0 && number <= lines.len ? trim(lines.get(number - 1)) : format("");
+}
+
 impl _TestOutput {
   // Reads `line`: true when it ends a test, `*name` then being its name.
   take(str line, str* name) flag {
@@ -4636,17 +4625,21 @@ impl _TestOutput {
       } else {
         self.failed += 1;
         live_say(format("      {str} {str}", tinted(.Bad, "✗"), *name));
-        for line_of_why : self.why {
-          live_say(format("        {str}", line_of_why));
-          free(line_of_why);
-        }
-        self.why.clear();
+        self.show_why();
       }
       ret true;
     }
-    if starts_with(line, "Assertion failed: ") {
+    if starts_with(line, "Assertion failed") || starts_with(line, "panic: ") {
       self.in_message = true;
-      self.why.push(substr(line, 18, len(line) - 18));
+      if starts_with(line, "Assertion failed: ") {
+        self.why.push(substr(line, 18, len(line) - 18));
+      } elif starts_with(line, "panic: ") {
+        self.why.push(format("{str}", line));
+      }
+      ret false;
+    }
+    if self.in_message && self.why_place(line) {
+      self.in_message = false;
       ret false;
     }
     if equals(line, "") || starts_with(line, "[Error]") || equals(line, "Slowest tests:") ||
@@ -4671,8 +4664,54 @@ impl _TestOutput {
     ret false;
   }
 
-  // Shows what a program that died without a failed test said last.
+  // Reads `line` as the `  at FILE:LINE:COLUMN` a failure ends with, and adds
+  // the place and the source line there to why the test failed.
+  why_place(str line) flag {
+    if !starts_with(line, "  at ") {
+      ret false;
+    }
+    str place = substr(line, 5, len(line) - 5);
+    num column_at = last_index_of_char(place, ':');
+    if column_at <= 0 {
+      free(place);
+      ret false;
+    }
+    str file_line = substr(place, 0, column_at);
+    defer free(file_line);
+    num line_at = last_index_of_char(file_line, ':');
+    if line_at <= 0 {
+      free(place);
+      ret false;
+    }
+    str path = substr(file_line, 0, line_at);
+    defer free(path);
+    str number = substr(file_line, line_at + 1, len(file_line) - line_at - 1);
+    defer free(number);
+    self.why.push(tinted(.Faint, place));
+    free(place);
+    str source = _source_line(path, parse_int(number));
+    if !equals(source, "") {
+      self.why.push(format("{str} {str}", tinted(.Faint, format("  {str} |", number)), source));
+    }
+    free(source);
+    ret true;
+  }
+
+  show_why() {
+    for line : self.why {
+      live_say(format("        {str}", line));
+      free(line);
+    }
+    self.why.clear();
+  }
+
+  // Shows what a program that died without a failed test said last, or only
+  // why when it said.
   show_held() {
+    if self.why.len > 0 {
+      self.show_why();
+      ret;
+    }
     for line : self.held {
       live_say(format("        {str}", line));
     }
@@ -4992,7 +5031,7 @@ pub fun run_test_suite(
   ctx.cover = cover;
   ctx.report = &report;
   if cover.enabled {
-    _cover_declare_lines(&report, &files, _cover_pwd());
+    _cover_declare_lines(&report, &files, working_dir());
   }
   ctx.timing = !equals(env_or("FUN_TEST_TIMING", ""), "");
   ctx.total_lower_ms = 0;
@@ -6905,6 +6944,38 @@ test "a path is shown relative to the working directory, and only when it really
   assert equals(cover_display_path("C:\\w\\proj\\src\\a.fn", "C:\\w\\proj"), "src/a.fn"), "expected a Windows path to be made relative to a Windows directory";
   assert equals(cover_display_path("/w/project/a.fn", "/w/pro"), "/w/project/a.fn"), "expected a sibling whose name starts the same not to be stripped";
   assert equals(cover_display_path("/other/src/a.fn", "/w/proj"), "/other/src/a.fn"), "expected a path elsewhere to stay absolute";
+}
+
+test "a failure names a file by its project path, and a shipped one keeps no outside path" {
+  assert equals(failure_path("/w/proj/src/a.fn", "/w/proj", false), "src/a.fn"), "expected a project path";
+  assert equals(
+    failure_path("/opt/fun/stdlib/std/vec.fn", "/w/proj", true),
+    "std/vec.fn"
+  ), "expected a standard library file to be named from std";
+  assert equals(failure_path("/home/me/a.fn", "/w/proj", false), "a.fn"), "expected only a name";
+  assert equals(
+    failure_path("/home/me/a.fn", "/w/proj", true),
+    "/home/me/a.fn"
+  ), "expected a test run to keep the whole path";
+}
+
+test "the live view reads a failure's message, its place and the source line there" {
+  str dir = _scratch_project("place");
+  str path = path_join(dir, "a.fn");
+  write_string(path, "test \"x\" {\n  assert 1 == 2;\n}\n");
+  _TestOutput output = _test_output_new();
+  defer output.free();
+  str name = "";
+  _ = output.take("chatter", &name);
+  _ = output.take("Assertion failed: one", &name);
+  _ = output.take("two", &name);
+  _ = output.take(format("  at {str}:2:3", path), &name);
+  _ = output.take("more chatter", &name);
+  assert output.why.len == 4, "expected two lines of message, the place and the source line";
+  assert equals(output.why.get(0), "one") && equals(output.why.get(1), "two");
+  assert contains(output.why.get(2), format("{str}:2:3", path)), output.why.get(2);
+  assert ends_with(output.why.get(3), "assert 1 == 2;"), output.why.get(3);
+  assert output.held.len == 2, "expected everything else to be held back";
 }
 
 test "project file discovery honors .gitignore rules, nested ones included" {
