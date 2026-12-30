@@ -282,6 +282,7 @@ test "keeps space after await before parenthesized receiver" {
   `fun pack(Box q) Box {
   `  ret q;
   `}
+  `
   `async fun f() num {
   `  Box q;
   `  num out = await (pack(q)).v;

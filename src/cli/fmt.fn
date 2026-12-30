@@ -1291,6 +1291,20 @@ fun _is_block_keyword(str text) flag {
   }
 }
 
+// True when the declaration starting at `idx` has a block, whatever says who
+// sees it or how it runs before the word that opens it.
+fun _starts_block_declaration(Vec<Token>* tokens, num idx) flag {
+  num i = idx;
+  for i >= 0 {
+    str text = token_text(tokens.get(i));
+    if !equals(text, "pub") && !equals(text, "export") && !equals(text, "async") {
+      ret _is_block_keyword(text);
+    }
+    i = _next_significant(tokens, i + 1);
+  }
+  ret false;
+}
+
 // The index where the type written just before `idx` begins, stepping
 // back over its generic arguments. Returns -1 when no type sits there.
 fun _type_start_before(Vec<Token>* tokens, num idx) num {
@@ -2470,7 +2484,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
     // while consecutive prototypes stay together.
     flag after_block = s.has_prev && equals(token_text(s.prev), "}");
     if s.brace_kinds.len == 0 && s.open_delims == 0 && s.at_stmt_start && after_block &&
-      _is_block_keyword(text) {
+      _starts_block_declaration(&tokens, i) {
       if s.pending_newlines < 2 {
         s.pending_newlines = 2;
       }
@@ -3131,6 +3145,18 @@ test "formats a function body with one statement per line" {
   assert contains(out, "fun main() num {"), "expected the signature on its own line";
   assert contains(out, "  ret 0;"), "expected the body indented by two spaces";
   assert contains(out, "\n}"), "expected the closing brace on its own line";
+}
+
+test "a declaration with a block stands apart from the one before it" {
+  str src = `async fun a() {
+  `}
+  `pub async fun b() {
+  `}
+  `export fun c() {
+  `}`;
+  let out = format_source(src, "t.fn").unwrap();
+  assert contains(out, "}\n\npub async fun b()"), out;
+  assert contains(out, "}\n\nexport fun c()"), out;
 }
 
 test "keeps a blank line between declarations" {
