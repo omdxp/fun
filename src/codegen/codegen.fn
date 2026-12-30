@@ -3282,6 +3282,7 @@ impl Codegen {
       }
     }
     self.hoist_insert_pos = qvt_hoist;
+    num q_enums_len = self.state.out.len();
 
     // Forward-declared ahead of the vtable struct, same as `emit_shape_
     // vtable_machinery`'s own identical line: a method can return the
@@ -3344,10 +3345,16 @@ impl Codegen {
     self.type_subst_param_names = prev_params;
     self.type_subst_arg_type_strs = prev_arg_names;
     self.type_subst_arg_is_pointer = prev_arg_ptrs;
+    str q_text = qvt_scratch.out.build();
     if q_write_err {
+      // The vtable is written again once what it names can be. Its enums
+      // already count as written, so they're kept.
+      if q_enums_len > 0 {
+        self.emit_hoisted(substr(q_text, 0, q_enums_len));
+      }
       ret .None;
     }
-    self.emit_hoisted(qvt_scratch.out.build());
+    self.emit_hoisted(q_text);
     self.shape_names.push(q_mangled);
     ret .Some(q_mangled);
   }

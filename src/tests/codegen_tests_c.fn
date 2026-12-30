@@ -5115,3 +5115,38 @@ test "a literal passed to a call in a declaration's initializer keeps its own ty
   str out = run_source(src, "initializer_call_literals", "initializer call literals");
   assert contains(out, "2 1 7 3"), format("expected each call's result, got: {str}", out);
 }
+
+test "an enum a shape's method takes is declared when another method's types come later" {
+  str src = `use std.c.io;
+  `use std.result;
+  `enum Way {
+  `  Own = 0,
+  `  Lent = 1,
+  `}
+  `shape Worker {
+  `  way(Way how) flag;
+  `  make(num n) Result<Id, str>;
+  `}
+  `compound Id {
+  `  num id;
+  `}
+  `compound Thing {
+  `  Way way;
+  `}
+  `impl Thing as Worker {
+  `  pub way(Way how) flag {
+  `    self.way = how;
+  `    ret how == .Own;
+  `  }
+  `  pub make(num n) Result<Id, str> {
+  `    ret .Ok(Id{id = n});
+  `  }
+  `}
+  `fun main() num {
+  `  Thing t = Thing{way = .Own};
+  `  printf("%d %lld\n", t.way(.Lent) ? 1 : 0, t.make(4).unwrap().id);
+  `  ret 0;
+  `}`;
+  str out = run_source(src, "shape_enum_param", "shape enum param");
+  assert contains(out, "0 4"), format("expected each method's result, got: {str}", out);
+}
