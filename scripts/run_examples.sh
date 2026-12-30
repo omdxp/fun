@@ -84,8 +84,8 @@ to_fun_path() {
 }
 
 is_runnable_file() {
-  # runnable if it defines fun main(
-  grep -Eq '^[[:space:]]*fun[[:space:]]+main[[:space:]]*\(' "$1"
+  # runnable if it defines fun main( or async fun main(
+  grep -Eq '^[[:space:]]*(async[[:space:]]+)?fun[[:space:]]+main[[:space:]]*\(' "$1"
 }
 
 is_expected_fail() {
@@ -172,6 +172,7 @@ run_with_timeout() {
 expected_content_for() {
   case "$1" in
     "examples/test.fn") printf '%s' $'The factorial of' ;;
+    "examples/advanced/array_functions.fn") printf '%s' $'7\n4\n9\n8 right\n6.5' ;;
     "examples/advanced/array_copies.fn") printf '%s' $'0.5 0.5 0.25\n0.5 0.25 5' ;;
     "examples/advanced/operator_operands.fn") printf '%s' $'picked 20\nlane 3' ;;
     "examples/advanced/conditional_calls.fn") printf '%s' $'0 -1\nhits 1, taken 2\napple banana cherry' ;;
