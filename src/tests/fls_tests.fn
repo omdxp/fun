@@ -1044,6 +1044,34 @@ test "TARGET_OS and TARGET_ARCH resolve as constants naming this machine" {
     contains(arch_hover, host_arch_name()), arch_hover;
 }
 
+test "TARGET_OS read by an imported file is no error in the file importing it" {
+  str base = "fun-out/fls_target_import";
+  make_dir_all(base);
+  write_string(
+    "fun-out/fls_target_import/places.fn",
+    "pub fun place() str {\n  ret TARGET_OS;\n}\n"
+  );
+  defer remove_file("fun-out/fls_target_import/places.fn");
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  DiagnosticsCache dcache = diagnostics_cache_new();
+  defer dcache.free();
+  Document doc;
+  doc.uri = "file:///fun-out/fls_target_import/main.fn";
+  doc.path = "fun-out/fls_target_import/main.fn";
+  doc.text = `use std.io;
+  `use places;
+  `
+  `fun main() {
+  `  println(place());
+  `}`;
+  doc.version = 1;
+  Vec<Diagnostic> found = diagnose(&reads, &dcache, doc);
+  defer free_diagnostics(&found);
+  str first = found.len > 0 ? found.get(0).message : "";
+  assert found.len == 0, first;
+}
+
 test "go-to-definition on PACKAGE_NAME/PACKAGE_VERSION jumps to a real, openable fun.toml URI" {
   // The synthetic node used to hardcode `pos.filename = "fun.toml"`, a
   // bare relative literal - path_to_uri prepends a bare "/" to any
