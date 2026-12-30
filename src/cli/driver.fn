@@ -8,6 +8,7 @@
 
 use ..parser.import_resolver;
 use ..parser.macro_names;
+use ..parser.notes;
 use cc_output;
 use msvc_env;
 use ..semantics.typecheck;
@@ -20,6 +21,7 @@ use ..ast.ast;
 use ..ast.ast_print;
 use manifest;
 use lower;
+use live;
 use coverage;
 use ..ast.coverage_lines;
 use deps;
@@ -105,6 +107,8 @@ pub compound Options {
   flag fmt_check_all;
   // `fun lint`'s `-summary`: print only the totals, not each warning.
   flag lint_summary;
+  // `-verbose`: `fun test` names every test as it ends.
+  flag verbose;
   // `-check`: `fun upgrade` only reports whether a newer release exists,
   // and `fun doc` only reports whether its pages are current.
   flag check;
@@ -174,6 +178,7 @@ fun _options_new() Options {
   o.fuzz_target = "";
   o.no_exec = false;
   o.obj = false;
+  o.verbose = false;
   o.keep_c = false;
   o.debug_info = false;
   o.show_help = false;
@@ -381,6 +386,7 @@ pub fun parse_args(str[] argv) Options {
   o.fmt_check = parsed.has("fmt-check");
   o.fmt_check_all = parsed.has("fmt-check-all");
   o.lint_summary = parsed.has("summary");
+  o.verbose = parsed.has("verbose");
   o.check = parsed.has("check");
   o.test_flag = parsed.has("test");
   o.fuzz_flag = parsed.has("fuzz");
@@ -1424,7 +1430,7 @@ fun _report_undeclared_macros(str output) {
           pos.start_col,
           pos.end_col
         );
-        writeln_to(Sink.Stderr, msg);
+        note(msg);
         free(msg);
       }
       .None -> {}
@@ -1440,10 +1446,10 @@ fun _print_cc_failure(ProcessResult r) {
   _report_undeclared_macros(r.stderr_text);
   _report_undeclared_macros(r.stdout_text);
   if !equals(r.stderr_text, "") {
-    writeln_to(Sink.Stderr, r.stderr_text);
+    note(r.stderr_text);
   }
   if !equals(r.stdout_text, "") {
-    writeln_to(Sink.Stderr, r.stdout_text);
+    note(r.stdout_text);
   }
 }
 
@@ -1453,7 +1459,7 @@ fun _run_cc(str[] argv) num {
   let result = run(argv);
   if result.is_err() {
     str msg = format("could not run the C compiler '{str}'", argv[0]);
-    writeln_to(Sink.Stderr, msg);
+    note(msg);
     free(msg);
     ret 1;
   }
@@ -1462,7 +1468,7 @@ fun _run_cc(str[] argv) num {
     _print_cc_failure(r);
   } else {
     if !equals(r.stderr_text, "") {
-      writeln_to(Sink.Stderr, r.stderr_text);
+      note(r.stderr_text);
     }
     if !equals(r.stdout_text, "") {
       writeln_to(Sink.Stdout, r.stdout_text);
@@ -1535,7 +1541,7 @@ fun _compile_with_msvc_bat(
       _quoted_args(&bat_link)
     )
   ) {
-    writeln_to(Sink.Stderr, "could not write MSVC build wrapper");
+    note("could not write MSVC build wrapper");
     ret 1;
   }
   Vec<str> bat_args;
@@ -1549,7 +1555,7 @@ fun _compile_with_msvc_bat(
   bat_args.free();
   remove_file(bat_path);
   if result.is_err() {
-    writeln_to(Sink.Stderr, "failed to spawn cmd.exe for MSVC build");
+    note("failed to spawn cmd.exe for MSVC build");
     ret 1;
   }
   ProcessResult r = result.unwrap();
@@ -1680,7 +1686,7 @@ fun _compile_with_cc(
   let result = run(argv);
   free_argv(argv);
   if result.is_err() {
-    writeln_to(Sink.Stderr, "could not spawn cl.exe");
+    note("could not spawn cl.exe");
     ret 1;
   }
   ProcessResult r = result.unwrap();
@@ -1689,10 +1695,10 @@ fun _compile_with_cc(
   }
   str filtered = _strip_cl_filename_echo(r.stdout_text);
   if !equals(filtered, "") {
-    writeln_to(Sink.Stderr, filtered);
+    note(filtered);
   }
   if !equals(r.stderr_text, "") {
-    writeln_to(Sink.Stderr, r.stderr_text);
+    note(r.stderr_text);
   }
   ret r.exit_code;
 }
@@ -2026,9 +2032,7 @@ fun _compile_c_to_exe_with(
   str override_cc = env_or("FUN_CC", "");
   if !equals(override_cc, "") {
     if is_freestanding_build() && compiler_is_msvc(override_cc) {
-      writeln_to(
-        Sink.Stderr,
-        "[Error]\na freestanding build needs gcc or clang; set FUN_CC to one"
+      note("[Error]\na freestanding build needs gcc or clang; set FUN_CC to one"
       );
       ret 1;
     }
@@ -2095,9 +2099,7 @@ fun _compile_c_to_exe_with(
   }
 
   str last = runtime_backend_is_windows() ? "cl" : "cc";
-  writeln_to(
-    Sink.Stderr,
-    format("no C compiler found (tried clang, gcc, {str}); set FUN_CC to override", last)
+  note(format("no C compiler found (tried clang, gcc, {str}); set FUN_CC to override", last)
   );
   ret 1;
 }
@@ -2280,9 +2282,18 @@ pub fun executable_path(str path) str {
 // Runs `exe_path` with `args`, inheriting this process's streams, and
 // returns its exit code.
 pub fun run_exe(str exe_path, Vec<str>* args) num {
+  Vec<str> argv_args = _exe_command(exe_path, args);
+  defer argv_args.free();
+  str[] argv = argv_from(&argv_args);
+  let code = spawn_inherited(argv);
+  free_argv(argv);
+  ret code;
+}
+
+// The command that runs `exe_path` with `args`.
+fun _exe_command(str exe_path, Vec<str>* args) Vec<str> {
   Vec<str> argv_args;
   argv_args.init(0);
-  defer argv_args.free();
   // Emscripten's own output (see `exe_suffix`) is a `.js` glue file, not
   // a native executable at all - it needs a JS runtime to run it, same
   // as any other `.js` file would.
@@ -2297,11 +2308,7 @@ pub fun run_exe(str exe_path, Vec<str>* args) num {
     argv_args.push(args.get(i));
     i = i + 1;
   }
-
-  str[] argv = argv_from(&argv_args);
-  let code = spawn_inherited(argv);
-  free_argv(argv);
-  ret code;
+  ret argv_args;
 }
 
 pub fun help_text() str {
@@ -2309,6 +2316,7 @@ pub fun help_text() str {
   `  fun -in <input.fn> [-fmt | -fmt-all | -fmt-diag | -fmt-check | -fmt-check-all] [-out <output>] [-no-exec] [-outf] [-ast] [-g] [-warn-unused] [-warn-unused-lenient] [-D name=value] [-help] [-- <program args>]
   `  fun test <input.fn>      compiles and runs just that file's own test blocks
   `  fun test [<dir>]         runs every test block found under <dir> (default '.')
+  `  fun test [<path>] -verbose    names every test as it ends, in place of the live view a terminal gets
   `  fun test [<path>] -cover [-cover-report lcov|cobertura|json|html|text[=file],...] [-cover-min <pct>] [-cover-exclude <path,...>]
   `                           measures code coverage while running the tests
   `  fun test [<path>] -memcheck   runs the tests under the built-in memory checker (leaks, double-frees, use-after-free)
@@ -4169,6 +4177,43 @@ fun _cover_finish(CoverReport* full, CoverOptions* cover) num {
   ret code;
 }
 
+// Runs `input`'s test program `exe` under the live view, which is open:
+// what failed and why stays on screen. Returns its exit code.
+fun _run_tests_live(str input, str exe, Vec<str>* args) num {
+  live_count(args.len > 0 ? 1 : _count_top_level_blocks(input, "test"));
+  _TestOutput output = _test_output_new();
+  defer output.free();
+  _TestOutput* reading = &output;
+  Vec<str> command = _exe_command(exe, args);
+  defer command.free();
+  str[] argv = argv_from(&command);
+  let ran = run_lines(argv, fun(str line) {
+    str name = "";
+    num failed = reading.failed;
+    if reading.take(line, &name) {
+      live_end(name, reading.failed > failed);
+    }
+  });
+  free_argv(argv);
+  num code = ran.is_ok() ? ran.unwrap() : 1;
+  if code != 0 && output.failed == 0 {
+    output.show_held();
+  }
+  live_close(
+    result_line(
+      _shown_path(input),
+      _run_summary(output.passed, output.failed, code),
+      live_ms(),
+      code != 0,
+      0
+    )
+  );
+  for line : output.slow {
+    println(tinted(.Faint, format("    slow  {str}", trim(line))));
+  }
+  ret code;
+}
+
 // Compiles `input` with its test blocks and runs them, passing `args` on
 // so a single test can be named. Returns the runner's exit code.
 // `no_exec` stops right after writing the C (to `out_override` when
@@ -4188,14 +4233,15 @@ pub fun run_tests(
   Vec<Define>* extra_defines,
   CoverOptions* cover,
   flag memcheck = false,
-  flag memcheck_leaks = false
+  flag memcheck_leaks = false,
+  flag verbose = false
 ) num {
   Vec<Define> defines = resolved_defines(extra_defines);
   defer defines.free();
 
   let dep_check = ensure_deps_resolved();
   if dep_check.is_some() {
-    writeln_to(Sink.Stderr, format("[Error]\n{str}", dep_check.unwrap()));
+    note(format("[Error]\n{str}", dep_check.unwrap()));
     ret 1;
   }
 
@@ -4222,6 +4268,10 @@ pub fun run_tests(
     mc_debug_info = true;
     prune_unreachable = false;
   }
+  flag live = !no_exec && !verbose && equals(env_or("FUN_TEST_TRACE", ""), "") && live_open(0);
+  if live {
+    live_doing(format("compiling {str}", basename(input)));
+  }
   let lowered = compile_to_c_cover(
     input,
     c_path,
@@ -4238,7 +4288,10 @@ pub fun run_tests(
     memcheck_leaks
   );
   if lowered.is_err() {
-    writeln_to(Sink.Stderr, format("[Error]\n{str}", lowered.unwrap_err()));
+    note(format("[Error]\n{str}", lowered.unwrap_err()));
+    if live {
+      live_close();
+    }
     ret 1;
   }
 
@@ -4252,10 +4305,13 @@ pub fun run_tests(
     remove_file(c_path);
   }
   if cc_code != 0 {
+    if live {
+      live_close();
+    }
     ret 1;
   }
 
-  let code = run_exe(exe, args);
+  let code = live ? _run_tests_live(input, exe, args) : run_exe(exe, args);
   remove_file(exe);
   if cover.enabled {
     CoverReport report = cover_report_new();
@@ -4334,6 +4390,8 @@ pub fun run_fuzz(
 
 compound SuiteTestResult {
   num exit_code;
+  // Whether it compiled and ran at all, rather than how it ended.
+  flag ran;
   str captured;
   // Wall-clock milliseconds spent lowering to C, in the C compiler, and
   // running the compiled test binary.
@@ -4388,6 +4446,7 @@ fun _run_tests_captured(
 ) SuiteTestResult {
   SuiteTestResult bad;
   bad.exit_code = 1;
+  bad.ran = false;
   bad.captured = "";
   bad.cover_text = "";
   bad.lower_ms = 0;
@@ -4452,7 +4511,13 @@ fun _run_tests_captured(
   argv_args.push(executable_path(exe));
   str[] argv = argv_from(&argv_args);
   let t_run = _wall_ms();
-  let result = run(argv);
+  StringBuilder captured = string_builder_init(4096);
+  defer captured.free();
+  StringBuilder* reading = &captured;
+  let result = run_lines(argv, fun(str line) {
+    reading.append(line);
+    reading.append_char('\n');
+  });
   let run_ms = _wall_ms() - t_run;
   free_argv(argv);
   remove_file(exe);
@@ -4461,9 +4526,9 @@ fun _run_tests_captured(
     bad.captured = "could not run test binary";
     ret bad;
   }
-  ProcessResult r = result.unwrap();
   SuiteTestResult ok;
-  ok.exit_code = r.exit_code;
+  ok.exit_code = result.unwrap();
+  ok.ran = true;
   ok.lower_ms = lower_ms;
   ok.cc_ms = cc_ms;
   ok.run_ms = run_ms;
@@ -4471,16 +4536,7 @@ fun _run_tests_captured(
   if cover.enabled {
     ok.cover_text = _cover_take_counts(plan.out_path);
   }
-  // A failed `assert`'s own "Assertion failed: ..." message goes to
-  // stderr (see StatementAssert's own codegen), so stdout alone never
-  // shows why a test actually failed - appended here rather than
-  // silently dropped, the same output a directly-run test binary would
-  // show in a real terminal, just not perfectly interleaved with it.
-  if !equals(r.stderr_text, "") {
-    ok.captured = format("{str}{str}", r.stdout_text, r.stderr_text);
-  } else {
-    ok.captured = r.stdout_text;
-  }
+  ok.captured = captured.build();
   ret ok;
 }
 
@@ -4508,6 +4564,176 @@ compound _TestSuiteWorkerCtx {
   num total_run_ms;
   flag memcheck;
   flag memcheck_leaks;
+  // Drawing the live view rather than printing a line a step.
+  flag live;
+  num tests;
+  num longest_name;
+}
+
+// `path` as the live view names it.
+fun _shown_path(str path) str {
+  ret starts_with(path, "./") ? substr(path, 2, len(path) - 2) : path;
+}
+
+// A test program's output, read a line at a time for the live view: what
+// passed, what failed and why. Whatever else the tests printed is held
+// back, and shown only when the program died without saying why.
+compound _TestOutput {
+  num passed;
+  num failed;
+  // Within a failed assertion's message, which may run over several lines.
+  flag in_message;
+  // Messages waiting for the line naming the test they're about.
+  Vec<str> why;
+  // The last lines held back.
+  Vec<str> held;
+  // The slowest tests, a line each, once they're slow enough to mind.
+  Vec<str> slow;
+}
+
+// How slow a test must be to be named after a run.
+const num _SLOW_TEST_MS = 1000;
+// How much of a crashed program's output is shown.
+const num _HELD_LINES = 30;
+
+fun _test_output_new() _TestOutput {
+  _TestOutput o;
+  o.passed = 0;
+  o.failed = 0;
+  o.in_message = false;
+  o.why.init(4);
+  o.held.init(_HELD_LINES);
+  o.slow.init(4);
+  ret o;
+}
+
+// The time in a `  2603.0ms  name` line of the slowest tests, or -1.
+fun _slow_line_ms(str line) num {
+  num at = index_of_str(line, "ms  ");
+  if at < 3 || !starts_with(line, "  ") {
+    ret -1;
+  }
+  str number = trim(substr(line, 0, at));
+  num i = 0;
+  for i < len(number) {
+    if (number[i] < '0' || number[i] > '9') && number[i] != '.' {
+      ret -1;
+    }
+    i += 1;
+  }
+  ret parse_int(number);
+}
+
+impl _TestOutput {
+  // Reads `line`: true when it ends a test, `*name` then being its name.
+  take(str line, str* name) flag {
+    flag passed = ends_with(line, " ... PASS");
+    if starts_with(line, "test: ") && (passed || ends_with(line, " ... FAIL")) {
+      self.in_message = false;
+      *name = substr(line, 6, len(line) - 15);
+      if passed {
+        self.passed += 1;
+      } else {
+        self.failed += 1;
+        live_say(format("      {str} {str}", tinted(.Bad, "✗"), *name));
+        for line_of_why : self.why {
+          live_say(format("        {str}", line_of_why));
+          free(line_of_why);
+        }
+        self.why.clear();
+      }
+      ret true;
+    }
+    if starts_with(line, "Assertion failed: ") {
+      self.in_message = true;
+      self.why.push(substr(line, 18, len(line) - 18));
+      ret false;
+    }
+    if equals(line, "") || starts_with(line, "[Error]") || equals(line, "Slowest tests:") ||
+      ends_with(line, " tests passed") {
+      self.in_message = false;
+      ret false;
+    }
+    if self.in_message {
+      self.why.push(format("{str}", line));
+      ret false;
+    }
+    if _slow_line_ms(line) >= 0 {
+      if _slow_line_ms(line) >= _SLOW_TEST_MS {
+        self.slow.push(format("{str}", line));
+      }
+      ret false;
+    }
+    if self.held.len == _HELD_LINES {
+      free(self.held.remove_at(0));
+    }
+    self.held.push(format("{str}", line));
+    ret false;
+  }
+
+  // Shows what a program that died without a failed test said last.
+  show_held() {
+    for line : self.held {
+      live_say(format("        {str}", line));
+    }
+  }
+
+  free() {
+    _free_strs(&self.why);
+    _free_strs(&self.held);
+    _free_strs(&self.slow);
+  }
+}
+
+fun _free_strs(Vec<str>* strs) {
+  for s : *strs {
+    free(s);
+  }
+  strs.free();
+}
+
+// What a run that ended with `code` comes to.
+fun _run_summary(num passed, num failed, num code) str {
+  if failed > 0 {
+    ret format("{num} of {num} failed", failed, failed + passed);
+  }
+  str tests = _counted(passed, "test", "tests");
+  ret code == 0 ? tests : format("stopped after {str}, exit code {num}", tests, code);
+}
+
+// Leaves a finished file's result above the live view, and for one that
+// failed, which tests did and why.
+fun _show_file_result(str path, SuiteTestResult* res, num longest) {
+  flag failed = res.exit_code != 0;
+  live_end(basename(path), failed);
+  num ms = res.lower_ms + res.cc_ms + res.run_ms;
+  str detail = "did not compile";
+  if res.ran {
+    detail = _run_summary(
+      count(res.captured, " ... PASS"),
+      count(res.captured, " ... FAIL"),
+      res.exit_code
+    );
+  }
+  live_say(result_line(_shown_path(path), detail, ms, failed, longest));
+  if !failed {
+    ret;
+  }
+  if !res.ran {
+    live_say(format("        {str}", replace_str(res.captured, "[Error]\n", "")));
+    ret;
+  }
+  _TestOutput output = _test_output_new();
+  defer output.free();
+  Vec<str> lines = split(res.captured, '\n');
+  defer lines.free();
+  str name = "";
+  for line : lines {
+    _ = output.take(line, &name);
+  }
+  if output.failed == 0 {
+    output.show_held();
+  }
 }
 
 // A run_test_suite worker: claims files one at a time from the shared
@@ -4530,7 +4756,11 @@ fun _test_suite_worker(raw* arg) raw* {
     }
     ctx.next_index = i + 1;
     str path = ctx.files.get(i);
-    println(format("  running {str}", path));
+    if ctx.live {
+      live_begin(basename(path));
+    } else {
+      println(format("  running {str}", path));
+    }
     ctx.lock.unlock();
 
     // `i`, not a per-worker id: a worker tag would get reused across
@@ -4561,10 +4791,16 @@ fun _test_suite_worker(raw* arg) raw* {
     ctx.total_lower_ms = ctx.total_lower_ms + res.lower_ms;
     ctx.total_cc_ms = ctx.total_cc_ms + res.cc_ms;
     ctx.total_run_ms = ctx.total_run_ms + res.run_ms;
+    num n = count(res.captured, " ... PASS");
+    ctx.tests += n;
+    if ctx.live {
+      _show_file_result(path, &res, ctx.longest_name);
+    }
     if res.exit_code == 0 {
       ctx.passed = ctx.passed + 1;
-      num n = count(res.captured, " ... PASS");
-      if ctx.timing {
+      if ctx.live {
+        // Shown already.
+      } elif ctx.timing {
         println(
           format(
             "  ok  {str}  ({num} tests)  lower {num}ms, cc {num}ms, run {num}ms",
@@ -4580,6 +4816,9 @@ fun _test_suite_worker(raw* arg) raw* {
       }
     } else {
       ctx.failed = ctx.failed + 1;
+      ctx.failed_files.push(path);
+    }
+    if res.exit_code != 0 && !ctx.live {
       println(format("  FAIL  {str}  (exit code {num})", path, res.exit_code));
       // Every test reporting PASS but the process still failing means the
       // run itself broke (a crash or a bad exit status at shutdown), not a
@@ -4588,7 +4827,6 @@ fun _test_suite_worker(raw* arg) raw* {
         println("  every test passed, but the test binary exited with a failure status");
       }
       print(res.captured);
-      ctx.failed_files.push(path);
     }
     ctx.lock.unlock();
   }
@@ -4683,7 +4921,8 @@ pub fun run_test_suite(
   Vec<Define>* extra_defines,
   CoverOptions* cover,
   flag memcheck = false,
-  flag memcheck_leaks = false
+  flag memcheck_leaks = false,
+  flag verbose = false
 ) num {
   str dir = root;
   if equals(dir, "") {
@@ -4759,7 +4998,16 @@ pub fun run_test_suite(
   ctx.total_lower_ms = 0;
   ctx.total_cc_ms = 0;
   ctx.total_run_ms = 0;
+  ctx.tests = 0;
+  ctx.longest_name = 0;
+  for path : test_files {
+    num wide = len(_shown_path(path));
+    if wide > ctx.longest_name {
+      ctx.longest_name = wide;
+    }
+  }
   let suite_start_ms = _wall_ms();
+  ctx.live = !verbose && !ctx.timing && live_open(test_files.len);
 
   // Each spawned file's own compiled test binary also sizes its OWN pool
   // to the full CPU count by default (see emit_test_runner); on Windows
@@ -4789,6 +5037,9 @@ pub fun run_test_suite(
   let start_rc = pool.start_all(_test_suite_worker, args);
   if start_rc != 0 {
     free(args_mem);
+    if ctx.live {
+      live_close();
+    }
     println(format("failed to start test worker threads (code {num})", start_rc));
     ret 1;
   }
@@ -4798,7 +5049,29 @@ pub fun run_test_suite(
   num passed = ctx.passed;
   num failed = ctx.failed;
 
-  println(format("\n{num}/{num} test files passed", passed, passed + failed));
+  if ctx.live {
+    str tests = _counted(ctx.tests, "test", "tests");
+    str of_files = _counted(passed + failed, "file", "files");
+    str took = short_time(live_ms());
+    live_close(
+      failed == 0 ? format(
+        "\n  {str} {str} in {str} passed in {str}",
+        tinted(.Good, "✓"),
+        tests,
+        of_files,
+        took
+      ) : format(
+        "\n  {str} {num} of {str} failed in {str}, {str} passed",
+        tinted(.Bad, "✗"),
+        failed,
+        of_files,
+        took,
+        tests
+      )
+    );
+  } else {
+    println(format("\n{num}/{num} test files passed", passed, passed + failed));
+  }
   if ctx.timing {
     println(
       format(
@@ -4819,7 +5092,9 @@ pub fun run_test_suite(
     println("\nFailed:");
     num j = 0;
     for j < failed_files.len {
-      println(format("  {str}", failed_files.get(j)));
+      println(
+        format("  {str}", ctx.live ? _shown_path(failed_files.get(j)) : failed_files.get(j))
+      );
       j = j + 1;
     }
     ret 1;
@@ -5083,19 +5358,25 @@ pub fun run_fuzz_suite(
 // block (`keyword` is `"test"` or `"fuzz"`). Shared scan behind
 // `run_test_suite` and `run_fuzz_suite`'s own filters.
 fun _declares_top_level_block(str path, str keyword) flag {
+  ret _count_top_level_blocks(path, keyword) > 0;
+}
+
+// How many blocks started by `keyword` the file at `path` declares.
+fun _count_top_level_blocks(str path, str keyword) num {
   if !exists(path) {
-    ret false;
+    ret 0;
   }
   str src = read_to_string(path);
   let lexed = tokenize(src, path);
   if lexed.is_err() {
-    ret false;
+    ret 0;
   }
   Vec<Token> tokens = lexed.unwrap();
-  // Deep: returns a plain `flag`, nothing aliasing these tokens' own
+  // Deep: returns a plain count, nothing aliasing these tokens' own
   // strings escapes this function.
   defer free_token_vec(&tokens);
 
+  num found = 0;
   num i = 0;
   for i + 1 < tokens.len {
     Token t = tokens.get(i);
@@ -5104,10 +5385,10 @@ fun _declares_top_level_block(str path, str keyword) flag {
       continue;
     }
     if tokens.get(i).type == .String {
-      ret true;
+      found += 1;
     }
   }
-  ret false;
+  ret found;
 }
 
 // Parses `input` and prints its own top-level nodes as a plain-text

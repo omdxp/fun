@@ -146,7 +146,8 @@ fun main(str[] args) num {
         &opts.defines,
         &opts.cover,
         opts.memcheck,
-        opts.memcheck_leaks
+        opts.memcheck_leaks,
+        opts.verbose
       );
     }
     ret run_tests(
@@ -161,7 +162,8 @@ fun main(str[] args) num {
       &opts.defines,
       &opts.cover,
       opts.memcheck,
-      opts.memcheck_leaks
+      opts.memcheck_leaks,
+      opts.verbose
     );
   }
   if equals(opts.subcommand, "fuzz") {
@@ -214,7 +216,8 @@ fun main(str[] args) num {
       &opts.defines,
       &opts.cover,
       opts.memcheck,
-      opts.memcheck_leaks
+      opts.memcheck_leaks,
+      opts.verbose
     );
   }
   if opts.fuzz_flag {
