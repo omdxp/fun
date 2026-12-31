@@ -5269,3 +5269,108 @@ test "an awaited or forked call takes arrays, defaults and shorthands as any oth
   assert contains(out, "16.5 13"), format("expected each sum, got: {str}", out);
   assert contains(out, "6 8"), format("expected each element, got: {str}", out);
 }
+
+test "a deferred call with values to print runs after a loop, and on every way out" {
+  str src = `use std.io;
+  `fun half(num n) Option<num> {
+  `  if n % 2 == 1 {
+  `    ret .None;
+  `  }
+  `  ret .Some(n / 2);
+  `}
+  `fun visit(num n) Option<num> {
+  `  num took = n * 2;
+  `  defer println_fmt("took {num} of {num}", took, n + 1);
+  `  if n > 9 {
+  `    ret .None;
+  `  }
+  `  for i : [1, 2] {
+  `    defer println_fmt("inner {num}", i);
+  `    if i == n {
+  `      break;
+  `    }
+  `    println_fmt("at {num}", i);
+  `  }
+  `  num h = half(n)?;
+  `  println_fmt("half {num}", h);
+  `  for i : [3] {
+  `    println_fmt("then {num}", i);
+  `  }
+  `  ret .Some(h);
+  `}
+  `fun main() {
+  `  _ = visit(10);
+  `  _ = visit(4);
+  `  _ = visit(1);
+  `}`;
+  str want = `took 20 of 11
+  `at 1
+  `inner 1
+  `at 2
+  `inner 2
+  `half 2
+  `then 3
+  `took 8 of 5
+  `inner 1
+  `took 2 of 2
+  ``;
+  str out = run_source(src, "defer_values", "defer values");
+  assert contains(out, want), format("expected each line in turn, got: {str}", out);
+  str msvc = replace_str(
+    run_source_forcing_msvc(src, "defer_values_msvc", "defer values, msvc"),
+    "\r",
+    ""
+  );
+  assert contains(msvc, want), format("expected the same lines, got: {str}", msvc);
+}
+
+test "a member named after an allocator runs under the memory checker" {
+  str src = `use std.c.mem;
+  `use std.io;
+  `shape Holds {
+  `  free();
+  `}
+  `compound Box {
+  `  num*         at;
+  `  fun(num) num malloc;
+  `}
+  `impl Box as Holds {
+  `  pub free() {
+  `    free(self.at);
+  `    println("freed");
+  `  }
+  `}
+  `fun twice(num n) num {
+  `  ret n * 2;
+  `}
+  `fun main() {
+  `  Box b = Box{at = malloc(8), malloc = twice};
+  `  Holds h = &b;
+  `  println_fmt("{num}", b.malloc(4));
+  `  h.free();
+  `}`;
+  ProcessResult r = run_source_result_memcheck(src, "memcheck_members", "memcheck members");
+  assert contains(r.stdout_text, "8") && contains(r.stdout_text, "freed"), format(
+    "expected both calls, got: {str}{str}",
+    r.stdout_text,
+    r.stderr_text
+  );
+}
+
+test "a condition comparing a field of a call's result has one pair of parentheses" {
+  str out = emit_c_with_imports(
+    `use std.vec;
+    `compound Step { num at; }
+    `fun main() {
+    `  Vec<Step> steps;
+    `  steps.init(0);
+    `  Step want = Step{at = 1};
+    `  if steps.get(0).at == want.at {
+    `    steps.free();
+    `  }
+    `}`,
+    "condition_parens",
+    "condition parens"
+  );
+  assert contains(out, "if (Vec__Step__get("), "expected no second pair of parentheses";
+}
