@@ -758,12 +758,14 @@ quick orientation.
   `std.shapes`' generic `To<str>`/`From<str>`.
 - `std.log`: structured logging (`LogLevel`, `LogFormat`, a `Logger`
   routed to any `std.io.Sink`, text or one-JSON-object-per-line output).
-  Text is colored on a terminal; `with_color(.Never)` or `(.Always)`
-  decides it instead.
+  Text is colored on a terminal and in CI logs; `with_color(.Never)` or
+  `(.Always)` decides it instead.
 - `std.term`: colors and styles for a terminal (`paint(.Green, "done")`,
   `style(.Red).bold().paint("failed")`), left out when the output is a file
-  or a pipe or `NO_COLOR` is set; `is_terminal`, `has_color` and `columns`
-  say what the output is, and `use_utf8` has a Windows console show UTF-8.
+  or a pipe or `NO_COLOR` is set, and kept in a GitHub or GitLab job, whose
+  log shows them, or when `FORCE_COLOR` is set; `is_terminal`, `has_color`
+  and `columns` say what the output is, and `use_utf8` has a Windows console
+  show UTF-8.
 - `std.shapes`: common shapes, `Sized`, `Display`, `Clearable`,
   `Iterator<T>`, and the generic conversion shapes `To<T>`/`From<T>`.
 - `std.time`, `std.rand`, `std.math`, `std.path`, `std.net`, and more.
