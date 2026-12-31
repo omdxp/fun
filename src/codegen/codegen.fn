@@ -17409,14 +17409,34 @@ impl Codegen {
   // back down to `start_index`, in reverse registration order, each as an
   // ordinary statement.
   emit_defers_from(num start_index) Option<CodegenErrorKind> {
+    let stmt_start = self.current_stmt_start_pos;
+    let hoist_start = self.hoist_insert_pos;
+    let closure_start = self.closure_stmt_pos;
     num i = self.defer_stack.len;
     for i > start_index {
       i = i - 1;
       let d = self.defer_stack.get(i);
+      // A deferred statement starts here. The position still tracked is
+      // that of the last statement written, which may sit in an inner
+      // block whose temps are out of reach by now.
+      if stmt_start.is_some() {
+        self.current_stmt_start_pos = .Some(self.state.out.len());
+        if self.closure_stmt_state == self.state {
+          self.closure_stmt_pos = self.current_stmt_start_pos;
+        }
+      }
       let derr = self.emit_body(*d);
       if derr.is_some() {
         ret derr;
       }
+    }
+    // The statement that left the scope carries on from its own start,
+    // moved along by whatever was hoisted ahead of the function.
+    self.current_stmt_start_pos = stmt_start;
+    self.closure_stmt_pos = closure_start;
+    if stmt_start.is_some() && hoist_start.is_some() && self.hoist_insert_pos.is_some() {
+      num moved = self.hoist_insert_pos.unwrap() - hoist_start.unwrap();
+      self.current_stmt_start_pos = .Some(stmt_start.unwrap() + moved);
     }
     ret .None;
   }
