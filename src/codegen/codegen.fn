@@ -8005,6 +8005,11 @@ impl Codegen {
         // Every binary operator besides `()`/`.`/`[]` already has an
         // identical C spelling; a plain `(left op right)` emission is
         // correct as-is.
+        // Taken before anything else is rendered, so only this outermost
+        // pair is left out: looking for an overloaded operator renders
+        // operands of its own.
+        flag own_parens = !self.suppress_next_expr_parens;
+        self.suppress_next_expr_parens = false;
         if equals(e.op, "()") {
           // A call's arguments are values of their own, whatever
           // declaration the call initializes.
@@ -8105,9 +8110,7 @@ impl Codegen {
         if (is_equality || is_ordering) && !_is_null_operand(e.left) &&
           !_is_null_operand(e.right) &&
           (self._operand_is_str(e.left) || self._operand_is_str(e.right)) {
-          flag sp = !self.suppress_next_expr_parens;
-          self.suppress_next_expr_parens = false;
-          if sp {
+          if own_parens {
             self.state.write("(");
           }
           if equals(e.op, "==") {
@@ -8132,19 +8135,16 @@ impl Codegen {
             self.state.write(e.op);
             self.state.write(" 0");
           }
-          if sp {
+          if own_parens {
             self.state.write(")");
           }
           ret .None;
         }
         // Operator overloading: `left op right` on a type with a
         // matching `impl` method (`op_add`, `op_eq`, ...) emits as a
-        // plain call instead of raw infix - already self-delimiting,
-        // so `suppress_next_expr_parens` is simply cleared rather than
-        // consumed the way the raw-infix path below consumes it.
+        // plain call instead of raw infix, which needs no parentheses.
         let dispatched = self.resolve_operator_dispatch(e.op, e.left, .Some(e.right));
         if dispatched.is_some() {
-          self.suppress_next_expr_parens = false;
           let target = dispatched.unwrap();
           // A generic impl's own operator method gets its C prototype
           // and body emitted here, at the first call site for this
@@ -8164,11 +8164,7 @@ impl Codegen {
           }
           ret self.emit_operator_call(target.recv, target.mangled, .Some(e.right));
         }
-        // Consumed here, one shot: only this outermost pair is skipped,
-        // never `e.left`/`e.right`'s own recursive `emit_expr` calls.
-        flag wrote_own_parens = !self.suppress_next_expr_parens;
-        self.suppress_next_expr_parens = false;
-        if wrote_own_parens {
+        if own_parens {
           self.state.write("(");
         }
         // C reads a bare integer literal as a 32-bit `int`, where `num` is
@@ -8206,7 +8202,7 @@ impl Codegen {
           self.state.write("))");
           // The binary expression's own parenthesis, when this branch
           // opened one.
-          if wrote_own_parens {
+          if own_parens {
             self.state.write(")");
           }
           ret .None;
@@ -8329,7 +8325,7 @@ impl Codegen {
         if did_assign_closure_coerce {
           self.state.write("))");
         }
-        if wrote_own_parens {
+        if own_parens {
           self.state.write(")");
         }
         ret .None;
