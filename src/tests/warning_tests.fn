@@ -855,6 +855,18 @@ test "a missing_return warning reports the function's own declaration line, not 
   assert saw_it, "expected a missing_return warning to fire";
 }
 
+test "a constant an array's size is made of is used" {
+  for uses : [
+    "fun main() { num[ROOM] a = [1, 2]; println_fmt(\"{num}\", a[0]); }",
+    "fun main() { num[3][ROOM - 1] a; a[0][0] = 1; println_fmt(\"{num}\", a[0][0]); }",
+    "fun first(num[ROOM] a) num { ret a[0]; } fun main() { println_fmt(\"{num}\", first([1, 2])); }",
+    "pub compound Kept { num[ROOM] a; } fun main() {}"
+  ] {
+    str src = format("const num ROOM = 2;\n{str}", uses);
+    assert !contains(notice(src, true), "unused constant"), uses;
+  }
+}
+
 test "an unused top-level const is noticed, a used one is not" {
   notices_unused(
     `const str NAME = "unused";
