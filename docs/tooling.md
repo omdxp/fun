@@ -20,7 +20,8 @@ fun main() {
 
 - **Declaration**: `test "description" { ... }` at the top level (like
   `fun`). The body reuses ordinary statement parsing, so `assert`,
-  `panic`, `if`/`for`, etc. all just work inside.
+  `panic`, `if`/`for`, etc. all just work inside. What `assert` and `panic`
+  print is a `str`; `format` writes any other value into one.
 - **Ignored by an ordinary compile**: `fun -in file.fn` never type-checks
   or emits `test` blocks at all, so a test referencing something broken
   doesn't stop the normal program from compiling.
