@@ -10285,6 +10285,23 @@ impl Codegen {
     ret recv_tmp_name;
   }
 
+  // Writes `member`, reached through `path`, ready to be called. The memory
+  // checker makes `free(` and its like macros, so a member with such a name
+  // goes in parentheses, where nothing follows it for the macro to take.
+  write_called_member(str path, str member) {
+    flag is_macro = self.memcheck &&
+      (equals(member, "malloc") || equals(member, "calloc") || equals(member, "realloc") ||
+      equals(member, "free"));
+    if is_macro {
+      self.state.write("(");
+    }
+    self.state.write(path);
+    self.state.write(member);
+    if is_macro {
+      self.state.write(")");
+    }
+  }
+
   // Emits `recv.method(args...)` as C `recv.vtable->method(recv.self,
   // args...)`, using `->` throughout when `recv` is a pointer to the
   // shape's fat-pointer struct. The dynamic-dispatch counterpart to
@@ -10306,10 +10323,9 @@ impl Codegen {
     if recv_r.is_pointer {
       sep = "->";
     }
-    self.state.write(recv_text);
-    self.state.write(sep);
-    self.state.write("vtable->");
-    self.state.write(method_name);
+    str vtable = format("{str}{str}vtable->", recv_text, sep);
+    defer free(vtable);
+    self.write_called_member(vtable, method_name);
     self.state.write("(");
     self.state.write(recv_text);
     self.state.write(sep);
@@ -10660,13 +10676,9 @@ impl Codegen {
     FnTypeSig*      sig,
     Node*           args_node
   ) Option<CodegenErrorKind> {
-    self.state.write(recv.text);
-    if recv.is_pointer {
-      self.state.write("->");
-    } else {
-      self.state.write(".");
-    }
-    self.state.write(field_name);
+    str path = format("{str}{str}", recv.text, recv.is_pointer ? "->" : ".");
+    defer free(path);
+    self.write_called_member(path, field_name);
     self.state.write("(");
     Vec<Node*> args;
     args.init(0);
