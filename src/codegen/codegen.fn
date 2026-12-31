@@ -8005,6 +8005,11 @@ impl Codegen {
         // Every binary operator besides `()`/`.`/`[]` already has an
         // identical C spelling; a plain `(left op right)` emission is
         // correct as-is.
+        // Taken before anything else is rendered, so only this outermost
+        // pair is left out: looking for an overloaded operator renders
+        // operands of its own.
+        flag own_parens = !self.suppress_next_expr_parens;
+        self.suppress_next_expr_parens = false;
         if equals(e.op, "()") {
           // A call's arguments are values of their own, whatever
           // declaration the call initializes.
@@ -8105,9 +8110,7 @@ impl Codegen {
         if (is_equality || is_ordering) && !_is_null_operand(e.left) &&
           !_is_null_operand(e.right) &&
           (self._operand_is_str(e.left) || self._operand_is_str(e.right)) {
-          flag sp = !self.suppress_next_expr_parens;
-          self.suppress_next_expr_parens = false;
-          if sp {
+          if own_parens {
             self.state.write("(");
           }
           if equals(e.op, "==") {
@@ -8132,19 +8135,16 @@ impl Codegen {
             self.state.write(e.op);
             self.state.write(" 0");
           }
-          if sp {
+          if own_parens {
             self.state.write(")");
           }
           ret .None;
         }
         // Operator overloading: `left op right` on a type with a
         // matching `impl` method (`op_add`, `op_eq`, ...) emits as a
-        // plain call instead of raw infix - already self-delimiting,
-        // so `suppress_next_expr_parens` is simply cleared rather than
-        // consumed the way the raw-infix path below consumes it.
+        // plain call instead of raw infix, which needs no parentheses.
         let dispatched = self.resolve_operator_dispatch(e.op, e.left, .Some(e.right));
         if dispatched.is_some() {
-          self.suppress_next_expr_parens = false;
           let target = dispatched.unwrap();
           // A generic impl's own operator method gets its C prototype
           // and body emitted here, at the first call site for this
@@ -8164,11 +8164,7 @@ impl Codegen {
           }
           ret self.emit_operator_call(target.recv, target.mangled, .Some(e.right));
         }
-        // Consumed here, one shot: only this outermost pair is skipped,
-        // never `e.left`/`e.right`'s own recursive `emit_expr` calls.
-        flag wrote_own_parens = !self.suppress_next_expr_parens;
-        self.suppress_next_expr_parens = false;
-        if wrote_own_parens {
+        if own_parens {
           self.state.write("(");
         }
         // C reads a bare integer literal as a 32-bit `int`, where `num` is
@@ -8206,7 +8202,7 @@ impl Codegen {
           self.state.write("))");
           // The binary expression's own parenthesis, when this branch
           // opened one.
-          if wrote_own_parens {
+          if own_parens {
             self.state.write(")");
           }
           ret .None;
@@ -8329,7 +8325,7 @@ impl Codegen {
         if did_assign_closure_coerce {
           self.state.write("))");
         }
-        if wrote_own_parens {
+        if own_parens {
           self.state.write(")");
         }
         ret .None;
@@ -10285,6 +10281,23 @@ impl Codegen {
     ret recv_tmp_name;
   }
 
+  // Writes `member`, reached through `path`, ready to be called. The memory
+  // checker makes `free(` and its like macros, so a member with such a name
+  // goes in parentheses, where nothing follows it for the macro to take.
+  write_called_member(str path, str member) {
+    flag is_macro = self.memcheck &&
+      (equals(member, "malloc") || equals(member, "calloc") || equals(member, "realloc") ||
+      equals(member, "free"));
+    if is_macro {
+      self.state.write("(");
+    }
+    self.state.write(path);
+    self.state.write(member);
+    if is_macro {
+      self.state.write(")");
+    }
+  }
+
   // Emits `recv.method(args...)` as C `recv.vtable->method(recv.self,
   // args...)`, using `->` throughout when `recv` is a pointer to the
   // shape's fat-pointer struct. The dynamic-dispatch counterpart to
@@ -10306,10 +10319,9 @@ impl Codegen {
     if recv_r.is_pointer {
       sep = "->";
     }
-    self.state.write(recv_text);
-    self.state.write(sep);
-    self.state.write("vtable->");
-    self.state.write(method_name);
+    str vtable = format("{str}{str}vtable->", recv_text, sep);
+    defer free(vtable);
+    self.write_called_member(vtable, method_name);
     self.state.write("(");
     self.state.write(recv_text);
     self.state.write(sep);
@@ -10660,13 +10672,9 @@ impl Codegen {
     FnTypeSig*      sig,
     Node*           args_node
   ) Option<CodegenErrorKind> {
-    self.state.write(recv.text);
-    if recv.is_pointer {
-      self.state.write("->");
-    } else {
-      self.state.write(".");
-    }
-    self.state.write(field_name);
+    str path = format("{str}{str}", recv.text, recv.is_pointer ? "->" : ".");
+    defer free(path);
+    self.write_called_member(path, field_name);
     self.state.write("(");
     Vec<Node*> args;
     args.init(0);
@@ -17409,14 +17417,34 @@ impl Codegen {
   // back down to `start_index`, in reverse registration order, each as an
   // ordinary statement.
   emit_defers_from(num start_index) Option<CodegenErrorKind> {
+    let stmt_start = self.current_stmt_start_pos;
+    let hoist_start = self.hoist_insert_pos;
+    let closure_start = self.closure_stmt_pos;
     num i = self.defer_stack.len;
     for i > start_index {
       i = i - 1;
       let d = self.defer_stack.get(i);
+      // A deferred statement starts here. The position still tracked is
+      // that of the last statement written, which may sit in an inner
+      // block whose temps are out of reach by now.
+      if stmt_start.is_some() {
+        self.current_stmt_start_pos = .Some(self.state.out.len());
+        if self.closure_stmt_state == self.state {
+          self.closure_stmt_pos = self.current_stmt_start_pos;
+        }
+      }
       let derr = self.emit_body(*d);
       if derr.is_some() {
         ret derr;
       }
+    }
+    // The statement that left the scope carries on from its own start,
+    // moved along by whatever was hoisted ahead of the function.
+    self.current_stmt_start_pos = stmt_start;
+    self.closure_stmt_pos = closure_start;
+    if stmt_start.is_some() && hoist_start.is_some() && self.hoist_insert_pos.is_some() {
+      num moved = self.hoist_insert_pos.unwrap() - hoist_start.unwrap();
+      self.current_stmt_start_pos = .Some(stmt_start.unwrap() + moved);
     }
     ret .None;
   }

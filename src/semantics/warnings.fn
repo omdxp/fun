@@ -318,9 +318,10 @@ fun _constant_truth(Node* node) Option<flag> {
   ret .None;
 }
 
-// Every type name `dt` spells: its own, and every one nested in its
-// generic arguments, tuple members, and function or closure signature
-// (`fun(Frame*) void` reads `Frame`).
+// Every name `dt` spells: its own, every one nested in its generic
+// arguments, tuple members, and function or closure signature
+// (`fun(Frame*) void` reads `Frame`), and those its array sizes are made
+// of (`num[ROOM]` reads `ROOM`).
 pub fun collect_dtype_reads(DataType* dt, Set<str>* out) {
   if dt == nil {
     ret;
@@ -333,6 +334,9 @@ pub fun collect_dtype_reads(DataType* dt, Set<str>* out) {
   }
   for m : dt.tuple_members {
     collect_dtype_reads(m, out);
+  }
+  for size : dt.array_brackets {
+    collect_reads(size, out);
   }
   FnTypeSig* sig = dtype_signature(dt);
   if sig != nil {

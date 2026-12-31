@@ -11,6 +11,7 @@ use std.result;
 use std.string;
 use std.sync;
 use std.sys;
+use std.term;
 use std.thread_spawn;
 use std.time;
 use std.vec;
@@ -51,8 +52,9 @@ compound LiveView {
 
 LiveView view;
 
-// Terminal facts are asked of the system here rather than through
-// `std.term`, whose runtime is newer than the release `fun` is built with.
+// The terminal is asked of the system here rather than through `std.term`,
+// which leaves a Windows console on UTF-8, where this one is put back as it
+// was found.
 
 // The Windows console on standard output: its width, or 0 without one,
 // once it's set to act on escape sequences and show UTF-8.
@@ -259,18 +261,7 @@ fun draw_view() {
 
 // `text` in `tint`, where colors show.
 pub fun tinted(Tint tint, str text) str {
-  ret tinted_if(view.live ? view.colored : log_has_color(), tint, text);
-}
-
-// Whether output that isn't on a terminal is shown in color all the same,
-// as GitHub's and GitLab's logs are.
-fun log_has_color() flag {
-  for name : ["FORCE_COLOR", "GITHUB_ACTIONS", "GITLAB_CI"] {
-    if !equals(env_or(name, ""), "") {
-      ret equals(env_or("NO_COLOR", ""), "");
-    }
-  }
-  ret false;
+  ret tinted_if(view.live ? view.colored : shows_color_anywhere(), tint, text);
 }
 
 fun tinted_if(flag colored, Tint tint, str text) str {

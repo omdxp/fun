@@ -6,8 +6,9 @@
 // println(style(.Red).bold().paint("failed"));
 // ```
 //
-// Text is only colored where it will show: on a terminal that takes colors.
-// Written to a file or a pipe it stays as it was. The usual variables are
+// Text is only colored where it will show: on a terminal that takes colors,
+// or in a GitHub or GitLab job, whose log shows them. Written to a file or
+// a pipe anywhere else it stays as it was. The usual variables are
 // respected: `NO_COLOR` turns colors off, `FORCE_COLOR` keeps them on
 // through a pipe, and `TERM=dumb` counts as no colors.
 
@@ -165,13 +166,27 @@ fun is_set(str name) flag {
   ret !equals(value, "") && !equals(value, "0");
 }
 
+// Whether output is shown in color even where it isn't on a terminal, as
+// GitHub's and GitLab's logs are, or as `FORCE_COLOR` asks for.
+pub fun shows_color_anywhere() flag {
+  if !equals(env_or("NO_COLOR", ""), "") {
+    ret false;
+  }
+  for name : ["FORCE_COLOR", "GITHUB_ACTIONS", "GITLAB_CI"] {
+    if is_set(name) {
+      ret true;
+    }
+  }
+  ret false;
+}
+
 // Whether text written to `sink` should be colored.
 pub fun has_color(Sink sink = .Stdout) flag {
   if !equals(env_or("NO_COLOR", ""), "") {
     ret false;
   }
   num fd = stream_of(sink);
-  if fd >= 0 && is_set("FORCE_COLOR") {
+  if fd >= 0 && shows_color_anywhere() {
     _ = __fun_term_enable_escapes(fd);
     ret true;
   }
@@ -199,6 +214,32 @@ test "a style wraps text in its colors and weight, and ends them after it" {
   assert equals(style(.Green).wrap("ok"), "\x1b[0;32mok\x1b[0m"), "expected green";
   assert equals(style(.BrightRed).on(.Black).bold().wrap("no"), "\x1b[0;1;91;40mno\x1b[0m"), "expected each part in turn";
   assert equals(style().dim().italic().underline().wrap("x"), "\x1b[0;2;3;4mx\x1b[0m"), "expected no color of its own";
+}
+
+sequential test "a job's log is colored, unless colors are turned off" {
+  str[] names = ["NO_COLOR", "FORCE_COLOR", "GITHUB_ACTIONS", "GITLAB_CI"];
+  Vec<str> before;
+  before.init(0);
+  defer before.free();
+  for name : names {
+    before.push(format("{str}", env_or(name, "")));
+    _ = clear_env(name);
+  }
+  flag plain = shows_color_anywhere();
+  _ = set_env("GITHUB_ACTIONS", "true");
+  flag in_job = shows_color_anywhere() && has_color();
+  _ = set_env("NO_COLOR", "1");
+  flag refused = shows_color_anywhere() || has_color();
+  for i, name :: names {
+    if equals(before.get(i), "") {
+      _ = clear_env(name);
+    } else {
+      _ = set_env(name, before.get(i));
+    }
+  }
+  assert !plain, "expected no colors where nothing asks for them";
+  assert in_job, "expected a job's log colored";
+  assert !refused, "expected NO_COLOR to turn them off";
 }
 
 test "text for a file is never colored" {

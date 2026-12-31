@@ -5610,3 +5610,31 @@ test "a compound literal naming a field twice is rejected" {
     "a 'V' literal sets 'x' twice"
   ), "expected the second value for one field rejected";
 }
+
+test "what an assert or a panic prints is text" {
+  accepts(
+    `fun words(num n) str { ret n > 0 ? "some" : "none"; }
+    `fun main() {
+    `  num n = 1;
+    `  assert n == 1, "one";
+    `  assert n == 1, words(n);
+    `  assert n == 1, n > 0 ? "above" : "below";
+    `  if n > 1 {
+    `    panic("above");
+    `  }
+    `}`,
+    "expected text, written out or made, accepted"
+  );
+  assert equals(
+    check("fun main() { dec d = 1.5; assert d > 1.0, d; }"),
+    "a message expects str, found dec: write it into one with `format`"
+  ), "expected a number to print rejected";
+  assert contains(
+    check("fun main() { num n = 1; panic(n); }"),
+    "a message expects str, found num"
+  ), "expected a panic's number rejected";
+  assert contains(
+    check("fun pick(num n) num { ret n > 0 ? n : panic(n); } fun main() {}"),
+    "a message expects str, found num"
+  ), "expected a panic inside an expression looked at too";
+}

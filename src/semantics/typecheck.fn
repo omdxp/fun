@@ -2830,7 +2830,8 @@ impl Checker {
         t.is_null_literal = true;
         ret t;
       }
-      .Panic(_) -> {
+      .Panic(message) -> {
+        self.check_message(message, env);
         CheckedType t = checked_unknown();
         t.is_panic_literal = true;
         ret t;
@@ -5637,6 +5638,20 @@ impl Checker {
     self.fail(format("a condition expects flag, found {str}", type_name(t)), condition);
   }
 
+  // What `assert` and `panic` print is text, C's own included: anything
+  // else has to be put into words first.
+  check_message(Node* message, TypeEnv* env) {
+    CheckedType t = self.infer(message, env);
+    if is_unknown(t) || can_assign(checked_of(.Str), t) ||
+      (t.base == .Chr && t.pointer_depth == 1) {
+      ret;
+    }
+    self.fail(
+      format("a message expects str, found {str}: write it into one with `format`", type_name(t)),
+      message
+    );
+  }
+
   // Walks an expression written as a statement, for the checks made
   // along the way rather than for the type it produces.
   walk_expr(Node* node, TypeEnv* env) {
@@ -5677,10 +5692,11 @@ impl Checker {
       .StatementAssert(a) -> {
         self.check_condition(a.condition, env);
         if a.has_message {
-          self.walk_expr(a.message, env);
+          self.check_message(a.message, env);
         }
       }
       .StatementDefer(inner)    -> { self.check_statement(inner, env); }
+      .Panic(_)                 -> { self.walk_expr(stmt, env); }
       .StatementFor(kind)       -> { self.check_for(stmt, kind, env); }
       .StatementFit(f)          -> { self.check_fit(f, env); }
       .Expression(_)            -> { self.walk_expr(stmt, env); }
