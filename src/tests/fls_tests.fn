@@ -12619,3 +12619,75 @@ test "semantic tokens read a loop condition, a field being set, a local named li
   assert _semantic_kind_at(out, 18, 16) == 6, "expected an address-of operand a variable, though a type shares its name";
   assert _semantic_kind_at(out, 20, 27) == 5, "expected a function used as a value a function";
 }
+
+// Where a test's cursor is: `text` without the `|` marking it.
+compound Marked {
+  str text;
+  num line;
+  num character;
+}
+
+fun _marked(str text) Marked {
+  num at = index_of_str(text, "|");
+  num line = 0;
+  num start = 0;
+  for i : 0..at {
+    if text[i] == '\n' {
+      line = line + 1;
+      start = i + 1;
+    }
+  }
+  ret Marked{
+    text      = format("{str}{str}", substr(text, 0, at), substr(text, at + 1, len(text) - at - 1)),
+    line      = line,
+    character = at - start
+  };
+}
+
+// The document `m` marks, under a uri of its own so that a shared cache
+// reads each one.
+fun _marked_doc(Marked m) Document {
+  Document doc = _audit_doc("marked.fn", m.text);
+  doc.uri = format("file:///marked.fn#{str}", m.text);
+  ret doc;
+}
+
+// A program around `statement`, with something to chain and something to
+// count.
+fun _around(str statement) str {
+  ret format(
+    `use std.term;
+    `use std.io;
+    `use std.vec;
+    `
+    `fun main() {
+    `  Vec<num> a;
+    `  num n = 3;
+    `  {str}
+    `}`,
+    statement
+  );
+}
+
+test "signature help answers right before the call's closing paren" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Marked first = _marked(_around("println(|);"));
+  assert contains(
+    signature_help(
+      &reads,
+      _marked_doc(first),
+      first.line,
+      first.character
+    ),
+    "println(str s)"
+  ), "expected the call the paren closes";
+  Marked last = _marked(_around(`str s = style(.White).paint("x", |);`));
+  str help = signature_help(
+    &reads,
+    _marked_doc(last),
+    last.line,
+    last.character
+  );
+  assert contains(help, "paint(Style* self, str text") && contains(help, `"activeParameter":2`), "expected the sink after the comma";
+}
