@@ -1,0 +1,15 @@
+use paint;
+
+fun called(Named it) str {
+  ret it.name();
+}
+
+// Every name here is paint.fn's.
+pub fun walls() num {
+  Color c = Color.Red;
+  Pair p = (1, 2);
+  if c == favourite() || called(&c)[0] != 'r' {
+    ret 0;
+  }
+  ret LIMIT + p.0;
+}

@@ -1,0 +1,37 @@
+pub compound Color {
+  num r;
+  num g;
+}
+
+pub shape Named {
+  title() str;
+}
+
+pub als Pair = (str, str);
+
+pub const num LIMIT = 9;
+
+pub compound Box<T> {
+  T first;
+  T second;
+}
+
+impl Color {
+  pub sum() num {
+    ret self.r + self.g;
+  }
+}
+
+impl Color as Named {
+  pub title() str {
+    ret "light";
+  }
+}
+
+pub fun favourite() Color {
+  ret Color{r = 1, g = 2};
+}
+
+pub fun twice<T>(T x) Box<T> {
+  ret Box<T>{first = x, second = x};
+}

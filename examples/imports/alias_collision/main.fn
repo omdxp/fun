@@ -1,15 +1,28 @@
-use std.c.io;
+// Modules that declare the same public names. A file that uses both says
+// which it means with an alias; one that imports a single one of them, as
+// walls.fn and lamps.fn do, just uses its names.
+
+use std.io;
 use mod1 as one;
 use mod2 as two;
+use paint;
+use light as lit;
+use walls;
+use lamps;
+
+fun last_word(lit.Pair p) str {
+  ret p.1;
+}
 
 fun main() {
-  num a = one.pick();
-  num b = two.pick();
+  println_fmt("{num} {num}", one.pick(), two.pick());
 
-  if a == 1 && b == 2 {
-    printf("alias imports ok\n");
-    ret;
-  }
+  // Types, constants and generics too. paint.fn's need no alias here.
+  Color wall = favourite();
+  lit.Color lamp = lit.favourite();
+  let box = lit.twice("x");
+  println_fmt("{str} {num} {str}{str}", wall.name(), lamp.sum(), box.first, box.second);
+  println_fmt("{num} {num} {str}", LIMIT, lit.LIMIT, last_word(("a", "b")));
 
-  printf("alias imports failed: %d %d\n", a, b);
+  println_fmt("{num} {num}", walls(), lamps());
 }

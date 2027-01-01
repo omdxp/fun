@@ -1,0 +1,15 @@
+use light;
+
+fun called(Named it) str {
+  ret it.title();
+}
+
+// And here light.fn's.
+pub fun lamps() num {
+  Color c = Color{r = 3, g = 4};
+  Pair p = ("a", "b");
+  if called(&c)[0] != 'l' || p.1[0] != 'b' {
+    ret 0;
+  }
+  ret LIMIT + c.sum() + favourite().sum();
+}

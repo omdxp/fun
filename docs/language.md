@@ -2009,9 +2009,8 @@ fun read_cr0() u64 {
   `../../foo/bar.fn`.
 - **Import alias**: `use mod1 as one;`, then call symbols as
   `one.some_fn()`.
-- **Duplicate export collisions**: import modules that export the same
-  public symbol by aliasing each module and calling through the alias
-  namespace:
+- **Two modules with the same public name**: alias each and say which one
+  is meant:
 
 ```fun
 // file: mod1.fn
@@ -2051,15 +2050,21 @@ fun main() {
   each file's code uses its own. In the generated C, an imported
   file's private name that another file also declares gets its file's
   name added (`near__clock`). A file's own private name also wins over a public
-  one of the same name from another file. A public name is still one
-  name for the whole program, so two `pub` declarations of it conflict.
+  one of the same name from another file.
+- **A public name means the one a file imports.** Two modules can each
+  declare a public `Color`, and a file that imports one of them uses that
+  one, whatever the rest of the program imports. Where a file imports
+  neither itself, the name means the one the fewest imports away. In the
+  generated C, all but one get their file's name added (`Color__paint`).
+- **A file that imports both has to say which it means.** `use paint as one;`
+  and `use light as two;` make them `one.Color` and `two.Color`. With only
+  one of them aliased, a plain `Color` is the other. With neither, using the
+  name is an error.
 - **A standard module the program doesn't import itself keeps out of its
   way.** `std.log` uses `std.term`, which declares a public `Color`; a
-  program that imports only `std.log` can still declare a `pub compound
-  Color` of its own, and each side uses its own. Import `std.term` too and
-  the two conflict, as any two public names do. The few types the
-  compiler itself relies on, such as `Option`, `Vec` and `Error`, can't be
-  declared again.
+  program that uses `std.log` can still declare a `Color` of its own, and
+  each side uses its own. The few names the compiler itself relies on, such
+  as `Option`, `Vec` and `Error`, can't be declared again.
 
 ## C Interop
 
