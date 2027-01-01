@@ -337,12 +337,6 @@ pub compound Codegen {
   // `y.symbol` reference could be misread as a receiver or type; each
   // site strips the alias prefix and resolves the rest unqualified.
   Vec<str>                   import_aliases;
-  // Exception to the rule above: `<alias>::<bare_name>` -> the real
-  // mangled name, for a function renamed at merge time because it
-  // collided with a differently aliased import. Checked by
-  // `lookup_alias_rename` before the plain unqualified name.
-  Vec<str>                   alias_rename_keys;
-  Vec<str>                   alias_rename_targets;
   // Every pending `defer` body in scope for the function being emitted,
   // in source order, plus frame markers (an index into `defer_stack`
   // where each block's defers begin). A deferred body is replicated as
@@ -971,8 +965,6 @@ pub fun codegen_new(CodegenState* state) Codegen {
   g.shape_decl_type_params.init(0);
   g.shape_decl_methods.init(0);
   g.import_aliases.init(0);
-  g.alias_rename_keys.init(0);
-  g.alias_rename_targets.init(0);
   g.defer_stack.init(0);
   g.defer_scope_starts.init(0);
   g.uses_fork = false;
@@ -8847,14 +8839,12 @@ impl Codegen {
           // `emit_method_call`, and gated on not already being a known
           // local so a same-named local shadows the alias.
           flag left_is_known_alias = false;
-          str known_alias_name = "";
           if recv_e.has_left {
             fit recv_e.left.kind {
               .Identifier(lname) -> {
                 if self.import_aliases.contains(lname) &&
                   self.lookup_local_type_name(lname).is_none() {
                   left_is_known_alias = true;
-                  known_alias_name = lname;
                 }
               }
               _ -> {}
@@ -8866,18 +8856,8 @@ impl Codegen {
               ret .Some(.UnsupportedNode);
             }
             fit recv_e.right.kind {
-              .Identifier(fname) -> {
-                // A collision-renamed function resolves to its mangled
-                // name here, falling back to the bare unqualified name
-                // when nothing matches.
-                let renamed = self.lookup_alias_rename(known_alias_name, fname);
-                if renamed.is_some() {
-                  callee_name = renamed.unwrap();
-                } else {
-                  callee_name = fname;
-                }
-              }
-              _ -> { ret .Some(.UnsupportedNode); }
+              .Identifier(fname) -> { callee_name = fname; }
+              _                  -> { ret .Some(.UnsupportedNode); }
             }
           } else {
             // `EnumName.Variant(args...)`, a tagged-union payload
@@ -11735,8 +11715,7 @@ impl Codegen {
               .Identifier(alias) -> {
                 if self.import_aliases.contains(alias) &&
                   self.lookup_local_type_name(alias).is_none() {
-                  str named = self.lookup_alias_rename(alias, method_name).unwrap_or(method_name);
-                  ret self._emit_prefixed_call(named, e.right, prefix);
+                  ret self._emit_prefixed_call(method_name, e.right, prefix);
                 }
               }
               _ -> {}
@@ -12068,12 +12047,7 @@ impl Codegen {
       .Identifier(alias_name) -> {
         if self.import_aliases.contains(alias_name) &&
           self.lookup_local_type_name(alias_name).is_none() {
-          let renamed = self.lookup_alias_rename(alias_name, field_name);
-          if renamed.is_some() {
-            self.state.write(renamed.unwrap());
-          } else {
-            self.state.write(field_name);
-          }
+          self.state.write(field_name);
           ret .None;
         }
       }
@@ -20201,22 +20175,6 @@ impl Codegen {
     ret .None;
   }
 
-  // Looks up whether `bare_name`, referenced through `alias`, was renamed
-  // at merge time after colliding with a differently-aliased import's
-  // same-named function. `.None` means no rename happened, and callers
-  // fall back to the bare unqualified name.
-  lookup_alias_rename(str alias, str bare_name) Option<str> {
-    str key = format("{str}::{str}", alias, bare_name);
-    num i = 0;
-    for i < self.alias_rename_keys.len {
-      if equals(self.alias_rename_keys.get(i), key) {
-        ret .Some(self.alias_rename_targets.get(i));
-      }
-      i = i + 1;
-    }
-    ret .None;
-  }
-
   // Infers a call argument's bare type name, for binding a generic
   // function's type parameter from its call site. Covers a known local, a
   // call to a registered plain function, a literal, and a plain field
@@ -25475,28 +25433,6 @@ impl Codegen {
           }
           _ -> {}
         }
-      }
-      // `one.pick()`/`two.pick()` importing two different modules that
-      // each define their own plain `pick()` collide in C's single
-      // global namespace - `lookup_alias_rename` renames the losing
-      // one (`two__pick`) at merge time, consulted only where a call
-      // site or declaration is actually emitted. A call site's own
-      // text still just reads the bare `pick` either way, so nothing
-      // above ever adds the renamed form itself; a bare name becoming
-      // reachable conservatively carries every alias's own renamed
-      // target for it along too, not just whichever one the program
-      // actually meant.
-      num ari = 0;
-      for ari < self.alias_rename_keys.len {
-        str key = self.alias_rename_keys.get(ari);
-        num sep = index_of_str(key, "::");
-        if sep >= 0 {
-          str bare_name = substr(key, sep + 2, len(key) - sep - 2);
-          if reachable.has(bare_name) {
-            reachable.add(self.alias_rename_targets.get(ari));
-          }
-        }
-        ari = ari + 1;
       }
       changed = reachable.len() != before;
     }

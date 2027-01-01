@@ -379,8 +379,6 @@ pub fun lower_to_c(
     cg.cover_out = cover.out_path;
   }
   cg.import_aliases = merged.aliases;
-  cg.alias_rename_keys = merged.alias_rename_keys;
-  cg.alias_rename_targets = merged.alias_rename_targets;
 
   let cg_err = cg.transpile(merged.nodes);
   fit cg_err {

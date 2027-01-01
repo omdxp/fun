@@ -7,6 +7,7 @@
 // type, so a gap in the checker never rejects a correct program.
 
 use ..ast.ast;
+use ..parser.private_names;
 use ..ast.constant;
 use ..lexer.token;
 use ..parser.datatype_defs;
@@ -1412,9 +1413,11 @@ fun _signature_of_shape_method(ShapeMethodSig m) FnSig {
 // sharing a name is a real collision regardless of which kinds they
 // are - not just two functions, or two globals.
 compound TopLevelSite {
-  str kind;
-  str file;
-  num line;
+  str  kind;
+  str  file;
+  num  line;
+  // Whether another module can declare the name too.
+  flag is_shareable;
 }
 
 compound Checker {
@@ -7748,6 +7751,18 @@ impl Checker {
   }
 }
 
+// Whether another module can declare `name` too: it's public, and neither
+// a C symbol's nor one the compiler knows by name.
+fun _is_shareable(str name, Node* node) flag {
+  if !node.flags.is_public || is_compiler_known(name) {
+    ret false;
+  }
+  fit node.kind {
+    .Function(f) -> { ret f.has_body; }
+    _            -> { ret true; }
+  }
+}
+
 // Registers `name` as declared at `node`, as `kind` (a human-readable
 // label: "a function", "a global variable", "a compound", "an enum"),
 // failing `checker` when another declaration already claimed it - a
@@ -7759,13 +7774,18 @@ fun _check_duplicate_top_level(Checker* checker, str name, str kind, Node* node)
   let existing = checker.declared_at.at(name);
   if existing.is_some() {
     TopLevelSite site = existing.unwrap();
+    // Two modules can share a public name, so what's wrong is a file that
+    // could mean either.
+    flag either = site.is_shareable && _is_shareable(name, node) && node.has_pos &&
+      !equals(site.file, node.pos.filename);
     checker.fail(
       format(
-        "'{str}' is already declared as {str} in {str}:{num}",
+        "'{str}' is already declared as {str} in {str}:{num}{str}",
         name,
         site.kind,
         site.file,
-        site.line
+        site.line,
+        either ? "; a file that imports both has to give one an alias, as in 'use module as other;'" : ""
       ),
       node
     );
@@ -7773,6 +7793,7 @@ fun _check_duplicate_top_level(Checker* checker, str name, str kind, Node* node)
   }
   TopLevelSite site;
   site.kind = kind;
+  site.is_shareable = _is_shareable(name, node);
   site.file = "";
   site.line = 0;
   if node.has_pos {
@@ -7818,6 +7839,7 @@ pub fun typecheck_program_with_aliases(
   Vec<Node>* nodes,
   Vec<str>*  aliases
 ) Result<flag, TypeError> {
+  drop_type_prefixes(nodes, aliases);
   Checker checker = _checker_new();
   defer _free_fn_sig_map_borrowed_keys(&checker.fns);
   defer checker.declared_at.free();

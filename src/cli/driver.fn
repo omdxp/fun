@@ -5950,8 +5950,7 @@ fun _lint_file(str file, LintOutcome* out) {
   defer free_node_tree(&merged.entry_nodes);
   defer free_node_tree(&merged.nodes);
   defer merged.aliases.free();
-  defer merged.alias_rename_keys.free();
-  defer merged.alias_rename_targets.free();
+  defer merged.shared_names.free();
   let alias_err = expand_type_aliases(&merged.nodes);
   if alias_err.is_some() {
     out.failures.push(format("{str}: error: {str}", file, alias_err.unwrap()));

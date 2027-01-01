@@ -22,6 +22,10 @@ const str NO_SIGNATURE = "null";
 // The signature help for the position `line`/`character` in `doc`, as
 // the result a client is sent.
 pub fun signature_help(AnalysisCache* cache, Document doc, num line, num character) str {
+  ret in_source_names(cache, doc, signature_help_text(cache, doc, line, character));
+}
+
+fun signature_help_text(AnalysisCache* cache, Document doc, num line, num character) str {
   Analyzed read = cache.of(doc);
   if !read.lexed {
     ret NO_SIGNATURE;

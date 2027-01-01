@@ -468,8 +468,7 @@ fun read_module(str root, str file) Result<DocModule, str> {
   defer free_node_tree(&merged.entry_nodes);
   defer free_node_tree(&merged.nodes);
   defer merged.aliases.free();
-  defer merged.alias_rename_keys.free();
-  defer merged.alias_rename_targets.free();
+  defer merged.shared_names.free();
   m.items = public_items(&merged.entry_nodes, file, text);
   ret .Ok(m);
 }

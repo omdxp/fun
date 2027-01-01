@@ -1721,10 +1721,8 @@ test "go-to-definition through an import alias picks the right module when both 
   // go-to-definition on a call through an alias always landed on the
   // first-merged module, regardless of which alias was actually
   // clicked, whenever two aliased modules declare a same-named
-  // function (mod1/mod2 here both declare `pick`, renamed to
-  // `two__pick` for mod2 by the merge - see `import_resolver.fn`'s own
-  // `alias_rename_keys` note - so a bare-name lookup always finds
-  // mod1's copy).
+  // function (mod1/mod2 here both declare `pick`, and a bare-name lookup
+  // always finds mod1's copy).
   write_string(
     "src/tests/fixtures/_alias_collision_mod1.fn",
     "pub fun pick() num {\n  ret 10;\n}\n"
@@ -11817,6 +11815,28 @@ test "hover inside a closure says how it captured a name" {
     "expected no capture note outside the closure, got: {str}",
     outside
   );
+}
+
+test "a name two modules share is shown as it's written" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  Document doc;
+  doc.path = "examples/imports/alias_collision/main.fn";
+  doc.uri = format("file:///{str}", doc.path);
+  doc.text = read_to_string(doc.path);
+  doc.version = 1;
+  num at = count(substr(doc.text, 0, index_of_str(doc.text, "  lit.Color lamp")), "\n");
+  // `lamp`, and then `favourite`, on `lit.Color lamp = lit.favourite();`.
+  str lamp = hover(&reads, doc, at, 13);
+  assert contains(lamp, "Color") && !contains(lamp, "Color__"), lamp;
+  str pick = hover(&reads, doc, at, 24);
+  assert contains(pick, "fun favourite() Color"), pick;
+  str found = definition(&reads, doc, at, 24);
+  assert contains(found, "alias_collision/light.fn"), found;
+  str offered = completion(&reads, doc, at, 23, false);
+  assert contains(offered, "\"favourite\"") && !contains(offered, "__light"), offered;
+  str hints = inlay_hints(&reads, doc, 0, 40);
+  assert !contains(hints, "__light"), hints;
 }
 
 test "go-to-definition and hover find a file's own private name when other files declare it too" {

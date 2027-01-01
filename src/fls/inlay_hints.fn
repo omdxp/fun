@@ -81,6 +81,10 @@ fun _declared_type_of(
 // below are identical either way, so both keywords need the hint
 // equally; only `let` used to get one.
 pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_line) str {
+  ret in_source_names(cache, doc, inlay_hints_text(cache, doc, start_line, end_line));
+}
+
+fun inlay_hints_text(AnalysisCache* cache, Document doc, num start_line, num end_line) str {
   Analyzed read = cache.of(doc);
   if !read.parsed || !read.lexed {
     ret "[]";
@@ -255,7 +259,7 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
         found = lookup_method(&program.nodes, type_name, callee_name, no_args);
       } elif name_idx >= 2 {
         // `m.min(...)` through a module alias: the module's own top-level
-        // function, renamed `m__min` when its name clashed in the merge.
+        // function, by what the merge called it.
         Token qualifier = tokens.get(name_idx - 2);
         if qualifier.type == .Identifier {
           str alias_target = import_alias_target_from_tokens(
@@ -264,11 +268,13 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
             token_word(qualifier)
           );
           if !equals(alias_target, "") {
-            found = lookup_top_level(&program.nodes, callee_name);
+            found = lookup_top_level(
+              &program.nodes,
+              given_name(&program.shared_names, alias_target, callee_name),
+              alias_target
+            );
             if found.is_none() {
-              str renamed = format("{str}__{str}", token_word(qualifier), callee_name);
-              found = lookup_top_level(&program.nodes, renamed);
-              free(renamed);
+              found = lookup_top_level(&program.nodes, callee_name);
             }
             is_method = false;
             free(alias_target);
