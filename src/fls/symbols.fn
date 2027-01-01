@@ -4052,7 +4052,8 @@ fun _apply_chain_index_unwraps(
 // `character`, or -1: the dot right before the cursor, or the one before
 // the word touching it. Two dots typed side by side read as one range
 // operator, so a dot added in front of `.bold()` leaves the cursor in the
-// middle of it, which counts too.
+// middle of it, which counts too, as does one added in front of a range's
+// own two (`a.|..n`).
 pub fun member_dot_before(Vec<Token>* tokens, num line, num character) num {
   num source_line = line + 1;
   num source_col = character + 1;
@@ -4065,8 +4066,8 @@ pub fun member_dot_before(Vec<Token>* tokens, num line, num character) num {
       continue;
     }
     if t.pos.line > source_line || (t.pos.line == source_line && t.pos.end_col > source_col) {
-      if token_is_operator(t, "..") && t.pos.line == source_line &&
-        t.pos.start_col + 1 == source_col {
+      if (token_is_operator(t, "..") || token_is_operator(t, "...")) &&
+        t.pos.line == source_line && t.pos.start_col + 1 == source_col {
         ret i;
       }
       break;

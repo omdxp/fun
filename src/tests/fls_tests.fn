@@ -12732,7 +12732,7 @@ test "a dot added to a chain split over several lines offers what comes before i
   }
 }
 
-test "a range's dots offer values, and a member of its far bound still completes" {
+test "a range's dots offer values, and a member of either bound completes" {
   AnalysisCache reads = analysis_cache_new();
   defer reads.free();
   for statement : [
@@ -12752,6 +12752,7 @@ test "a range's dots offer values, and a member of its far bound still completes
     "for i : 0..a.| {}",
     "for i : 0..a.|len {}",
     "for i : n..a.| {}",
+    "for i : a.|..n {}",
     "for i : a.len..a.|len {}"
   ] {
     str reply = _offered(&reads, statement);
