@@ -987,16 +987,17 @@ fun _push_c_inputs(Vec<str>* argv_args, str c_path, Vec<str>* objects) {
   }
 }
 
-// The flag that puts the objects MSVC leaves behind in the folder of the
-// generated C, `c_path`, rather than the one the build runs in. Its slash
-// is a forward one, since a backslash would escape a closing quote.
+// The folder MSVC leaves the objects of the program `c_path` in: one of its
+// own, since programs built at once may share C sources of the project's.
+fun msvc_objects_dir(str c_path) str {
+  str stem = ends_with(c_path, ".c") ? substr(c_path, 0, len(c_path) - 2) : c_path;
+  ret format("{str}.objects", stem);
+}
+
+// The flag naming that folder. Its slash is a forward one, since a
+// backslash would escape a closing quote.
 fun msvc_objects_flag(str c_path) str {
-  str dir = dirname(c_path);
-  // A bare file name has no folder of its own to give.
-  if equals(dir, "") || equals(dir, c_path) {
-    dir = ".";
-  }
-  ret format("/Fo:{str}/", dir);
+  ret format("/Fo:{str}/", msvc_objects_dir(c_path));
 }
 
 fun _append_compile_args(
@@ -1978,6 +1979,23 @@ fun _compile_in_parts(
   ret 0;
 }
 
+// Deletes the folder `dir` and the objects in it, which a linked program no
+// longer needs.
+fun _remove_objects(str dir) {
+  let listed = list_dir(dir);
+  if listed.is_ok() {
+    Vec<str> names = listed.unwrap();
+    defer names.free();
+    for name : names {
+      str object = path_join(dir, name);
+      _ = remove_file(object);
+      free(object);
+      free(name);
+    }
+  }
+  _ = remove_dir(dir);
+}
+
 // `compile_c_to_exe`, optionally with the C compiler's own optimizer on
 // (`-O2`, `/O2` for MSVC). Used by `fun build`, whose output is a program
 // that gets run many times, unlike the quick compile-and-run and test paths
@@ -1991,9 +2009,17 @@ pub fun compile_c_to_exe_mode(
   flag shared = false
 ) num {
   str manifest = _write_manifest_input(c_path, shared);
+  str objects = runtime_backend_is_windows() ? msvc_objects_dir(c_path) : "";
+  if !equals(objects, "") {
+    _ = make_dir_all(objects);
+  }
   num code = _compile_in_parts(c_path, exe_path, debug_info, optimize, shared, manifest);
   if code < 0 {
     code = _compile_c_to_exe_with(c_path, exe_path, debug_info, optimize, shared, manifest);
+  }
+  if !equals(objects, "") {
+    _remove_objects(objects);
+    free(objects);
   }
   if !equals(manifest, "") {
     _ = remove_file(manifest);
@@ -7260,7 +7286,7 @@ test "a shared library exports its entry file's pub functions and initializes it
   _ = remove_file(lib_path);
   // A Windows linker also writes the library's import library beside it,
   // and MSVC an exports file and its debug information.
-  for extra : ["game_test.lib", "game_test.exp", "game_test.pdb", "game.test-out.obj"] {
+  for extra : ["game_test.lib", "game_test.exp", "game_test.pdb"] {
     str beside = path_join("src/cli/shared_lib_fixtures", extra);
     _ = remove_file(beside);
     free(beside);
@@ -7573,15 +7599,36 @@ test "a program reads the OS and CPU it's built for as constants" {
   assert contains(c, format("\"{str}\"", target_os_name())), "expected the OS's name in the program";
 }
 
-test "an MSVC build leaves its objects beside the generated C" {
+test "an MSVC build puts its objects in a folder of the program's own" {
   Vec<str> argv;
   argv.init(8);
   defer argv.free();
   _append_compile_args(&argv, "cl", "fun-out/bin/prog.c", "prog.exe", false, false);
-  num objects_at = argv.index_of("/Fo:fun-out/bin/");
-  assert objects_at >= 0, "expected the objects in the folder of the C";
+  num objects_at = argv.index_of("/Fo:fun-out/bin/prog.objects/");
+  assert objects_at >= 0, "expected the objects beside the C";
   assert objects_at < argv.index_of("/link"), "expected the flag given to the compiler";
-  assert equals(msvc_objects_flag("prog.c"), "/Fo:./"), "expected a bare name to mean this folder";
+  assert equals(msvc_objects_flag("prog.c"), "/Fo:prog.objects/"), "expected a bare name to mean this folder";
+}
+
+test "a built program leaves no objects behind" {
+  str folder = "fun-out/driver_test_objects";
+  _ = make_dir_all(folder);
+  str c_path = path_join(folder, "tiny.c");
+  assert write_string(c_path, "int main(void) { return 0; }\n"), "expected the C written";
+  str exe = path_join(folder, format("tiny{str}", exe_suffix()));
+  assert compile_c_to_exe(c_path, exe, false) == 0, "expected it to build";
+  let left = list_dir(folder);
+  assert left.is_ok(), "expected the folder listed";
+  Vec<str> names = left.unwrap();
+  defer names.free();
+  for name : names {
+    assert !contains(name, ".obj"), name;
+    str path = path_join(folder, name);
+    _ = remove_file(path);
+    free(path);
+    free(name);
+  }
+  _ = remove_dir(folder);
 }
 
 test "an MSVC link takes the application manifest and makes no other" {

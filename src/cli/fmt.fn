@@ -1057,6 +1057,50 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
   ret false;
 }
 
+// Whether `t` can stand between the angle brackets of type arguments or
+// type parameters: part of a type, a bound or a default, never an operator
+// on values.
+fun _fits_type_args(Token t) flag {
+  if t.type == .Identifier || t.type == .Keyword || t.type == .Number ||
+    t.type == .NewLine || t.type == .Comment {
+    ret true;
+  }
+  fit token_text(t) {
+    ",", "*", ".", "|", ":", "=", "(", ")", "[", "]" -> { ret true; }
+    _ -> { ret false; }
+  }
+}
+
+// Whether the `>` at `idx` closes type arguments or parameters, rather than
+// comparing or shifting: a `<` opens them before it, with nothing but types
+// between.
+fun _closes_type_args(Vec<Token>* tokens, num idx) flag {
+  num angles = _is_close_run(token_text(tokens.get(idx)));
+  num brackets = 0;
+  num i = _prev_significant(tokens, idx);
+  for i >= 0 {
+    Token t = tokens.get(i);
+    str text = token_text(t);
+    if equals(text, "<") {
+      angles -= 1;
+      if angles <= 0 {
+        ret brackets == 0;
+      }
+    } elif _is_close_run(text) > 0 {
+      angles += _is_close_run(text);
+    } elif !_fits_type_args(t) {
+      ret false;
+    }
+    brackets += equals(text, ")") || equals(text, "]") ? 1 : 0;
+    brackets -= equals(text, "(") || equals(text, "[") ? 1 : 0;
+    if brackets < 0 {
+      ret false;
+    }
+    i = _prev_significant(tokens, i);
+  }
+  ret false;
+}
+
 // True when the `<` at `idx` opens explicit type arguments at a call
 // site (`ok<num, Error>(42)`) rather than comparing two values. Unlike
 // `_is_generic_open` (a type-annotation-position heuristic), this looks
@@ -1082,6 +1126,7 @@ fun _looks_like_call_generic_open(Vec<Token>* tokens, num idx) flag {
     ret false;
   }
   num depth = 0;
+  num brackets = 0;
   num cur = idx;
   for true {
     if cur >= tokens.len {
@@ -1110,9 +1155,9 @@ fun _looks_like_call_generic_open(Vec<Token>* tokens, num idx) flag {
       }
       continue;
     }
-    // A statement terminator or block delimiter means whatever this
-    // was, it was never a balanced bracketed run.
-    if equals(tt, ";") || equals(tt, "{") || equals(tt, "}") {
+    brackets += equals(tt, "(") || equals(tt, "[") ? 1 : 0;
+    brackets -= equals(tt, ")") || equals(tt, "]") ? 1 : 0;
+    if brackets < 0 || !_fits_type_args(tok) {
       ret false;
     }
     cur = cur + 1;
@@ -1474,7 +1519,7 @@ fun _needs_space_at(
     // A call or an index binds to the name before it, unlike a
     // parenthesized operand after a keyword or an operator.
     if _is_close_run(p) > 0 {
-      ret false;
+      ret !_closes_type_args(tokens, _prev_significant(tokens, idx));
     }
     if prev.type == .String {
       ret true;
@@ -3082,7 +3127,7 @@ pub fun format_source(str src, str filename) Result<str, str> {
     }
 
     if equals(text, "<") &&
-      (_is_generic_open(&tokens, i, _in_decl_only(&s)) ||
+      (s.angle_depth > 0 || _is_generic_open(&tokens, i, _in_decl_only(&s)) ||
       _looks_like_call_generic_open(
         &tokens,
         i

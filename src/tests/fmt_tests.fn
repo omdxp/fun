@@ -1334,3 +1334,20 @@ test "a very wide type, and a line with no room, stay out of the column" {
   assert contains(got, "const num A  = 1;\n"), got;
   assert contains(got, "const str C = aaa"), got;
 }
+
+test "a comparison keeps its spaces before a bracket, and type arguments have none" {
+  str src = `fun pick<T: num | dec = num>(T a, T b, flag c) num {
+  `  if a > (c ? b : 1) || a >> (b - 1) > 2 {
+  `    ret 1;
+  `  }
+  `  flag d = a < b && b > (a + 1);
+  `  flag e = f(a < b) > (2);
+  `  let r = ok<num, Vec<Box<str>>>(42);
+  `  let s = all<(num, str)>(rows<num[4]>(d));
+  `  Vec<num>[2] both;
+  `  ret d || e ? 2 : 3;
+  `}
+  ``;
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, src), got;
+}
