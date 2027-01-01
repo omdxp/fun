@@ -142,6 +142,27 @@ test "an expectation that never fires is an error" {
   ), "expected the unmet expectation to be reported";
 }
 
+test "what a tuple, a cast's type or an arm's other pattern names is read" {
+  str found = notice(
+    `compound Held { num n; }
+    `const num OTHER = 4;
+    `fun demo(raw* p) num {
+    `  num first = 1;
+    `  num second = 2;
+    `  (num, num) pair = (first, second);
+    `  let held = p as Held*;
+    `  fit pair.0 {
+    `    3, OTHER -> { ret held.n; }
+    `    _        -> { ret 0; }
+    `  }
+    `}`,
+    true
+  );
+  for name : ["first", "second", "Held", "OTHER"] {
+    assert !contains(found, format("'{str}'", name)), found;
+  }
+}
+
 test "a declaration nothing reads is noticed when asked" {
   notices_unused(
     `fun demo() void {

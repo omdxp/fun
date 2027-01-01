@@ -14,6 +14,7 @@ use ..ast.ast;
 use ..lexer.lexer;
 use ..lexer.token;
 use ..parser.import_resolver;
+use ..parser.private_names;
 use ..parser.parse_state;
 use ..parser.parser;
 use ..cli.manifest;
@@ -366,8 +367,7 @@ impl AnalysisCache {
         free_node_tree(&found.program.entry_nodes);
         free_node_tree(&found.program.nodes);
         found.program.aliases.free();
-        found.program.alias_rename_keys.free();
-        found.program.alias_rename_targets.free();
+        found.program.shared_names.free();
       }
       if found.has_symbols && !fast_done {
         free_global_symbols_snapshot(&found.symbols);
@@ -415,6 +415,11 @@ impl AnalysisCache {
     // to a full reparse whenever the range on hand was computed from
     // some other revision than the one actually being diffed against.
     if doc.edit_base_version != found.version {
+      ret false;
+    }
+    // A declaration read on its own doesn't get the names the merge told
+    // apart.
+    if found.program.shared_names.len() > 0 {
       ret false;
     }
     num old_idx = _decl_index_at_line(
@@ -743,8 +748,7 @@ impl AnalysisCache {
         free_node_tree(&a.program.entry_nodes);
         free_node_tree(&a.program.nodes);
         a.program.aliases.free();
-        a.program.alias_rename_keys.free();
-        a.program.alias_rename_targets.free();
+        a.program.shared_names.free();
       }
     }
     self.entries.remove(document_uri);
@@ -755,4 +759,14 @@ impl AnalysisCache {
     self.imports.files.free();
     self.imports.preload_cache.free();
   }
+}
+
+// `text`, an answer about `doc`, with the names the merge made up shown as
+// the source writes them.
+pub fun in_source_names(AnalysisCache* cache, Document doc, str text) str {
+  Analyzed read = cache.of(doc);
+  if !read.parsed {
+    ret text;
+  }
+  ret as_written(text, &read.program.shared_names);
 }

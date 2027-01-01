@@ -824,6 +824,17 @@ fun _starts_operand(Token t) flag {
   }
 }
 
+// Whether `text` can only come after a value: an operator with two sides,
+// another cast, or a ternary's `?` or `:`. `-`, `&` and `*` can start one
+// too, so they don't count.
+fun _only_follows_value(str text) flag {
+  fit text {
+    "-", "&", "*"            -> { ret false; }
+    "<", ">", "as", "?", ":" -> { ret true; }
+    _                        -> { ret _expects_operand(text); }
+  }
+}
+
 // Whether the token at `idx` sits directly in brackets nothing can be
 // declared in: a call's arguments, a grouped value or an array literal,
 // but not the parameters of a function written where it's used.
@@ -952,6 +963,11 @@ fun _is_pointer_star(Vec<Token>* tokens, num idx, Token prev, flag in_decl_only)
       // Before an operand it multiplies what was cast.
       if _starts_operand(tokens.get(after)) {
         ret false;
+      }
+      // What only follows a value, as in `p as u8* == q` or
+      // `c ? p as u8* : nil`, leaves the stars nothing to multiply.
+      if _only_follows_value(after_text) {
+        ret true;
       }
     }
   }

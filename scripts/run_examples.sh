@@ -185,6 +185,7 @@ expected_content_for() {
     "examples/imports/main.fn") printf '%s' $'grand_child\nchild' ;;
     "examples/imports/private_names/main.fn") printf '%s' $'113 20 4 7 9' ;;
     "examples/imports/pub_globals/main.fn") printf '%s' $'42 9 3 2.5' ;;
+    "examples/imports/alias_collision/main.fn") printf '%s' $'1 2\nblue 3 xx\n7 9 b\n8 19' ;;
     "examples/error_cases/undeclared_macro_name.fn") printf '%s' $'unknown identifier \'MISSING_WORDS\'\nundeclared_macro_name.fn:5:' ;;
     *) return 1 ;;
   esac

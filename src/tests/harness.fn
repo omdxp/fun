@@ -256,8 +256,6 @@ fun transpile_file_mode(str path, flag memcheck) Result<str, str> {
   cg.msvc_mode = equals(cc_name2, "cl") || equals(cc_name2, "cl.exe") ||
     (equals(cc_name2, "") && runtime_backend_is_windows());
   cg.import_aliases = merged.aliases;
-  cg.alias_rename_keys = merged.alias_rename_keys;
-  cg.alias_rename_targets = merged.alias_rename_targets;
   cg.memcheck = memcheck;
   if memcheck {
     // `-memcheck`'s own allocator/handler/leak-sweep functions are only
@@ -299,8 +297,6 @@ pub fun transpile_file_forcing_msvc(str path) Result<str, str> {
   Codegen cg = codegen_new(&st);
   cg.msvc_mode = true;
   cg.import_aliases = merged.aliases;
-  cg.alias_rename_keys = merged.alias_rename_keys;
-  cg.alias_rename_targets = merged.alias_rename_targets;
   if cg.transpile(merged.nodes).is_some() {
     ret .Err("codegen error");
   }
@@ -328,8 +324,6 @@ pub fun transpile_file_pruning(str path) Result<str, str> {
   Codegen cg = codegen_new(&st);
   cg.prune_unreachable = true;
   cg.import_aliases = merged.aliases;
-  cg.alias_rename_keys = merged.alias_rename_keys;
-  cg.alias_rename_targets = merged.alias_rename_targets;
   if cg.transpile(merged.nodes).is_some() {
     ret .Err("codegen error");
   }
@@ -373,8 +367,6 @@ pub fun transpile_file_forcing_msvc_with_debug_info(str path) Result<str, str> {
   cg.msvc_mode = true;
   cg.debug_info = true;
   cg.import_aliases = merged.aliases;
-  cg.alias_rename_keys = merged.alias_rename_keys;
-  cg.alias_rename_targets = merged.alias_rename_targets;
   if cg.transpile(merged.nodes).is_some() {
     ret .Err("codegen error");
   }

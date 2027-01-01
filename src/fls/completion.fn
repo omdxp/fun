@@ -71,6 +71,20 @@ pub fun completion(
   num            character,
   flag           snippets
 ) str {
+  ret in_source_names(
+    cache,
+    doc,
+    completion_text(cache, doc, line, character, snippets)
+  );
+}
+
+fun completion_text(
+  AnalysisCache* cache,
+  Document       doc,
+  num            line,
+  num            character,
+  flag           snippets
+) str {
   Vec<Item> items;
   items.init(64);
   defer items.free();

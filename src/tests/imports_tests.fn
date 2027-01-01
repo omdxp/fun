@@ -19,14 +19,16 @@ fun transpile_file(str path) Result<str, str> {
     ret .Err(parsed.unwrap_err());
   }
   let merged = parsed.unwrap();
+  let alias_err = expand_type_aliases(&merged.nodes);
+  if alias_err.is_some() {
+    ret .Err(alias_err.unwrap());
+  }
 
   CodegenState st = codegen_state_new();
   Codegen cg = codegen_new(&st);
   cg.import_aliases = merged.aliases;
-  cg.alias_rename_keys = merged.alias_rename_keys;
-  cg.alias_rename_targets = merged.alias_rename_targets;
   if cg.transpile(merged.nodes).is_some() {
-    ret .Err("codegen error");
+    ret .Err(format("codegen error: {str}", cg.error_note));
   }
   ret .Ok(st.out.build());
 }
@@ -55,8 +57,8 @@ test "two aliases exporting the same name are disambiguated" {
     "examples/imports/alias_collision/main.fn",
     "two aliases exporting the same name are disambiguated"
   );
-  assert contains(out, "pick"), "expected the colliding function to be emitted";
-  assert count(out, "pick(void) {") == 2, "expected one definition per aliased module";
+  assert contains(out, " pick(void) {"), "expected the first module's by its own name";
+  assert contains(out, " pick__mod2(void) {"), "expected the other's with its file's name added";
 }
 
 test "aliased std.io import: print_fmt emits its helpers" {
@@ -204,6 +206,79 @@ test "a program's public name wins over one in a standard module it doesn't impo
   // Imported by the program itself, the two are one name declared twice.
   str clash = check_file("src/tests/fixtures/ownname_main_bad.fn");
   assert contains(clash, "is already declared"), clash;
+}
+
+test "a public name two modules declare means the one a file imports" {
+  let out = emit_file(
+    "examples/imports/alias_collision/main.fn",
+    "a public name two modules declare means the one a file imports"
+  );
+  for name : [" favourite(void)", "favourite__light(void)", "Color__light__sum(", "LIMIT__light", "twice__str("] {
+    assert contains(out, name), format("expected {str} in the generated C", name);
+  }
+}
+
+// Writes `files`, each a name and its text, into `fun-out/<dir_name>` and
+// checks `main.fn` there; empty when nothing is wrong.
+fun check_files(str dir_name, (str, str)[] files, num count) str {
+  str dir = format("fun-out/{str}", dir_name);
+  make_dir_all(dir);
+  for i : 0..count {
+    write_string(format("{str}/{str}", dir, files[i].0), files[i].1);
+  }
+  str found = check_file(format("{str}/main.fn", dir));
+  for i : 0..count {
+    remove_file(format("{str}/{str}", dir, files[i].0));
+  }
+  ret found;
+}
+
+test "a file that imports two modules with the same public name has to say which" {
+  str first = "pub enum Shade { Red, Blue }\npub fun deep() num { ret 1; }\n";
+  str second = "pub compound Shade { num r; }\npub fun deep() num { ret 2; }\n";
+  str use_either = "fun main() num {\n  Shade s = Shade{r = 1};\n  ret s.r;\n}\n";
+  (str, str)[3] files = [
+    ("first.fn", first),
+    ("second.fn", second),
+    ("main.fn", format("use first;\nuse second;\n\n{str}", use_either))
+  ];
+  str either = check_files("_shared_either", files, 3);
+  assert contains(either, "'Shade' is already declared as an enum"), either;
+  assert contains(either, "has to give one an alias"), either;
+  // With one aliased, the plain name is the other.
+  files[2].1 = format("use first as one;\nuse second;\n\n{str}", use_either);
+  str fine = check_files("_shared_either", files, 3);
+  assert equals(fine, ""), fine;
+  // Nothing has to be said where the name isn't used.
+  files[2].1 = "use first;\nuse second;\n\nfun main() num {\n  ret 0;\n}\n";
+  str unused = check_files("_shared_either", files, 3);
+  assert equals(unused, ""), unused;
+}
+
+test "a program's module and one that imports std.term each have their own Color" {
+  (str, str)[4] files = [
+    ("paint.fn", "pub compound Color {\n  num r;\n}\n\npub fun paint(Color c) num { ret c.r; }\n"),
+    ("screen.fn", "use std.term;\n\npub fun shown(str text) str {\n  ret paint(Color.Red, text);\n}\n"),
+    ("walls.fn", "use paint;\n\npub fun walls() num {\n  ret paint(Color{r = 3});\n}\n"),
+    ("main.fn", "use std.io;\nuse screen;\nuse walls;\n\nfun main() {\n  println_fmt(\"{str} {num}\", shown(\"a\"), walls());\n}\n")
+  ];
+  str fine = check_files("_shared_std", files, 4);
+  assert equals(fine, ""), fine;
+}
+
+test "what's reached through an alias has the type its module gives it" {
+  (str, str)[2] files = [
+    (
+      "boxes.fn",
+      "pub als Pair = (num, str);\n\npub compound Box<T> {\n  T item;\n}\n\npub fun wrap<T>(T x) Box<T> {\n  ret Box<T>{item = x};\n}\n"
+    ),
+    (
+      "main.fn",
+      "use boxes as b;\n\nfun second(b.Pair p) str {\n  ret p.1;\n}\n\nfun main() {\n  b.Box<num> x = b.wrap(5);\n  num n = x.item;\n  let y = b.wrap(\"z\");\n  str s = y.item;\n  s = second((1, s));\n}\n"
+    )
+  ];
+  str fine = check_files("_shared_alias", files, 2);
+  assert equals(fine, ""), fine;
 }
 
 test "an alias-qualified read of a public global compiles" {

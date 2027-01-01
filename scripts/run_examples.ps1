@@ -208,6 +208,7 @@ try {
     'examples\imports\main.fn'                    = @('grand_child', 'child')
     'examples\imports\private_names\main.fn'      = @('113 20 4 7 9')
     'examples\imports\pub_globals\main.fn'        = @('42 9 3 2.5')
+    'examples\imports\alias_collision\main.fn'    = @('1 2', 'blue 3 xx', '7 9 b', '8 19')
     'examples\error_cases\undeclared_macro_name.fn' = @("unknown identifier 'MISSING_WORDS'", 'undeclared_macro_name.fn:5:')
   }
 

@@ -1,9 +1,9 @@
-// Keeps private top-level names private to their own file. Imports are
-// flattened into one program, so two files that each declare a private
-// `near`, `World` or `const SIZE` would otherwise collide. After the merge, every name
-// declared in more than one file gets a file-specific name on each of its
-// private declarations, with that file's own references renamed to match.
-// Public names keep their spelling, since other files refer to them.
+// Keeps the top-level names of different files apart. Imports are flattened
+// into one program, so two files that each declare a `near`, `World` or
+// `const SIZE` would otherwise collide. After the merge, a name declared in
+// more than one file gets a file-specific name on all but one of its
+// declarations, and every file's references are renamed to the one it
+// means: its own, or the one it imports.
 
 use ..ast.ast;
 use std.string;
@@ -11,6 +11,9 @@ use std.vec;
 use std.map;
 use std.set;
 use std.option;
+use std.range;
+use std.ctype;
+use std.c.mem;
 use std.path;
 use std.io;
 
@@ -51,6 +54,10 @@ fun declared_name(Node* n, flag* is_type, flag* binding) Option<str> {
       *is_type = true;
       ret .Some(s.name);
     }
+    .TypeAlias(a) -> {
+      *is_type = true;
+      ret .Some(a.name);
+    }
     .Variable(v) -> {
       if v.is_destructure {
         ret .None;
@@ -62,7 +69,6 @@ fun declared_name(Node* n, flag* is_type, flag* binding) Option<str> {
   }
 }
 
-// A short, C-safe tag for `file`, made unique among `used`.
 // The tag a private name declared in `file` gets when it has to be
 // separated: the file's name without its extension, letters and digits
 // kept and anything else made `_`. A second file with the same tag gets a
@@ -84,26 +90,160 @@ pub fun file_tag_base(str file) str {
   ret tag;
 }
 
-fun file_tag(str file, Set<str>* used) str {
-  str tag = file_tag_base(file);
-  str unique = tag;
-  num n = 2;
-  for used.has(unique) {
-    unique = format("{str}{num}", tag, n);
-    n += 1;
-  }
-  used.add(unique);
-  ret unique;
+// Each file's tag, given the first time one of its names needs one.
+compound Tags {
+  Map<str, str> of_file;
+  Set<str>      used;
 }
 
-// Renames colliding private top-level names in `nodes`, the merged program.
-// The entry file, `entry_file`, keeps its own names as written, so tools
-// reading it see them unchanged, unless another file makes one of them
-// public.
-pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
+fun tags_new() Tags {
+  Tags t;
+  t.of_file.init(8);
+  t.used = set_init<str>("", 8);
+  ret t;
+}
+
+impl Tags {
+  // A short, C-safe tag for `file`, no other file's.
+  get(str file) str {
+    let known = self.of_file.at(file);
+    if known.is_some() {
+      ret known.unwrap();
+    }
+    str tag = file_tag_base(file);
+    str unique = tag;
+    num n = 2;
+    for self.used.has(unique) {
+      unique = format("{str}{num}", tag, n);
+      n += 1;
+    }
+    self.used.add(unique);
+    self.of_file.put(file, unique);
+    ret unique;
+  }
+
+  free() {
+    self.of_file.free();
+    self.used.free();
+  }
+}
+
+// A name no source can spell, for when nothing is to match.
+const str NO_NAME = " ";
+
+// What a shared name is called after an import's alias: `one.pick` names
+// `given`, and so does the type `one.Color`, which is kept as `as_type`.
+compound Qualified {
+  str alias;
+  str as_type;
+  str given;
+}
+
+// A renaming: what `old` becomes, and what `name` becomes after an alias.
+// Both are the same name, but `old` is `NO_NAME` where a local hides it.
+// `made` counts the renamings by `old`. With `plain`, what's after an alias
+// loses the alias instead, where it's one of those names; a type does where
+// it's one of `aliased`, as the others are looked up with it.
+compound Rename {
+  str             name;
+  str             old;
+  str             new_name;
+  flag            is_type;
+  Vec<Qualified>* qualified;
+  num             made;
+  Set<str>*       plain;
+  Set<str>*       aliased;
+  // The function being renamed in, and the renaming around it.
+  FunctionNode*   within;
+  Rename*         outer;
+}
+
+fun rename_new(str name, str new_name, flag is_type, Vec<Qualified>* qualified) Rename {
+  ret Rename{
+    name      = name,
+    old       = name,
+    new_name  = new_name,
+    is_type   = is_type,
+    qualified = qualified,
+    made      = 0,
+    plain     = nil,
+    aliased   = nil,
+    within    = nil,
+    outer     = nil
+  };
+}
+
+impl Rename {
+  given() str {
+    self.made += 1;
+    ret self.new_name;
+  }
+
+  // Whether a local or parameter around here is called `name`.
+  is_local(str name) flag {
+    if self.within != nil && function_declares(self.within, name) {
+      ret true;
+    }
+    ret self.outer != nil && self.outer.is_local(name);
+  }
+
+  // `name` without the alias in front of it, as in `one__Color`, or `.None`
+  // when that's not what it is.
+  without_alias(str name) Option<str> {
+    for q : *self.qualified {
+      if starts_with(name, q.as_type) && self.aliased.has(name + len(q.as_type)) {
+        ret .Some(name + len(q.as_type));
+      }
+    }
+    ret .None;
+  }
+}
+
+// Makes `alias.name` in `n` plain `name`. False when it's something else.
+fun drop_alias(Node* n, ExprNode* e, Rename* r) flag {
+  if !equals(e.op, ".") || !e.has_left || !e.has_right {
+    ret false;
+  }
+  fit e.left.kind {
+    .Identifier(left) -> {
+      fit e.right.kind {
+        .Identifier(name) -> {
+          for q : *r.qualified {
+            if equals(left, q.alias) && r.plain.has(name) && !r.is_local(name) {
+              n.kind = .Identifier(name);
+              ret true;
+            }
+          }
+        }
+        _ -> {}
+      }
+    }
+    _ -> {}
+  }
+  ret false;
+}
+
+// Renames the right side of `alias.name`.
+fun rename_qualified(ExprNode* e, Rename* r) {
+  if !e.has_left {
+    ret;
+  }
+  fit e.left.kind {
+    .Identifier(left) -> {
+      for q : *r.qualified {
+        if equals(left, q.alias) {
+          e.right.kind = .Identifier(q.given);
+        }
+      }
+    }
+    _ -> {}
+  }
+}
+
+// Every top-level declaration in `nodes` that can collide.
+fun top_decls(Vec<Node>* nodes) Vec<TopDecl> {
   Vec<TopDecl> decls;
   decls.init(16);
-  defer decls.free();
   for n : *nodes {
     flag is_type = false;
     flag binding = false;
@@ -121,101 +261,206 @@ pub fun separate_private_names(Vec<Node>* nodes, str entry_file) {
       }
     );
   }
-  // Each file's tag, assigned the first time one of its names needs one.
-  Map<str, str> tags;
-  tags.init(8);
-  defer tags.free();
-  Set<str> used_tags = set_init<str>("", 8);
-  defer used_tags.free();
-  num i = 0;
-  for i < decls.len() {
-    TopDecl d = decls.get(i);
-    i += 1;
+  ret decls;
+}
+
+// Renames colliding private top-level names in `nodes`, the merged program.
+// The entry file, `entry_file`, keeps its own names as written, so tools
+// reading it see them unchanged, unless another file makes one of them
+// public.
+fun separate_private_names(Vec<Node>* nodes, str entry_file, Tags* tags) {
+  Vec<TopDecl> decls = top_decls(nodes);
+  defer decls.free();
+  Vec<Qualified> none;
+  none.init(0);
+  defer none.free();
+  for d : decls {
     if d.is_public || d.binding {
       continue;
     }
     // Only a name some other file also declares needs separating.
     flag elsewhere = false;
+    flag public_elsewhere = false;
     for other : decls {
       if equals(other.name, d.name) && !equals(other.file, d.file) {
         elsewhere = true;
-        break;
+        public_elsewhere = public_elsewhere || other.is_public || other.binding;
       }
     }
-    if !elsewhere {
+    if !elsewhere || (equals(d.file, entry_file) && !public_elsewhere) {
       continue;
     }
-    if equals(d.file, entry_file) {
-      flag public_elsewhere = false;
-      for other : decls {
-        if equals(other.name, d.name) && (other.is_public || other.binding) {
-          public_elsewhere = true;
-          break;
-        }
+    str renamed = format("{str}__{str}", d.name, tags.get(d.file));
+    Rename r = rename_new(d.name, renamed, d.is_type, &none);
+    num i = 0;
+    for i < nodes.len() {
+      Node cur = nodes.get(i);
+      if cur.has_pos && equals(cur.pos.filename, d.file) {
+        rename_node(&cur, &r);
+        nodes.set(i, cur);
       }
-      if !public_elsewhere {
+      i += 1;
+    }
+  }
+}
+
+// One `use`: the files at both ends, by their place in `ImportGraph.files`,
+// and the alias it was given, empty without one.
+compound Import {
+  num from;
+  num to;
+  str alias;
+}
+
+// Which file imports which, over the whole program.
+pub compound ImportGraph {
+  // The standard library's directory, ending in a slash.
+  str           std_dir;
+  Vec<str>      files;
+  Map<str, num> places;
+  Vec<Import>   imports;
+  // The places in `imports` of what each file imports, in order.
+  Vec<Vec<num>> from_file;
+}
+
+pub fun import_graph_new(str std_dir) ImportGraph {
+  ImportGraph g;
+  g.std_dir = std_dir;
+  g.files.init(32);
+  g.places.init(32);
+  g.imports.init(64);
+  g.from_file.init(32);
+  ret g;
+}
+
+// The results of looking for a file when there's none, or more than one.
+const num NOT_FOUND = -1;
+const num SEVERAL   = -2;
+
+impl ImportGraph {
+  place(str file) num {
+    let known = self.places.at(file);
+    if known.is_some() {
+      ret known.unwrap();
+    }
+    str kept = substr(file, 0, len(file));
+    num at = self.files.len();
+    self.files.push(kept);
+    self.places.put(kept, at);
+    Vec<num> none;
+    none.init(0);
+    self.from_file.push(none);
+    ret at;
+  }
+
+  // Notes that `from` imports `to`.
+  pub note(str from, str to, str alias = "") {
+    num start = self.place(from);
+    Import i = Import{from = start, to = self.place(to), alias = alias};
+    self.from_file.data[start].push(self.imports.len());
+    self.imports.push(i);
+  }
+
+  is_std(num file) flag {
+    ret starts_with(self.files.get(file), self.std_dir);
+  }
+
+  // The one of `among` that `file` imports, without an alias or with one.
+  // An alias already tells two apart, so the first of those will do.
+  direct(num file, Vec<num>* among, flag aliased) num {
+    num found = NOT_FOUND;
+    for i : self.from_file.get(file) {
+      Import one = self.imports.get(i);
+      if (len(one.alias) > 0) != aliased || one.to == found || !among.contains(one.to) {
         continue;
       }
-    }
-    let known = tags.at(d.file);
-    str tag = "";
-    if known.is_some() {
-      tag = known.unwrap();
-    } else {
-      tag = file_tag(d.file, &used_tags);
-      tags.put(d.file, tag);
-    }
-    str renamed = format("{str}__{str}", d.name, tag);
-    num j = 0;
-    for j < nodes.len() {
-      Node cur = nodes.get(j);
-      if cur.has_pos && equals(cur.pos.filename, d.file) {
-        rename_in(&cur, d.name, renamed, d.is_type);
-        nodes.set(j, cur);
+      if aliased {
+        ret one.to;
       }
-      j += 1;
+      if found != NOT_FOUND {
+        ret SEVERAL;
+      }
+      found = one.to;
     }
-  }
-}
-
-// Which of the standard library's files the program imports itself, rather
-// than through another of them.
-pub compound StdImports {
-  // The library's directory, ending in a slash.
-  str      dir;
-  Set<str> direct;
-}
-
-pub fun std_imports_new(str dir) StdImports {
-  ret StdImports{dir = dir, direct = set_init<str>("", 16)};
-}
-
-impl StdImports {
-  pub has_file(str file) flag {
-    ret starts_with(file, self.dir);
+    ret found;
   }
 
-  // Notes that `from` imports `file`, which is this table's to free.
-  pub note(str from, str file) {
-    if !self.has_file(from) && self.has_file(file) && !self.direct.has(file) {
-      self.direct.add(file);
-    } else {
-      free(file);
+  // The one of `among` the fewest imports away from `file`.
+  nearest(num file, Vec<num>* among) num {
+    Set<num> seen = set_init<num>(0, 32);
+    defer seen.free();
+    Vec<num> ring;
+    ring.init(8);
+    seen.add(file);
+    ring.push(file);
+    num found = NOT_FOUND;
+    for ring.len() > 0 && found == NOT_FOUND {
+      Vec<num> next;
+      next.init(8);
+      for at : ring {
+        for i : self.from_file.get(at) {
+          num to = self.imports.get(i).to;
+          if seen.has(to) {
+            continue;
+          }
+          seen.add(to);
+          next.push(to);
+          if among.contains(to) {
+            found = found == NOT_FOUND ? to : SEVERAL;
+          }
+        }
+      }
+      ring.free();
+      ring = next;
     }
+    ring.free();
+    ret found;
+  }
+
+  // Which of `declaring` a name written in `file` means: the file's own,
+  // the one it imports, or the nearest its imports bring along. The
+  // program's come before the standard library's that it doesn't import
+  // itself, and the library's before the program's for the library.
+  meant(num file, Vec<num>* declaring) num {
+    if declaring.contains(file) {
+      ret file;
+    }
+    num found = self.direct(file, declaring, false);
+    if found == NOT_FOUND {
+      found = self.direct(file, declaring, true);
+    }
+    if found != NOT_FOUND {
+      ret found;
+    }
+    Vec<num> own;
+    own.init(declaring.len());
+    defer own.free();
+    for d : *declaring {
+      if self.is_std(d) == self.is_std(file) {
+        own.push(d);
+      }
+    }
+    ret self.nearest(file, own.len() > 0 ? &own : declaring);
   }
 
   pub free() {
-    for file : self.direct {
-      free(file);
+    for f : self.files {
+      free(f);
     }
-    self.direct.free();
-    free(self.dir);
+    for one : self.from_file {
+      one.free();
+    }
+    self.files.free();
+    self.places.free();
+    self.imports.free();
+    self.from_file.free();
+    free(self.std_dir);
   }
 }
 
 // Whether the compiler itself knows the standard library's `name`, by that
 // spelling, so it can't be given up.
-fun is_compiler_known(str name) flag {
+pub fun is_compiler_known(str name) flag {
   if starts_with(name, "fmt_") {
     ret true;
   }
@@ -228,94 +473,415 @@ fun is_compiler_known(str name) flag {
   }
 }
 
-// Gives the standard library's public names up to the program's, where both
-// declare one and the program doesn't import the library's file itself:
-// `std.log` brings `std.term` along, which mustn't keep a program from a
-// `Color` of its own. The library's gets its file's name added, in every
-// file of the library's. Imported by the program, the two clash as any two
-// public names do.
-pub fun yield_std_names(Vec<Node>* nodes, StdImports* imports) {
-  Set<str> own = set_init<str>("", 64);
-  defer own.free();
-  for n : *nodes {
-    flag is_type = false;
-    flag binding = false;
-    let name = declared_name(&n, &is_type, &binding);
-    if name.is_some() && n.has_pos && n.flags.is_public && !imports.has_file(n.pos.filename) {
-      own.add(name.unwrap());
+// What the merged program calls `name`, which several files declare, where
+// it means the one in `file`.
+pub compound SharedName {
+  str file;
+  str name;
+  str given;
+}
+
+// What `name`, declared in `file`, is called in the merged program.
+pub fun given_name(Vec<SharedName>* shared, str file, str name) str {
+  for s : *shared {
+    if equals(s.name, name) && equals(s.file, file) {
+      ret s.given;
     }
   }
-  if own.len() == 0 {
-    ret;
+  ret name;
+}
+
+// `text` with every name `shared` gave shown as it's written in the source.
+// Takes `text` over.
+pub fun as_written(str text, Vec<SharedName>* shared) str {
+  for s : *shared {
+    num from = 0;
+    num at = index_of_str(text, s.given);
+    if at < 0 {
+      continue;
+    }
+    StringBuilder out = string_builder_init(len(text));
+    for at >= 0 {
+      num start = from + at;
+      num end = start + len(s.given);
+      str before = substr(text, from, at);
+      out.append(before);
+      free(before);
+      // A longer name that only begins the same isn't this one.
+      out.append(is_name_char(text[end]) ? s.given : s.name);
+      from = end;
+      at = index_of_str(text + from, s.given);
+    }
+    out.append(text + from);
+    free(text);
+    text = out.build();
+  }
+  ret text;
+}
+
+fun is_name_char(chr c) flag {
+  ret is_alnum(c) || c == '_';
+}
+
+// Tells apart the public name `name`, which the files at `declaring` each
+// declare. The one the entry file means keeps its spelling, the others get
+// their file's name added. Nothing is renamed when a file that uses the
+// name could mean either, which leaves it declared twice.
+fun separate_public_name(
+  Vec<Node>*       nodes,
+  ImportGraph*     graph,
+  Tags*            tags,
+  Vec<SharedName>* shared,
+  str              name,
+  flag             is_type,
+  Vec<num>*        declaring,
+  Vec<str>*        in_files,
+  str              entry_file
+) {
+  num kept = graph.meant(graph.place(entry_file), declaring);
+  if kept < 0 {
+    kept = declaring.get(0);
+    for d : *declaring {
+      if !graph.is_std(d) {
+        kept = d;
+        break;
+      }
+    }
+  }
+  Vec<num> meant;
+  meant.init(graph.files.len());
+  defer meant.free();
+  for file : 0..graph.files.len() {
+    meant.push(graph.meant(file, declaring));
+  }
+  Vec<Qualified> none;
+  none.init(0);
+  defer none.free();
+  for n : *nodes {
+    if n.has_pos && meant.get(graph.place(n.pos.filename)) == SEVERAL {
+      Rename look = rename_new(name, name, is_type, &none);
+      rename_node(&n, &look);
+      if look.made > 0 {
+        ret;
+      }
+    }
+  }
+  // What each declaring file's is called, in `declaring`'s order.
+  Vec<str> given;
+  given.init(declaring.len());
+  defer given.free();
+  num at = 0;
+  for d : *declaring {
+    str file = in_files.get(at);
+    at += 1;
+    if d == kept {
+      given.push(name);
+      continue;
+    }
+    str renamed = format("{str}__{str}{str}", name, graph.is_std(d) ? "std_" : "", tags.get(file));
+    given.push(renamed);
+    shared.push(SharedName{file = file, name = name, given = renamed});
+  }
+  // How each file's references change, worked out when one of its nodes
+  // comes up.
+  Vec<Rename> renames;
+  renames.init(graph.files.len());
+  Vec<Vec<Qualified>> qualified;
+  qualified.init(graph.files.len());
+  for file : 0..graph.files.len() {
+    Vec<Qualified> through;
+    through.init(0);
+    for i : graph.from_file.get(file) {
+      Import one = graph.imports.get(i);
+      if len(one.alias) == 0 {
+        continue;
+      }
+      num target = index_in(declaring, graph.meant(one.to, declaring));
+      if target >= 0 {
+        through.push(
+          Qualified{
+            alias   = one.alias,
+            as_type = format("{str}__{str}", one.alias, name),
+            given   = given.get(target)
+          }
+        );
+      }
+    }
+    qualified.push(through);
+    num own = index_in(declaring, meant.get(file));
+    renames.push(rename_new(name, own >= 0 ? given.get(own) : name, is_type, nil));
   }
   num i = 0;
   for i < nodes.len() {
-    Node n = nodes.get(i);
-    i += 1;
-    flag is_type = false;
-    flag binding = false;
-    let declared = declared_name(&n, &is_type, &binding);
-    if declared.is_none() || !n.has_pos || !n.flags.is_public || binding {
-      continue;
-    }
-    str name = declared.unwrap();
-    str file = n.pos.filename;
-    if !own.has(name) || !imports.has_file(file) || imports.direct.has(file) ||
-      is_compiler_known(name) {
-      continue;
-    }
-    str tag = file_tag_base(file);
-    str renamed = format("{str}__std_{str}", name, tag);
-    free(tag);
-    num j = 0;
-    for j < nodes.len() {
-      Node cur = nodes.get(j);
-      if cur.has_pos && imports.has_file(cur.pos.filename) {
-        rename_in(&cur, name, renamed, is_type);
-        nodes.set(j, cur);
+    Node cur = nodes.get(i);
+    if cur.has_pos {
+      num file = graph.place(cur.pos.filename);
+      Rename r = renames.get(file);
+      r.qualified = &qualified.data[file];
+      if !equals(r.new_name, name) || r.qualified.len() > 0 {
+        rename_node(&cur, &r);
+        nodes.set(i, cur);
       }
-      j += 1;
     }
+    i += 1;
+  }
+  for through : qualified {
+    for q : through {
+      free(q.as_type);
+    }
+    through.free();
+  }
+  qualified.free();
+  renames.free();
+}
+
+fun index_in(Vec<num>* places, num place) num {
+  for i : 0..places.len() {
+    if places.get(i) == place {
+      ret i;
+    }
+  }
+  ret NOT_FOUND;
+}
+
+// Writes what's reached through an import's alias by its name alone, as
+// `pick` for `one.pick`: each name means one thing by now. A private name
+// keeps its alias, for the message that says it's private.
+fun drop_aliases(Vec<Node>* nodes, ImportGraph* graph) {
+  flag any = false;
+  for i : graph.imports {
+    any = any || len(i.alias) > 0;
+  }
+  if !any {
+    ret;
+  }
+  Vec<TopDecl> decls = top_decls(nodes);
+  defer decls.free();
+  Set<str> plain = set_init<str>("", decls.len() * 2);
+  defer plain.free();
+  Set<str> taken = set_init<str>("", decls.len() * 2);
+  defer taken.free();
+  for d : decls {
+    taken.add(d.name);
+    if d.is_public {
+      plain.add(d.name);
+    }
+  }
+  Set<str> aliased = set_init<str>("", 8);
+  defer aliased.free();
+  for n : *nodes {
+    fit n.kind {
+      .TypeAlias(a) -> {
+        if n.flags.is_public {
+          aliased.add(a.name);
+        }
+      }
+      _ -> {}
+    }
+  }
+  num i = 0;
+  for i < nodes.len() {
+    Node cur = nodes.get(i);
+    if cur.has_pos {
+      Vec<Qualified> through;
+      through.init(0);
+      for at : graph.from_file.get(graph.place(cur.pos.filename)) {
+        str alias = graph.imports.get(at).alias;
+        // What's declared under an alias's name comes before the alias.
+        if len(alias) > 0 && !taken.has(alias) {
+          through.push(Qualified{alias = alias, as_type = format("{str}__", alias), given = ""});
+        }
+      }
+      if through.len() > 0 {
+        Rename r = rename_new(NO_NAME, NO_NAME, false, &through);
+        r.plain = &plain;
+        r.aliased = &aliased;
+        rename_node(&cur, &r);
+        nodes.set(i, cur);
+      }
+      for q : through {
+        free(q.as_type);
+      }
+      through.free();
+    }
+    i += 1;
   }
 }
 
-// Renames `old` to `new` in `dt` and every type nested inside it.
-fun rename_dtype(DataType* dt, str old, str new) {
+// Writes the types reached through any of `aliases` by their names alone, as
+// `Color` for `one.Color`. Apart from `drop_aliases` so that an editor can
+// still show them as they're written.
+pub fun drop_type_prefixes(Vec<Node>* nodes, Vec<str>* aliases) {
+  if aliases.len() == 0 {
+    ret;
+  }
+  Vec<TopDecl> decls = top_decls(nodes);
+  defer decls.free();
+  Set<str> types = set_init<str>("", decls.len());
+  defer types.free();
+  Set<str> taken = set_init<str>("", decls.len() * 2);
+  defer taken.free();
+  for d : decls {
+    taken.add(d.name);
+    if d.is_public && d.is_type {
+      types.add(d.name);
+    }
+  }
+  Vec<Qualified> through;
+  through.init(aliases.len());
+  defer through.free();
+  for alias : *aliases {
+    if !taken.has(alias) {
+      taken.add(alias);
+      through.push(Qualified{alias = alias, as_type = format("{str}__", alias), given = ""});
+    }
+  }
+  Set<str> none = set_init<str>("", 1);
+  defer none.free();
+  Rename r = rename_new(NO_NAME, NO_NAME, true, &through);
+  r.plain = &none;
+  r.aliased = &types;
+  num i = 0;
+  for i < nodes.len() {
+    Node cur = nodes.get(i);
+    rename_node(&cur, &r);
+    nodes.set(i, cur);
+    i += 1;
+  }
+  for q : through {
+    free(q.as_type);
+  }
+}
+
+// Renames the names several files declare, so each file's code reaches the
+// declaration it means. A C symbol's name and the few the compiler knows by
+// name stay as they are. Returns what was given a new name that other files
+// can write.
+pub fun separate_names(Vec<Node>* nodes, ImportGraph* graph, str entry_file) Vec<SharedName> {
+  Tags tags = tags_new();
+  defer tags.free();
+  separate_private_names(nodes, entry_file, &tags);
+  Vec<SharedName> shared;
+  shared.init(0);
+  Vec<TopDecl> decls = top_decls(nodes);
+  defer decls.free();
+  // The first file to declare each name, and the names another does too.
+  Map<str, str> first;
+  first.init(decls.len() * 2);
+  defer first.free();
+  Vec<TopDecl> twice;
+  twice.init(0);
+  defer twice.free();
+  Set<str> taken = set_init<str>("", 8);
+  defer taken.free();
+  for d : decls {
+    if d.binding {
+      taken.add(d.name);
+    }
+    if !d.is_public {
+      continue;
+    }
+    let before = first.at(d.name);
+    if before.is_none() {
+      first.put(d.name, d.file);
+    } elif !equals(before.unwrap(), d.file) {
+      twice.push(d);
+    }
+  }
+  // Every file a node is in has its place before places are counted.
+  if twice.len() > 0 {
+    for d : decls {
+      graph.place(d.file);
+    }
+  }
+  for t : twice {
+    if taken.has(t.name) {
+      continue;
+    }
+    taken.add(t.name);
+    Vec<num> declaring;
+    declaring.init(2);
+    Vec<str> in_files;
+    in_files.init(2);
+    flag in_std = false;
+    for d : decls {
+      if d.is_public && equals(d.name, t.name) {
+        num file = graph.place(d.file);
+        in_std = in_std || graph.is_std(file);
+        if !declaring.contains(file) {
+          declaring.push(file);
+          in_files.push(d.file);
+        }
+      }
+    }
+    if !in_std || !is_compiler_known(t.name) {
+      separate_public_name(
+        nodes,
+        graph,
+        &tags,
+        &shared,
+        t.name,
+        t.is_type,
+        &declaring,
+        &in_files,
+        entry_file
+      );
+    }
+    declaring.free();
+    in_files.free();
+  }
+  drop_aliases(nodes, graph);
+  ret shared;
+}
+
+// Renames what `r` says in `dt` and every type nested inside it.
+fun rename_dtype(DataType* dt, Rename* r) {
   if dt == nil {
     ret;
   }
-  if equals(dt.type_str, old) {
-    dt.type_str = new;
+  if r.plain != nil {
+    let bare = r.without_alias(dt.type_str);
+    if bare.is_some() {
+      dt.type_str = bare.unwrap();
+    }
+  } elif equals(dt.type_str, r.old) {
+    dt.type_str = r.given();
+  } else {
+    for q : *r.qualified {
+      if equals(dt.type_str, q.as_type) {
+        dt.type_str = q.given;
+      }
+    }
   }
   for g : dt.generic_args {
-    rename_dtype(g, old, new);
+    rename_dtype(g, r);
   }
   for m : dt.tuple_members {
-    rename_dtype(m, old, new);
+    rename_dtype(m, r);
   }
   if dt.has_fn_sig && dt.fn_sig != nil {
     for p : dt.fn_sig.params {
-      rename_dtype(p, old, new);
+      rename_dtype(p, r);
     }
-    rename_dtype(dt.fn_sig.rtype, old, new);
+    rename_dtype(dt.fn_sig.rtype, r);
   }
   if dt.has_closure_sig && dt.closure_sig != nil {
     for p : dt.closure_sig.params {
-      rename_dtype(p, old, new);
+      rename_dtype(p, r);
     }
-    rename_dtype(dt.closure_sig.rtype, old, new);
+    rename_dtype(dt.closure_sig.rtype, r);
   }
   for b : dt.array_brackets {
-    rename_node(b, old, new, false);
+    rename_node(b, r);
   }
 }
 
-// Renames `old` in a list of names, such as a type parameter's bounds.
-fun rename_names(Vec<str>* names, str old, str new) {
+// Renames it in a list of names, such as a type parameter's bounds.
+fun rename_names(Vec<str>* names, Rename* r) {
   num i = 0;
   for i < names.len() {
-    if equals(names.get(i), old) {
-      names.set(i, new);
+    if equals(names.get(i), r.old) {
+      names.set(i, r.given());
     }
     i += 1;
   }
@@ -391,265 +957,296 @@ fun declares_local(Node* n, str name) flag {
   ret false;
 }
 
-fun rename_function(FunctionNode* f, str old, str new, flag is_type) {
-  rename_dtype(f.rtype, old, new);
+// Whether `f` has a parameter or a local named `name`.
+fun function_declares(FunctionNode* f, str name) flag {
+  for a : f.args {
+    if declares_local(a, name) {
+      ret true;
+    }
+  }
+  ret declares_local(f.body, name);
+}
+
+fun rename_function(FunctionNode* f, Rename* r) {
+  rename_dtype(f.rtype, r);
   // A parameter's own name is never the declaration's, only its type and
   // default value can refer to it.
   for a : f.args {
     fit a.kind {
       .Variable(v) -> {
-        rename_dtype(v.var_type, old, new);
+        rename_dtype(v.var_type, r);
         if v.has_val {
-          rename_node(v.val, old, new, is_type);
+          rename_node(v.val, r);
         }
       }
-      _ -> { rename_node(a, old, new, is_type); }
+      _ -> { rename_node(a, r); }
     }
   }
   for c : f.type_param_constraints {
-    rename_names(&c, old, new);
+    rename_names(&c, r);
   }
   for d : f.type_param_defaults {
-    rename_dtype(d, old, new);
+    rename_dtype(d, r);
   }
   if f.closure_sig != nil {
     for p : f.closure_sig.params {
-      rename_dtype(p, old, new);
+      rename_dtype(p, r);
     }
-    rename_dtype(f.closure_sig.rtype, old, new);
+    rename_dtype(f.closure_sig.rtype, r);
   }
   if !f.has_body {
     ret;
   }
-  // A parameter or local spelled like the renamed declaration means every
-  // use of that spelling in this body is the local, not the declaration.
-  for a : f.args {
-    if declares_local(a, old) {
-      ret;
-    }
-  }
-  if declares_local(f.body, old) {
+  // No local hides a type.
+  if r.plain != nil && r.plain.len() == 0 {
+    rename_node(f.body, r);
     ret;
   }
-  rename_node(f.body, old, new, is_type);
+  // A parameter or local spelled like the renamed declaration, or like an
+  // import's alias, means every use of that spelling in this body is the
+  // local.
+  flag hidden = function_declares(f, r.old);
+  Vec<Qualified> seen;
+  seen.init(0);
+  defer seen.free();
+  for q : *r.qualified {
+    if !function_declares(f, q.alias) {
+      seen.push(q);
+    }
+  }
+  if hidden && seen.len() == 0 {
+    ret;
+  }
+  Rename inner = *r;
+  inner.qualified = &seen;
+  inner.within = f;
+  inner.outer = r;
+  if hidden {
+    inner.old = NO_NAME;
+  }
+  rename_node(f.body, &inner);
+  r.made = inner.made;
 }
 
-// Renames `old` to `new` everywhere it refers to the top-level declaration
-// inside `n`: type positions always, and identifiers too.
-fun rename_in(Node* n, str old, str new, flag is_type) {
-  rename_node(n, old, new, is_type);
-}
-
-fun rename_node(Node* n, str old, str new, flag is_type) {
+// Renames it everywhere it refers to the top-level declaration inside `n`:
+// type positions always, and identifiers too.
+fun rename_node(Node* n, Rename* r) {
   if n == nil {
     ret;
   }
   fit n.kind {
     .Identifier(name) -> {
-      if equals(name, old) {
-        n.kind = .Identifier(new);
+      if equals(name, r.old) {
+        n.kind = .Identifier(r.given());
       }
     }
     .Expression(e) -> {
+      if r.plain != nil && drop_alias(n, &e, r) {
+        ret;
+      }
       for g : e.generic_args {
-        rename_dtype(g, old, new);
+        rename_dtype(g, r);
       }
       if e.has_left {
-        rename_node(e.left, old, new, is_type);
+        rename_node(e.left, r);
       }
       // The right side of `.` is a field or method name, never a top-level
-      // declaration, except an enum variant's own enum on the left.
+      // declaration, except after an import's alias.
       if e.has_right && !equals(e.op, ".") {
-        rename_node(e.right, old, new, is_type);
+        rename_node(e.right, r);
       } elif e.has_right {
         fit e.right.kind {
-          .Identifier(_) -> {}
-          _              -> { rename_node(e.right, old, new, is_type); }
+          .Identifier(name) -> {
+            if equals(name, r.name) {
+              rename_qualified(&e, r);
+            }
+          }
+          _ -> { rename_node(e.right, r); }
         }
       }
     }
-    .ExpressionParenthesis(inner) -> { rename_node(inner, old, new, is_type); }
-    .Panic(inner)                 -> { rename_node(inner, old, new, is_type); }
+    .ExpressionParenthesis(inner) -> { rename_node(inner, r); }
+    .Panic(inner)                 -> { rename_node(inner, r); }
     .Variable(v) -> {
       // Only reached for a top-level declaration or one in a body with no
       // local of this spelling, so a match is the declaration itself.
-      if !is_type && equals(v.name, old) {
-        v.name = new;
+      if !r.is_type && equals(v.name, r.old) {
+        v.name = r.given();
         n.kind = .Variable(v);
       }
-      rename_dtype(v.var_type, old, new);
+      rename_dtype(v.var_type, r);
       if v.has_val {
-        rename_node(v.val, old, new, is_type);
+        rename_node(v.val, r);
       }
     }
     .Function(f) -> {
-      if equals(f.name, old) && !is_type {
-        f.name = new;
+      if equals(f.name, r.old) && !r.is_type {
+        f.name = r.given();
       }
-      rename_function(&f, old, new, is_type);
+      rename_function(&f, r);
       n.kind = .Function(f);
     }
     .ClosureLiteral(f) -> {
-      rename_function(&f, old, new, is_type);
+      rename_function(&f, r);
       n.kind = .ClosureLiteral(f);
     }
     .Body(b) -> {
       for s : b.statements {
-        rename_node(s, old, new, is_type);
+        rename_node(s, r);
       }
     }
-    .StatementReturn(inner) -> { rename_node(inner, old, new, is_type); }
-    .StatementDefer(inner)  -> { rename_node(inner, old, new, is_type); }
-    .StatementFork(inner)   -> { rename_node(inner, old, new, is_type); }
-    .StatementElse(inner)   -> { rename_node(inner, old, new, is_type); }
+    .StatementReturn(inner) -> { rename_node(inner, r); }
+    .StatementDefer(inner)  -> { rename_node(inner, r); }
+    .StatementFork(inner)   -> { rename_node(inner, r); }
+    .StatementElse(inner)   -> { rename_node(inner, r); }
     .StatementIf(s) -> {
-      rename_node(s.condition, old, new, is_type);
-      rename_node(s.body, old, new, is_type);
+      rename_node(s.condition, r);
+      rename_node(s.body, r);
     }
     .StatementElseIf(s) -> {
-      rename_node(s.condition, old, new, is_type);
-      rename_node(s.body, old, new, is_type);
+      rename_node(s.condition, r);
+      rename_node(s.body, r);
     }
     .StatementFor(fk) -> {
       fit fk {
         .Cond(c) -> {
           if c.has_condition {
-            rename_node(c.condition, old, new, is_type);
+            rename_node(c.condition, r);
           }
-          rename_node(c.body, old, new, is_type);
+          rename_node(c.body, r);
         }
         .Iter(it) -> {
-          rename_node(it.iterable, old, new, is_type);
-          rename_node(it.body, old, new, is_type);
+          rename_node(it.iterable, r);
+          rename_node(it.body, r);
         }
       }
     }
     .StatementAssert(a) -> {
-      rename_node(a.condition, old, new, is_type);
+      rename_node(a.condition, r);
       if a.has_message {
-        rename_node(a.message, old, new, is_type);
+        rename_node(a.message, r);
       }
     }
     .StatementFit(f) -> {
-      rename_node(f.exp, old, new, is_type);
+      rename_node(f.exp, r);
       for br : f.branches {
         if br.has_condition {
-          rename_node(br.condition, old, new, is_type);
+          rename_node(br.condition, r);
         }
         for o : br.or_conditions {
-          rename_node(o, old, new, is_type);
+          rename_node(o, r);
         }
-        rename_node(br.body, old, new, is_type);
+        rename_node(br.body, r);
       }
     }
     .StatementAsm(a) -> {
       for o : a.outputs {
-        rename_node(o.expr, old, new, is_type);
+        rename_node(o.expr, r);
       }
       for i : a.inputs {
-        rename_node(i.expr, old, new, is_type);
+        rename_node(i.expr, r);
       }
     }
     .Unary(u) -> {
-      rename_node(u.operand, old, new, is_type);
+      rename_node(u.operand, r);
       if u.has_error_arg {
-        rename_node(u.error_arg, old, new, is_type);
+        rename_node(u.error_arg, r);
       }
     }
     .Ternary(t) -> {
-      rename_node(t.cond, old, new, is_type);
-      rename_node(t.then_val, old, new, is_type);
-      rename_node(t.else_val, old, new, is_type);
+      rename_node(t.cond, r);
+      rename_node(t.then_val, r);
+      rename_node(t.else_val, r);
     }
-    .Bracket(inner) -> { rename_node(inner, old, new, is_type); }
+    .Bracket(inner) -> { rename_node(inner, r); }
     .CompoundInit(ci) -> {
       if ci.has_dtype {
-        rename_dtype(ci.init_dtype, old, new);
+        rename_dtype(ci.init_dtype, r);
       }
       for f : ci.fields {
-        rename_node(f.value, old, new, is_type);
+        rename_node(f.value, r);
       }
     }
     .TupleLiteral(t) -> {
       for el : t.elements {
-        rename_node(el, old, new, is_type);
+        rename_node(el, r);
       }
     }
     .Compound(c) -> {
-      if is_type && equals(c.name, old) {
-        c.name = new;
+      if r.is_type && equals(c.name, r.old) {
+        c.name = r.given();
       }
       for f : c.fields {
-        rename_dtype(f.dtype, old, new);
+        rename_dtype(f.dtype, r);
       }
       for k : c.type_param_constraints {
-        rename_names(&k, old, new);
+        rename_names(&k, r);
       }
       for d : c.type_param_defaults {
-        rename_dtype(d, old, new);
+        rename_dtype(d, r);
       }
       n.kind = .Compound(c);
     }
     .Enum(e) -> {
-      if is_type && equals(e.name, old) {
-        e.name = new;
+      if r.is_type && equals(e.name, r.old) {
+        e.name = r.given();
       }
       for v : e.variants {
         for p : v.payload {
-          rename_dtype(p, old, new);
+          rename_dtype(p, r);
         }
       }
       for d : e.type_param_defaults {
-        rename_dtype(d, old, new);
+        rename_dtype(d, r);
       }
       n.kind = .Enum(e);
     }
     .Shape(s) -> {
-      if is_type && equals(s.name, old) {
-        s.name = new;
+      if r.is_type && equals(s.name, r.old) {
+        s.name = r.given();
       }
       for m : s.methods {
-        rename_dtype(m.rtype, old, new);
+        rename_dtype(m.rtype, r);
         for a : m.args {
-          rename_dtype(a.dtype, old, new);
+          rename_dtype(a.dtype, r);
         }
       }
       for d : s.type_param_defaults {
-        rename_dtype(d, old, new);
+        rename_dtype(d, r);
       }
       n.kind = .Shape(s);
     }
     .Impl(im) -> {
-      if is_type && equals(im.type_name, old) {
-        im.type_name = new;
+      if r.is_type && equals(im.type_name, r.old) {
+        im.type_name = r.given();
       }
       // A shape impl's methods are stored as `Type__Shape__method`, so a
       // renamed shape renames their middle part too.
       str shape_method_prefix = "";
-      if is_type && im.has_shape_name && equals(im.shape_name, old) {
-        im.shape_name = new;
-        shape_method_prefix = format("{str}__{str}__", im.type_name, old);
+      if r.is_type && im.has_shape_name && equals(im.shape_name, r.old) {
+        im.shape_name = r.given();
+        shape_method_prefix = format("{str}__{str}__", im.type_name, r.old);
       }
       for k : im.type_param_constraints {
-        rename_names(&k, old, new);
+        rename_names(&k, r);
       }
       if im.has_shape_arg_dtype {
-        rename_dtype(im.shape_arg_dtype, old, new);
+        rename_dtype(im.shape_arg_dtype, r);
       }
       if im.has_concrete_dtype {
-        rename_dtype(im.concrete_dtype, old, new);
+        rename_dtype(im.concrete_dtype, r);
       }
       // A method's own name lives in its type's namespace, never the top
       // level. It is stored as `Type__method`, though, so it follows a
       // renamed type.
-      str method_prefix = format("{str}__", old);
+      str method_prefix = format("{str}__", r.old);
       for m : im.methods {
         fit m.kind {
           .Function(f) -> {
-            if is_type && starts_with(f.name, method_prefix) {
+            if r.is_type && starts_with(f.name, method_prefix) {
               f.name = format(
                 "{str}__{str}",
-                new,
+                r.given(),
                 substr(
                   f.name,
                   len(method_prefix),
@@ -661,7 +1258,7 @@ fun rename_node(Node* n, str old, str new, flag is_type) {
               f.name = format(
                 "{str}__{str}__{str}",
                 im.type_name,
-                new,
+                r.given(),
                 substr(
                   f.name,
                   len(shape_method_prefix),
@@ -669,7 +1266,7 @@ fun rename_node(Node* n, str old, str new, flag is_type) {
                 )
               );
             }
-            rename_function(&f, old, new, is_type);
+            rename_function(&f, r);
             m.kind = .Function(f);
           }
           _ -> {}
@@ -677,17 +1274,21 @@ fun rename_node(Node* n, str old, str new, flag is_type) {
       }
       n.kind = .Impl(im);
     }
-    .Test(t) -> { rename_node(t.body, old, new, is_type); }
+    .Test(t) -> { rename_node(t.body, r); }
     .Fuzz(z) -> {
-      rename_node(z.data_param, old, new, is_type);
-      rename_node(z.len_param, old, new, is_type);
-      rename_node(z.body, old, new, is_type);
+      rename_node(z.data_param, r);
+      rename_node(z.len_param, r);
+      rename_node(z.body, r);
     }
     .TypeAlias(ta) -> {
-      rename_dtype(ta.body, old, new);
-      rename_names(&ta.bound_alternatives, old, new);
+      if r.is_type && equals(ta.name, r.old) {
+        ta.name = r.given();
+        n.kind = .TypeAlias(ta);
+      }
+      rename_dtype(ta.body, r);
+      rename_names(&ta.bound_alternatives, r);
       for d : ta.type_param_defaults {
-        rename_dtype(d, old, new);
+        rename_dtype(d, r);
       }
     }
     _ -> {}

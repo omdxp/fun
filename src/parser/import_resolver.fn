@@ -689,10 +689,6 @@ pub fun parse_program_cached(
   merged.init(0);
   Vec<str> aliases;
   aliases.init(0);
-  Vec<str> rename_keys;
-  rename_keys.init(0);
-  Vec<str> rename_targets;
-  rename_targets.init(0);
   Set<str> visited = set_init("", 8);
   // Shallow only, unlike preload_visited above: `_parse_and_merge_source`
   // reassigns its own `path` parameter to this exact normalized string
@@ -705,9 +701,9 @@ pub fun parse_program_cached(
   free(std_root);
   str std_dir = _normalize_path(std_path);
   free(std_path);
-  StdImports std_imports = std_imports_new(format("{str}/", std_dir));
+  ImportGraph graph = import_graph_new(format("{str}/", std_dir));
   free(std_dir);
-  defer std_imports.free();
+  defer graph.free();
   str symbols_key = _symbols_key(&global_symbols);
   // Deliberately never freed: on the path where a file's own parse
   // gets cached (see _parse_and_merge_source's own ParsedFile.symbols_key
@@ -723,12 +719,9 @@ pub fun parse_program_cached(
     &aliases,
     &visited,
     &global_symbols,
-    "",
-    &rename_keys,
-    &rename_targets,
     cache,
     symbols_key,
-    &std_imports
+    &graph
   );
   if err.is_some() {
     if keep_symbols {
@@ -738,27 +731,20 @@ pub fun parse_program_cached(
     ret .Err(err.unwrap());
   }
   // The call above just parsed (or confirmed unchanged and reused) the
-  // entry file under its own path, with `current_alias` the empty
-  // string - exactly `_parse_and_merge_source`'s own `cacheable`
-  // condition - so `cache.files` now holds it. Cloning that straight
+  // entry file under its own path, so `cache.files` now holds it.
+  // Cloning that straight
   // out, the same safe, string-sharing way every import's own cached
   // entry already gets reused across the documents that import it, is
   // strictly cheaper than this used to be (a second full tokenize and
   // parse of the same text, every single call) and, just as important,
   // no longer leaks that second parse's own tokens the way the entry
   // file's first parse used to before `ParsedFile.tokens` existed - see
-  // its own note just above. Falling back to a fresh, independent parse
-  // covers the one case where this path's own entry isn't cacheable
-  // (practically unreachable here, since `current_alias` is always ""
-  // for a top-level entry) rather than ever returning no entry nodes.
+  // its own note just above.
   ProgramMergeResult r;
   str normalized_entry_path = _normalize_path(entry_path);
-  // Two files may each keep a private name to themselves; see
-  // `separate_private_names`.
-  separate_private_names(&merged, normalized_entry_path);
-  // A module of the standard library's the program never imports itself
-  // gives its names up to the program's own.
-  yield_std_names(&merged, &std_imports);
+  // Two files may declare one name, and each file's code means one of
+  // them; see `separate_names`.
+  r.shared_names = separate_names(&merged, &graph, normalized_entry_path);
   let cached_entry = cache.files.at(normalized_entry_path);
   if cached_entry.is_some() {
     ParsedFile held_entry = cached_entry.unwrap();
@@ -768,8 +754,6 @@ pub fun parse_program_cached(
   }
   r.nodes = merged;
   r.aliases = aliases;
-  r.alias_rename_keys = rename_keys;
-  r.alias_rename_targets = rename_targets;
   if keep_symbols {
     out_symbols.global_symbols = global_symbols;
     out_symbols.all_tokens = all_tokens;
@@ -781,21 +765,17 @@ pub fun parse_program_cached(
 // (`nodes`) alongside every import alias seen across the whole
 // transitive import graph (`aliases`), so codegen can recognize a
 // `y.symbol` qualified reference as "strip the alias, resolve `symbol`
-// unqualified". `alias_rename_keys`/`alias_rename_targets` (parallel
-// Vecs, `"<alias>::<bare_name>"` -> real mangled name) hold the
-// exception: a bare name renamed due to a cross-alias collision (see
-// `_rename_colliding_functions`), checked first before falling back to
-// the unqualified name.
+// unqualified". `shared_names` says what a public name several files
+// declare was called to keep them apart, where that isn't its own spelling.
 pub compound ProgramMergeResult {
-  Vec<Node> nodes;
+  Vec<Node>       nodes;
   // The entry file's own declarations, import statements included. The
   // merged program drops those, and reparsing the file alone cannot
   // stand in: a declaration it imports may be what makes its own
   // syntax readable.
-  Vec<Node> entry_nodes;
-  Vec<str>  aliases;
-  Vec<str>  alias_rename_keys;
-  Vec<str>  alias_rename_targets;
+  Vec<Node>       entry_nodes;
+  Vec<str>        aliases;
+  Vec<SharedName> shared_names;
 }
 
 // Fixed worker-pool size for the concurrent preload fan-out below:
@@ -1363,12 +1343,9 @@ fun _parse_and_merge(
   Set<str>*  visited,
   Map<str,
   GlobalSymbolInfo>* global_symbols,
-  str          current_alias,
-  Vec<str>*    rename_keys,
-  Vec<str>*    rename_targets,
   ImportCache* cache,
   str          symbols_key,
-  StdImports*  std_imports
+  ImportGraph* graph
 ) Option<str> {
   ret _parse_and_merge_source(
     path,
@@ -1377,12 +1354,9 @@ fun _parse_and_merge(
     aliases,
     visited,
     global_symbols,
-    current_alias,
-    rename_keys,
-    rename_targets,
     cache,
     symbols_key,
-    std_imports
+    graph
   );
 }
 
@@ -1394,12 +1368,9 @@ fun _parse_and_merge_source(
   Set<str>*  visited,
   Map<str,
   GlobalSymbolInfo>* global_symbols,
-  str          current_alias,
-  Vec<str>*    rename_keys,
-  Vec<str>*    rename_targets,
   ImportCache* cache,
   str          symbols_key,
-  StdImports*  std_imports
+  ImportGraph* graph
 ) Option<str> {
   path = _normalize_path(path);
   if visited.has(path) {
@@ -1435,20 +1406,14 @@ fun _parse_and_merge_source(
     src = substr(source, 0, len(source));
   }
 
-  // A file reached under an alias has its own function names rewritten
-  // below, in place, so it is parsed fresh every time: handing out nodes
-  // that are about to be renamed would poison what is kept.
-  flag cacheable = equals(current_alias, "");
   Vec<Node> parsed_nodes;
   flag reused = false;
-  if cacheable {
-    let kept = cache.files.at(path);
-    if kept.is_some() {
-      ParsedFile held = kept.unwrap();
-      if equals(held.source, src) && equals(held.symbols_key, symbols_key) {
-        parsed_nodes = held.nodes;
-        reused = true;
-      }
+  let kept = cache.files.at(path);
+  if kept.is_some() {
+    ParsedFile held = kept.unwrap();
+    if equals(held.source, src) && equals(held.symbols_key, symbols_key) {
+      parsed_nodes = held.nodes;
+      reused = true;
     }
   }
 
@@ -1484,54 +1449,41 @@ fun _parse_and_merge_source(
       ret .Some(format("parse error in {str}", path));
     }
     parsed_nodes = state.nodes;
-    if cacheable {
-      // What was cached for `path` before, if anything, is deliberately
-      // NOT freed here. `symbols_key` is keyed to the whole preload-
-      // discovered symbol set of whichever entry file is being
-      // analyzed right now (`_symbols_key`'s own note), not to this
-      // one file's own content - editing a completely different
-      // document, with a different import graph, routinely changes
-      // it, so this "replace" path runs for files that never actually
-      // changed at all, just because some OTHER document was edited.
-      // Every consumer of a cached entry's own `nodes` clones rather
-      // than borrows it (`_parse_and_merge_source`'s own push loop
-      // below) - but that clone never touches its own node's string
-      // content either (names, positions, ...), so it still borrows
-      // those strings from exactly this entry's own `tokens`. Any
-      // OTHER document already holding such a clone in its own cached
-      // merged program (built from an earlier call, before this one,
-      // for a document that was never itself re-analyzed) would read
-      // freed memory the moment this entry's own tokens were freed
-      // here - confirmed directly: editing one open document corrupted
-      // hover/go-to-definition in a completely different, untouched
-      // one that happened to share this import. Left to leak instead -
-      // bounded by how many distinct revisions of this one path get
-      // parsed over the life of the process, not unbounded, and
-      // nothing else in this cache's own design can yet prove when
-      // the last borrower is gone.
-      ParsedFile fresh;
-      fresh.source = src;
-      fresh.symbols_key = symbols_key;
-      // `state.tokens` moves in whole: `fresh.tokens` is now its sole
-      // owner, freed only above, the next time this path's entry is
-      // replaced (or, for the process's very last revision of it,
-      // never - no different from any other resource still live when
-      // the server exits).
-      fresh.tokens = state.tokens;
-      fresh.nodes = parsed_nodes;
-      cache.files.put(path, fresh);
-    } else {
-      // An aliased import, reparsed fresh every time and never cached
-      // (see this function's own note above on why) - its `nodes` is
-      // about to be cloned into `merged` below and then is itself
-      // discarded with nothing left pointing at it, but nothing downstream
-      // of this whole call ever frees its *tokens* either, so this one
-      // path still leaks that text's own strings on every call. Narrower,
-      // pre-existing, and separate from the unbounded cacheable-path leak
-      // this change fixes - left as-is rather than widening this change's
-      // own blast radius.
-      state.tokens.free();
-    }
+    // What was cached for `path` before, if anything, is deliberately
+    // NOT freed here. `symbols_key` is keyed to the whole preload-
+    // discovered symbol set of whichever entry file is being
+    // analyzed right now (`_symbols_key`'s own note), not to this
+    // one file's own content - editing a completely different
+    // document, with a different import graph, routinely changes
+    // it, so this "replace" path runs for files that never actually
+    // changed at all, just because some OTHER document was edited.
+    // Every consumer of a cached entry's own `nodes` clones rather
+    // than borrows it (`_parse_and_merge_source`'s own push loop
+    // below) - but that clone never touches its own node's string
+    // content either (names, positions, ...), so it still borrows
+    // those strings from exactly this entry's own `tokens`. Any
+    // OTHER document already holding such a clone in its own cached
+    // merged program (built from an earlier call, before this one,
+    // for a document that was never itself re-analyzed) would read
+    // freed memory the moment this entry's own tokens were freed
+    // here - confirmed directly: editing one open document corrupted
+    // hover/go-to-definition in a completely different, untouched
+    // one that happened to share this import. Left to leak instead -
+    // bounded by how many distinct revisions of this one path get
+    // parsed over the life of the process, not unbounded, and
+    // nothing else in this cache's own design can yet prove when
+    // the last borrower is gone.
+    ParsedFile fresh;
+    fresh.source = src;
+    fresh.symbols_key = symbols_key;
+    // `state.tokens` moves in whole: `fresh.tokens` is now its sole
+    // owner, freed only above, the next time this path's entry is
+    // replaced (or, for the process's very last revision of it,
+    // never - no different from any other resource still live when
+    // the server exits).
+    fresh.tokens = state.tokens;
+    fresh.nodes = parsed_nodes;
+    cache.files.put(path, fresh);
   }
 
   // Pass 1: recurse into this file's own imports first (always grouped
@@ -1541,10 +1493,8 @@ fun _parse_and_merge_source(
   for n : parsed_nodes {
     fit n.kind {
       .Import(imp_node) -> {
-        str next_alias = "";
         if imp_node.has_alias {
           aliases.push(imp_node.alias);
-          next_alias = imp_node.alias;
         }
         str resolved = resolve_import_path(path, imp_node.path);
         let missing = _missing_import(&n, resolved);
@@ -1552,19 +1502,18 @@ fun _parse_and_merge_source(
           free(resolved);
           ret missing;
         }
-        std_imports.note(path, _normalize_path(resolved));
+        str imported = _normalize_path(resolved);
+        graph.note(path, imported, imp_node.has_alias ? imp_node.alias : "");
+        free(imported);
         let ierr = _parse_and_merge(
           resolved,
           merged,
           aliases,
           visited,
           global_symbols,
-          next_alias,
-          rename_keys,
-          rename_targets,
           cache,
           symbols_key,
-          std_imports
+          graph
         );
         // Passed by value: `_parse_and_merge_source`'s own internal
         // `path = _normalize_path(path);` only rebinds its own copy,
@@ -1578,19 +1527,7 @@ fun _parse_and_merge_source(
     }
   }
 
-  // Pass 2: rename any colliding plain function before pushing anything.
-  // See `_rename_colliding_functions`.
-  if !equals(current_alias, "") {
-    _rename_colliding_functions(
-      &parsed_nodes,
-      merged,
-      current_alias,
-      rename_keys,
-      rename_targets
-    );
-  }
-
-  // Pass 3: push every non-import node, now settled. Cloned, not
+  // Pass 2: push every non-import node, now settled. Cloned, not
   // pushed directly: `parsed_nodes` is `cache.files[path].nodes`
   // itself (just cached above, or reused from an earlier cache hit),
   // shared with every other document that also imports `path` and
@@ -1604,223 +1541,6 @@ fun _parse_and_merge_source(
     }
   }
   ret .None;
-}
-
-// Renames any of `nodes`' own top-level plain (non-generic) functions
-// whose bare name already collides with one in `merged` (from a
-// differently-aliased import) to `<alias>__<name>`, and rewrites every
-// unqualified call to the old name within `nodes` to match. An
-// alias-qualified cross-file reference (`one.pick()`) is unaffected --
-// resolved separately at emission time by codegen's alias handling.
-// Only applies to plain functions (a generic's call sites resolve by
-// mangled instantiation name) and only when `alias` is non-empty.
-fun _rename_colliding_functions(
-  Vec<Node>* nodes,
-  Vec<Node>* merged,
-  str        alias,
-  Vec<str>*  rename_keys,
-  Vec<str>*  rename_targets
-) {
-  Vec<str> old_names;
-  old_names.init(0);
-  Vec<str> new_names;
-  new_names.init(0);
-  num ci = 0;
-  for ci < nodes.len {
-    let n = nodes.get(ci);
-    fit n.kind {
-      .Function(fnv) -> {
-        // A bodyless function declares an existing C symbol under that
-        // exact name, so renaming it would break the linkage. Codegen
-        // renames the colliding Fun-defined side instead; see
-        // `Codegen.c_shadow_names`.
-        if !fnv.has_type_params && fnv.has_name && fnv.has_body &&
-          _merged_has_function_name(
-          merged,
-          fnv.name
-        ) {
-          old_names.push(fnv.name);
-          new_names.push(format("{str}__{str}", alias, fnv.name));
-        }
-      }
-      _ -> {}
-    }
-    ci = ci + 1;
-  }
-  num ri = 0;
-  for ri < old_names.len {
-    let old_name = old_names.get(ri);
-    let new_name = new_names.get(ri);
-    _rewrite_toplevel_calls(nodes, old_name, new_name);
-    // Recorded for codegen's alias-qualified call sites (`two.pick()`) --
-    // see `ProgramMergeResult.alias_rename_keys`.
-    rename_keys.push(format("{str}::{str}", alias, old_name));
-    rename_targets.push(new_name);
-    ri = ri + 1;
-  }
-}
-
-// True when `merged` already contains a top-level plain function named
-// `name`, see `_rename_colliding_functions`.
-fun _merged_has_function_name(Vec<Node>* merged, str name) flag {
-  num mi = 0;
-  for mi < merged.len {
-    let n = merged.get(mi);
-    fit n.kind {
-      .Function(fnv) -> {
-        if equals(fnv.name, name) {
-          ret true;
-        }
-      }
-      _ -> {}
-    }
-    mi = mi + 1;
-  }
-  ret false;
-}
-
-// Applies `_rewrite_calls_in_node` to every top-level node in `nodes` --
-// split out separately because a top-level entry is a plain `Node` (by
-// value), not a `Node*` the way every nested child field already is, so
-// it needs its own get/mutate-locally/set roundtrip through the
-// `Vec<Node>` rather than a direct through-pointer mutation.
-fun _rewrite_toplevel_calls(Vec<Node>* nodes, str old_name, str new_name) {
-  num idx = 0;
-  for idx < nodes.len {
-    Node cur = nodes.get(idx);
-    _rewrite_calls_in_node(&cur, old_name, new_name);
-    nodes.set(idx, cur);
-    idx = idx + 1;
-  }
-}
-
-// Recursively rewrites every unqualified call site (`old_name(...)`) to
-// `new_name(...)` anywhere within `n`, and renames `n` itself when it's
-// the matching function's own declaration (see `_rename_colliding_
-// functions`: a same-file caller of a just-renamed colliding function
-// must keep compiling). Covers every statement/expression shape that can
-// contain a nested call.
-fun _rewrite_calls_in_node(Node* n, str old_name, str new_name) {
-  fit n.kind {
-    .Expression(e) -> {
-      if equals(e.op, "()") && e.has_left {
-        fit e.left.kind {
-          .Identifier(callee_name) -> {
-            if equals(callee_name, old_name) {
-              *e.left = node_new(.Identifier(new_name));
-            }
-          }
-          _ -> { _rewrite_calls_in_node(e.left, old_name, new_name); }
-        }
-      } elif e.has_left {
-        _rewrite_calls_in_node(e.left, old_name, new_name);
-      }
-      if e.has_right {
-        _rewrite_calls_in_node(e.right, old_name, new_name);
-      }
-    }
-    .ExpressionParenthesis(inner) -> { _rewrite_calls_in_node(inner, old_name, new_name); }
-    .Panic(inner)                 -> { _rewrite_calls_in_node(inner, old_name, new_name); }
-    .Unary(u) -> {
-      _rewrite_calls_in_node(u.operand, old_name, new_name);
-      if u.has_error_arg {
-        _rewrite_calls_in_node(u.error_arg, old_name, new_name);
-      }
-    }
-    .Ternary(t) -> {
-      _rewrite_calls_in_node(t.cond, old_name, new_name);
-      _rewrite_calls_in_node(t.then_val, old_name, new_name);
-      _rewrite_calls_in_node(t.else_val, old_name, new_name);
-    }
-    .Bracket(inner) -> { _rewrite_calls_in_node(inner, old_name, new_name); }
-    .CompoundInit(ci) -> {
-      for f : ci.fields {
-        _rewrite_calls_in_node(f.value, old_name, new_name);
-      }
-    }
-    .Variable(v) -> {
-      if v.has_val {
-        _rewrite_calls_in_node(v.val, old_name, new_name);
-      }
-    }
-    .Function(fnv) -> {
-      if equals(fnv.name, old_name) {
-        fnv.name = new_name;
-        n.kind = .Function(fnv);
-      }
-      if fnv.has_body {
-        _rewrite_calls_in_node(fnv.body, old_name, new_name);
-      }
-    }
-    .Body(b) -> {
-      for s : b.statements {
-        _rewrite_calls_in_node(s, old_name, new_name);
-      }
-    }
-    .StatementReturn(inner) -> {
-      if inner != nil {
-        _rewrite_calls_in_node(inner, old_name, new_name);
-      }
-    }
-    .StatementDefer(inner) -> {
-      if inner != nil {
-        _rewrite_calls_in_node(inner, old_name, new_name);
-      }
-    }
-    .StatementFork(inner) -> {
-      if inner != nil {
-        _rewrite_calls_in_node(inner, old_name, new_name);
-      }
-    }
-    .StatementIf(ifn) -> {
-      _rewrite_calls_in_node(ifn.condition, old_name, new_name);
-      _rewrite_calls_in_node(ifn.body, old_name, new_name);
-    }
-    .StatementElseIf(ifn2) -> {
-      _rewrite_calls_in_node(ifn2.condition, old_name, new_name);
-      _rewrite_calls_in_node(ifn2.body, old_name, new_name);
-    }
-    .StatementElse(inner) -> {
-      if inner != nil {
-        _rewrite_calls_in_node(inner, old_name, new_name);
-      }
-    }
-    .StatementFor(fk) -> {
-      fit fk {
-        .Cond(fc) -> {
-          if fc.has_condition {
-            _rewrite_calls_in_node(fc.condition, old_name, new_name);
-          }
-          _rewrite_calls_in_node(fc.body, old_name, new_name);
-        }
-        .Iter(fi) -> {
-          _rewrite_calls_in_node(fi.iterable, old_name, new_name);
-          _rewrite_calls_in_node(fi.body, old_name, new_name);
-        }
-      }
-    }
-    .StatementAssert(an) -> {
-      _rewrite_calls_in_node(an.condition, old_name, new_name);
-      if an.has_message {
-        _rewrite_calls_in_node(an.message, old_name, new_name);
-      }
-    }
-    .StatementFit(fs) -> {
-      _rewrite_calls_in_node(fs.exp, old_name, new_name);
-      for br : fs.branches {
-        if br.has_condition {
-          _rewrite_calls_in_node(br.condition, old_name, new_name);
-        }
-        _rewrite_calls_in_node(br.body, old_name, new_name);
-      }
-    }
-    .Impl(i) -> {
-      for m : i.methods {
-        _rewrite_calls_in_node(m, old_name, new_name);
-      }
-    }
-    _ -> {}
-  }
 }
 
 test "resolve_import_path converts a same-directory dotted path" {

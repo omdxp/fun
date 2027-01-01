@@ -1,5 +1,9 @@
+// Both modules declare `x`, so a plain `x` could be either: one of them
+// needs an alias, as in `use duplicate_symbols.mod2 as two;`.
+use std.io;
 use duplicate_symbols.mod1;
 use duplicate_symbols.mod2;
 
 fun main() {
+  println_fmt("{num}", x);
 }

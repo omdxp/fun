@@ -1064,6 +1064,22 @@ test "reachability pruning keeps a function referenced only as a value, never ca
   assert contains(out, "value_only_helper"), "expected the value-referenced function's body to survive pruning even with no direct call-by-name syntax";
 }
 
+test "reachability pruning keeps a function called only inside a tuple" {
+  str src = `fun tuple_only_helper() num {
+  `  ret 77;
+  `}
+  `fun main() num {
+  `  (num, num) pair = (tuple_only_helper(), 2);
+  `  ret pair.0;
+  `}`;
+  let out = emit_c_with_imports_pruning(
+    src,
+    "prune_tuple_only",
+    "a function called only inside a tuple should survive pruning"
+  );
+  assert contains(out, "return 77;"), "expected the helper's own body";
+}
+
 test "an integer literal outside 32 bits is written as a 64-bit one" {
   str src = `fun main() num {
   `  num big = 3000000000;

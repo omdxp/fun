@@ -1,0 +1,25 @@
+pub enum Color {
+  Red,
+  Blue
+}
+
+pub shape Named {
+  name() str;
+}
+
+pub als Pair = (num, num);
+
+pub const num LIMIT = 7;
+
+impl Color as Named {
+  pub name() str {
+    fit *self {
+      .Red  -> { ret "red"; }
+      .Blue -> { ret "blue"; }
+    }
+  }
+}
+
+pub fun favourite() Color {
+  ret .Blue;
+}
