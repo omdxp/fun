@@ -719,7 +719,10 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
     // length) is the broadest gap: `chain_tail_type_from_tokens`
     // (symbols.fn) already walks the whole thing token-only for
     // completion and signature help, reused here unchanged.
-    if !read.parsed && _preceded_by_dot(&tokens, t) {
+    num name_idx = index_of_token(&tokens, t);
+    flag is_member = _preceded_by_dot(&tokens, t) ||
+      (!read.parsed && after_doubled_dot_from_tokens(&tokens, name_idx, doc.path, cache));
+    if !read.parsed && is_member {
       str chain_type = chain_tail_type_from_tokens(
         &tokens,
         doc.path,
@@ -742,7 +745,7 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
     // straight off the tokens instead.
     // A function this document or one of its imports declares, called
     // on a line still being typed.
-    if !read.parsed && !_preceded_by_dot(&tokens, t) {
+    if !read.parsed && !is_member {
       Option<Declaration> local_fn = local_fn_declaration_from_tokens(
         &tokens,
         doc.text,
@@ -761,7 +764,7 @@ pub fun hover(AnalysisCache* cache, Document doc, num line, num character) str {
         ret _hover_result(local_fn.unwrap().detail, span_of(t, doc.text));
       }
     }
-    if !read.parsed && !_preceded_by_dot(&tokens, t) {
+    if !read.parsed && !is_member {
       str explicit_type = _receiver_type_from_tokens(&tokens, token_word(t));
       if !equals(explicit_type, "") {
         str detail = format("{str} {str}", explicit_type, token_word(t));
@@ -1408,7 +1411,9 @@ pub fun resolve_at(
   // stays "" for this shape; `local_generic_args` below already
   // tolerates that by finding no args, falling back to the
   // unspecialized template the same way a deeper chain already does.
-  if !equals(receiver, "") || _preceded_by_dot(tokens, t) {
+  num name_idx = index_of_token(tokens, t);
+  if !equals(receiver, "") || _preceded_by_dot(tokens, t) ||
+    after_doubled_dot(tokens, name_idx, &program.nodes, doc.path, source_line, 0) {
     // Walks the whole dotted chain (`a.b.c`, `a.f().c`, any mix), not
     // just the immediate `receiver` segment: `type_name_of_local(receiver,
     // ...)` alone would fail here whenever the receiver is itself a
@@ -1686,8 +1691,17 @@ fun _preceded_by_dot(Vec<Token>* tokens, Token t) flag {
   if dot.is_none() || !token_is_operator(dot.unwrap(), ".") {
     ret false;
   }
-  num dot_idx = index_of_token(tokens, dot.unwrap());
+  ret dot_has_receiver(tokens, index_of_token(tokens, dot.unwrap()));
+}
+
+// True when the dot at `dot_idx` continues a chain rather than opening a
+// bare `.Variant` shorthand: what's before it is a value.
+pub fun dot_has_receiver(Vec<Token>* tokens, num dot_idx) flag {
   let before_dot = token_before(tokens, dot_idx);
+  // `x. .next()`: a dot typed in front of another.
+  for before_dot.is_some() && token_is_dot_like(before_dot.unwrap()) {
+    before_dot = token_before(tokens, index_of_token(tokens, before_dot.unwrap()));
+  }
   if before_dot.is_none() {
     ret false;
   }
@@ -1721,7 +1735,7 @@ fun _preceded_by_dot(Vec<Token>* tokens, Token t) flag {
   }
   // A propagation's `?` or `!` is written right against the dot it chains
   // into; a ternary's `?` before a shorthand (`ok ? .Box : .Prop`) isn't.
-  Token d = dot.unwrap();
+  Token d = tokens.get(dot_idx);
   flag touching = bd.pos.line == d.pos.line && bd.pos.end_col == d.pos.start_col;
   ret touching &&
     (token_is_operator(bd, "?") || token_is_operator(bd, "!") || token_is_operator(bd, "!?"));
@@ -2141,7 +2155,9 @@ fun _call_arg_expected_type(
   let before_callee = token_before(tokens, callee_idx);
   str signature = "";
   flag is_method = false;
-  if before_callee.is_some() && token_is_operator(before_callee.unwrap(), ".") {
+  if before_callee.is_some() &&
+    (token_is_operator(before_callee.unwrap(), ".") ||
+    after_doubled_dot(tokens, callee_idx, program, file, line, 0)) {
     // `chain_receiver`, not `chain_ending_type`: the latter needs
     // the receiver chain's own last token handed in already correctly
     // isolated, which this call site got wrong for anything beyond a

@@ -237,7 +237,9 @@ pub fun inlay_hints(AnalysisCache* cache, Document doc, num start_line, num end_
 
     str callee_name = token_word(t);
     let prev = token_before(&tokens, name_idx);
-    flag is_method = prev.is_some() && token_is_operator(prev.unwrap(), ".");
+    flag is_method = prev.is_some() &&
+      (token_is_operator(prev.unwrap(), ".") ||
+      after_doubled_dot(&tokens, name_idx, &program.nodes, doc.path, src_line, 0));
     Option<Declaration> found = .None;
     if is_method {
       str type_name = chain_receiver_type(
