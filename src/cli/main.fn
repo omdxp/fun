@@ -10,6 +10,7 @@ use stdlib_env;
 use std.string;
 use std.io;
 use std.fs;
+use std.process;
 use std.vec;
 use std.sys;
 use std.runtime_backend;
@@ -115,6 +116,9 @@ fun main(str[] args) num {
   if equals(opts.subcommand, "upgrade") {
     ret upgrade_cli(opts.check);
   }
+  if equals(opts.subcommand, LOWER_TEST) {
+    ret lower_test_file(&opts);
+  }
   if equals(opts.subcommand, "test") {
     apply_manifest_coverage(&opts.cover);
     // No path, or a path that names a directory rather than a `.fn`
@@ -149,7 +153,8 @@ fun main(str[] args) num {
         &opts.cover,
         opts.memcheck,
         opts.memcheck_leaks,
-        opts.verbose
+        opts.verbose,
+        exe_path()
       );
     }
     ret run_tests(

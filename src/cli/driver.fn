@@ -327,6 +327,10 @@ fun _value_flags() Vec<str> {
   ret out;
 }
 
+// What `fun test` asks of the runs of `fun` that lower its files for it. Not
+// a command for anyone to type, so the help leaves it out.
+pub const str LOWER_TEST = "lower-test";
+
 // Reads `argv` into `Options`. A subcommand, when present, is the first
 // argument, and anything after `--` belongs to the compiled program.
 pub fun parse_args(str[] argv) Options {
@@ -350,7 +354,7 @@ pub fun parse_args(str[] argv) Options {
     if equals(head, "build") || equals(head, "test") || equals(head, "fuzz") ||
       equals(head, "init") || equals(head, "add") || equals(head, "deps") ||
       equals(head, "lint") || equals(head, "upgrade") || equals(head, "bindgen") ||
-      equals(head, "doc") {
+      equals(head, "doc") || equals(head, LOWER_TEST) {
       o.subcommand = head;
       first_positional = 1;
     }
@@ -4416,6 +4420,119 @@ fun _wall_ms() num {
   ret ms;
 }
 
+// Lowers test file `input` to `c_path` in a run of `compiler`, this program,
+// of its own. What lowering a file takes is then given back once it's done,
+// where a suite lowered in one process would hold every file's whole
+// program to the end, and a crash costs the one file. The coverage counts go
+// to `counts`, when it isn't "". `Err` says what was wrong with the file.
+fun _lower_test_apart(
+  str          compiler,
+  str          input,
+  str          c_path,
+  Vec<Define>* extra_defines,
+  str          counts,
+  flag         debug_info,
+  flag         warn_unused,
+  flag         warn_unused_lenient,
+  flag         memcheck,
+  flag         memcheck_leaks
+) Result<flag, str> {
+  Vec<str> args;
+  args.init(16);
+  defer args.free();
+  args.push(compiler);
+  args.push(LOWER_TEST);
+  args.push(input);
+  args.push("-out");
+  args.push(c_path);
+  for define : *extra_defines {
+    args.push("-D");
+    args.push(format("{str}={str}", define.name, define.value));
+  }
+  if debug_info {
+    args.push("-g");
+  }
+  if warn_unused {
+    args.push(warn_unused_lenient ? "-warn-unused-lenient" : "-warn-unused");
+  }
+  if memcheck {
+    args.push("-memcheck");
+  }
+  if memcheck_leaks {
+    args.push("-memcheck-leaks");
+  }
+  if is_freestanding_build() {
+    args.push("-freestanding");
+  }
+  if is_os_main_thread_build() {
+    args.push("-os-main-thread");
+  }
+  if !equals(_arch_override, "") {
+    args.push("-arch");
+    args.push(_arch_override);
+  }
+  if !equals(counts, "") {
+    args.push(counts);
+  }
+  str[] argv = argv_from(&args);
+  defer free_argv(argv);
+  StringBuilder said = string_builder_init(256);
+  defer said.free();
+  StringBuilder* saying = &said;
+  let ended = run_lines(argv, fun(str line) {
+    if saying.len() > 0 {
+      saying.append_char('\n');
+    }
+    saying.append(line);
+  });
+  if said.len() > 0 {
+    note(said.build());
+  }
+  if ended.is_err() {
+    ret .Err("could not start the compiler");
+  }
+  num code = ended.unwrap();
+  if code == 0 {
+    ret .Ok(true);
+  }
+  // What it found wrong is left where the C would have been.
+  str wrong = code == 1 && exists(c_path) ? read_to_string(c_path) : "";
+  remove_file(c_path);
+  ret .Err(equals(wrong, "") ? format("the compiler stopped with code {num}", code) : wrong);
+}
+
+// `LOWER_TEST`, as `_lower_test_apart` runs it.
+pub fun lower_test_file(Options* o) num {
+  Vec<Define> defines = resolved_defines(&o.defines);
+  defer defines.free();
+  CoverPlan plan;
+  CoverPlan* plan_ptr = nil;
+  if o.program_args.len > 0 {
+    plan.out_path = o.program_args.get(0);
+    plan_ptr = &plan;
+  }
+  let lowered = compile_to_c_cover(
+    o.input,
+    o.output,
+    &defines,
+    true,
+    o.warn_unused,
+    false,
+    "",
+    o.debug_info,
+    o.warn_unused_lenient,
+    plan_ptr,
+    !o.memcheck,
+    o.memcheck,
+    o.memcheck_leaks
+  );
+  if lowered.is_err() {
+    _ = write_string(o.output, lowered.unwrap_err());
+    ret 1;
+  }
+  ret 0;
+}
+
 // Like run_tests but captures the test binary's stdout instead of inheriting
 // it, so run_test_suite can decide what to display. Compile output still goes
 // to stderr when a compiler is explicitly set via FUN_CC.
@@ -4439,8 +4556,9 @@ fun _run_tests_captured(
   flag          warn_unused_lenient,
   Vec<Define>*  extra_defines,
   CoverOptions* cover,
-  flag          memcheck       = false,
-  flag          memcheck_leaks = false
+  flag          memcheck,
+  flag          memcheck_leaks,
+  str           compiler
 ) SuiteTestResult {
   SuiteTestResult bad;
   bad.exit_code = 1;
@@ -4469,7 +4587,7 @@ fun _run_tests_captured(
     prune_unreachable = false;
   }
   let t_lower = _wall_ms();
-  let lowered = compile_to_c_cover(
+  let lowered = equals(compiler, "") ? compile_to_c_cover(
     input,
     c_path,
     &defines,
@@ -4481,6 +4599,17 @@ fun _run_tests_captured(
     warn_unused_lenient,
     plan_ptr,
     prune_unreachable,
+    memcheck,
+    memcheck_leaks
+  ) : _lower_test_apart(
+    compiler,
+    input,
+    c_path,
+    extra_defines,
+    cover.enabled ? plan.out_path : "",
+    mc_debug_info,
+    warn_unused,
+    warn_unused_lenient,
     memcheck,
     memcheck_leaks
   );
@@ -4561,6 +4690,9 @@ compound _TestSuiteWorkerCtx {
   num           total_run_ms;
   flag          memcheck;
   flag          memcheck_leaks;
+  // The `fun` to lower each file in a run of its own, or "" to lower them
+  // all in this process.
+  str           compiler;
   // Naming every test, not just the failed ones.
   flag          verbose;
   num           tests;
@@ -4834,7 +4966,8 @@ fun _test_suite_worker(raw* arg) raw* {
       ctx.extra_defines,
       ctx.cover,
       ctx.memcheck,
-      ctx.memcheck_leaks
+      ctx.memcheck_leaks,
+      ctx.compiler
     );
 
     ctx.lock.lock();
@@ -4958,7 +5091,8 @@ pub fun run_test_suite(
   CoverOptions* cover,
   flag          memcheck       = false,
   flag          memcheck_leaks = false,
-  flag          verbose        = false
+  flag          verbose        = false,
+  str           compiler       = ""
 ) num {
   str dir = root;
   if equals(dir, "") {
@@ -5020,6 +5154,7 @@ pub fun run_test_suite(
   ctx.extra_defines = extra_defines;
   ctx.memcheck = memcheck;
   ctx.memcheck_leaks = memcheck_leaks;
+  ctx.compiler = compiler;
   ctx.lock = mutex_new();
   ctx.passed = 0;
   ctx.failed = 0;
@@ -6431,6 +6566,66 @@ sequential test "a coverage minimum turns a passing run into a failure, and -g b
     &cover
   );
   assert excluded == 1, "expected an empty report to fall below a nonzero minimum";
+}
+
+test "a test file lowered for a suite leaves its C, or what was wrong with it" {
+  str dir = _scratch_project("lowered");
+  str source = path_join(dir, "sums.fn");
+  str c_path = path_join(dir, "sums.c");
+  write_string(source, `test "sums" { assert SUM[0] == '3', "three"; }`);
+  str[] argv = ["fun", LOWER_TEST, source, "-out", c_path, "-D", "SUM=3", "-g", nil];
+  Options o = parse_args(argv);
+  defer o.free();
+  assert equals(o.subcommand, LOWER_TEST), "expected the subcommand";
+  assert lower_test_file(&o) == 0, "expected the file lowered";
+  str c = read_to_string(c_path);
+  assert contains(c, "sums") && !contains(c, ".cov"), "expected C for the test, not counting its lines";
+  o.program_args.push("fun-out/sums.cov");
+  assert lower_test_file(&o) == 0, "expected the file lowered, with its lines counted";
+  assert contains(read_to_string(c_path), "sums.cov"), "expected the counts sent where asked";
+  write_string(source, `test "sums" { num n = "three"; }`);
+  assert lower_test_file(&o) == 1, "expected a file that doesn't check out to fail";
+  assert contains(read_to_string(c_path), "cannot initialize 'n'"), "expected what was wrong in the C's place";
+}
+
+fun _say_nothing(str text) {
+}
+
+// Takes what's noted for itself, so nothing else can be noting.
+sequential test "a compiler that can't be started, or stops early, costs the one file" {
+  Vec<Define> defines;
+  defines.init(0);
+  defer defines.free();
+  take_notes(_say_nothing);
+  let missing = _lower_test_apart(
+    "fun-out/no-such-compiler",
+    "a.fn",
+    "fun-out/apart.c",
+    &defines,
+    "",
+    false,
+    false,
+    false,
+    false,
+    false
+  );
+  // This test binary, which has no test by that name, stands in for one.
+  let stopped = _lower_test_apart(
+    exe_path(),
+    "a.fn",
+    "fun-out/apart.c",
+    &defines,
+    "fun-out/apart.cov",
+    true,
+    true,
+    true,
+    true,
+    true
+  );
+  leave_notes();
+  assert missing.is_err(), "expected no C from a compiler that isn't there";
+  assert stopped.is_err(), "expected no C from one that stopped";
+  assert contains(stopped.unwrap_err(), "stopped with code"), stopped.unwrap_err();
 }
 
 test "a suite with a failing test, or a file that does not compile, exits nonzero" {
