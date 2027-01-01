@@ -1360,10 +1360,16 @@ pub fun chain_tail_type_from_tokens(
   str name = token_word(tok);
   let after = token_after(tokens, idx + 1);
   flag is_call = after.is_some() && token_is_operator(after.unwrap(), "(");
-  let before = token_before(tokens, idx);
-  flag has_dot_prefix = before.is_some() && token_is_dot_like(before.unwrap());
+  num dot_idx = _prev_real_index(tokens, idx);
+  flag reached = dot_idx >= 0 && token_is_operator(tokens.get(dot_idx), ".");
 
-  if !has_dot_prefix {
+  if !reached && dot_idx >= 0 && token_is_operator(tokens.get(dot_idx), "..") {
+    str chained = chained_member_type_from_tokens(tokens, doc_path, cache, idx, dot_idx);
+    if !equals(chained, "") {
+      ret chained;
+    }
+  }
+  if !reached {
     if !is_call {
       // A plain local/param base, nothing chained onto it at all - the
       // same explicit-type-then-let/const-inferred order every other
@@ -1425,9 +1431,43 @@ pub fun chain_tail_type_from_tokens(
     }
     ret "";
   }
+  ret chained_member_type_from_tokens(tokens, doc_path, cache, idx, dot_idx);
+}
 
-  num dot_idx = index_of_token(tokens, before.unwrap());
-  num prev_idx = _skip_back_over_call(tokens, dot_idx - 1);
+// True when the name at `idx` is a member reached through `..`, as
+// `after_doubled_dot` says, in a document that doesn't parse.
+pub fun after_doubled_dot_from_tokens(
+  Vec<Token>*    tokens,
+  num            idx,
+  str            doc_path,
+  AnalysisCache* cache
+) flag {
+  num dot_idx = _prev_real_index(tokens, idx);
+  if dot_idx < 0 || !token_is_operator(tokens.get(dot_idx), "..") {
+    ret false;
+  }
+  str member_type = chained_member_type_from_tokens(tokens, doc_path, cache, idx, dot_idx);
+  if equals(member_type, "") {
+    ret false;
+  }
+  free(member_type);
+  ret true;
+}
+
+// The type of the member named at `idx`, what calling it returns when it's
+// called, on the receiver before the dot at `dot_idx`. "" when the
+// receiver has no such member. The caller owns the string.
+fun chained_member_type_from_tokens(
+  Vec<Token>*    tokens,
+  str            doc_path,
+  AnalysisCache* cache,
+  num            idx,
+  num            dot_idx
+) str {
+  str name = token_word(tokens.get(idx));
+  let after = token_after(tokens, idx + 1);
+  flag is_call = after.is_some() && token_is_operator(after.unwrap(), "(");
+  num prev_idx = receiver_index_before_dot(tokens, dot_idx);
   if prev_idx < 0 {
     ret "";
   }
@@ -4008,67 +4048,81 @@ fun _apply_chain_index_unwraps(
   ret true;
 }
 
-// The identifier `member_idx`'s own receiver segment resolves to,
-// token-only: `member_idx` is a member access's own name token
-// (always preceded by a `.`, the caller's job to confirm), and its
-// receiver is either a plain identifier right before that dot
-// (`l.member`, the identifier itself), or - the shape neither
-// `_receiver_of`/`_receiver_before` resolves, since neither is a
-// plain identifier - a chained call's own closing `)` (`l.debug_r
-// ("msg").member`), walked back to the `(` that opens it and then to
-// the identifier naming that call (`debug_r`). `chain_tail_type_
-// from_tokens` (completion.fn) takes it from there, recursing on
-// that identifier's own preceding dot for a chain of any length.
-// -1 when the receiver segment is anything else this tier doesn't
-// chase (a `?`/`!`-propagated operand, a parenthesized group) - the
-// same ceiling every other fallback here already accepts. An index
-// (`arr[i].member`) is chased, not one of these: stripped via `_strip_
-// index_ops` (the same helper `chain_receiver`'s own backward scan
-// uses) down to the base identifier it indexes, since that base's
-// own declared type is all this tier - or `chain_tail_type_from_
-// tokens`, the only caller - ever reads back out of the index it
-// returns; what the index actually narrowed to (the element type,
-// not the array) is resolved downstream instead, the same way
-// `_members_from_tokens`/`member_declaration_from_tokens` already
-// look through an array's own declared type to its element.
-pub fun chain_receiver_identifier_index_from_tokens(Vec<Token>* tokens, num member_idx) num {
-  let dot = token_before(tokens, member_idx);
-  if dot.is_none() || !token_is_operator(dot.unwrap(), ".") {
+// The index of the dot a member is being typed after at `line`/
+// `character`, or -1: the dot right before the cursor, or the one before
+// the word touching it. Two dots typed side by side read as one range
+// operator, so a dot added in front of `.bold()` leaves the cursor in the
+// middle of it, which counts too.
+pub fun member_dot_before(Vec<Token>* tokens, num line, num character) num {
+  num source_line = line + 1;
+  num source_col = character + 1;
+  num last = -1;
+  num i = 0;
+  for i < tokens.len {
+    Token t = tokens.get(i);
+    if t.type == .NewLine || t.type == .Comment {
+      i = i + 1;
+      continue;
+    }
+    if t.pos.line > source_line || (t.pos.line == source_line && t.pos.end_col > source_col) {
+      if token_is_operator(t, "..") && t.pos.line == source_line &&
+        t.pos.start_col + 1 == source_col {
+        ret i;
+      }
+      break;
+    }
+    last = i;
+    i = i + 1;
+  }
+  if last < 0 {
     ret -1;
   }
-  num dot_idx = index_of_token(tokens, dot.unwrap());
-  let before_dot = token_before(tokens, dot_idx);
-  if before_dot.is_none() {
+  Token word = tokens.get(last);
+  if word.type == .Identifier && word.pos.line == source_line && word.pos.end_col == source_col {
+    last = _prev_real_index(tokens, last);
+  }
+  if last < 0 || !token_is_dot_like(tokens.get(last)) {
     ret -1;
   }
-  Token bd = before_dot.unwrap();
-  if token_is_symbol(bd, ']') {
-    num stripped_count = 0;
-    let unindexed = _strip_index_ops(tokens, bd, &stripped_count);
-    if unindexed.is_none() {
+  ret last;
+}
+
+// The index of the name the receiver before the dot at `dot_idx` ends in,
+// or -1: the name itself (`l.`), or the one called or indexed
+// (`l.debug_r("x").`, `rows[i][j].`). Walks backward from the dot, so what
+// the chain is written inside of, another call's arguments or a line of
+// its own, makes no difference.
+pub fun receiver_index_before_dot(Vec<Token>* tokens, num dot_idx) num {
+  num at = _prev_real_index(tokens, dot_idx);
+  for at >= 0 && token_is_dot_like(tokens.get(at)) {
+    at = _prev_real_index(tokens, at);
+  }
+  for at >= 0 {
+    Token t = tokens.get(at);
+    Option<num> open = .None;
+    if token_is_symbol(t, ')') {
+      open = _matching_lparen(tokens, at);
+    } elif token_is_symbol(t, ']') {
+      open = _matching_lbracket(tokens, at);
+    } else {
+      ret t.type == .Identifier ? at : -1;
+    }
+    if open.is_none() {
       ret -1;
     }
-    bd = unindexed.unwrap();
+    at = _prev_real_index(tokens, open.unwrap());
   }
-  fit bd.type {
-    .Identifier -> { ret index_of_token(tokens, bd); }
-    _           -> {}
-  }
-  if !token_is_symbol(bd, ')') {
+  ret -1;
+}
+
+// `receiver_index_before_dot` for the member named at `member_idx`, or -1
+// when nothing but a name comes before it.
+pub fun chain_receiver_identifier_index_from_tokens(Vec<Token>* tokens, num member_idx) num {
+  num dot_idx = _prev_real_index(tokens, member_idx);
+  if dot_idx < 0 || !token_is_dot_like(tokens.get(dot_idx)) {
     ret -1;
   }
-  let lparen_idx = _matching_lparen(tokens, index_of_token(tokens, bd));
-  if lparen_idx.is_none() {
-    ret -1;
-  }
-  let callee = token_before(tokens, lparen_idx.unwrap());
-  if callee.is_none() {
-    ret -1;
-  }
-  fit callee.unwrap().type {
-    .Identifier -> { ret index_of_token(tokens, callee.unwrap()); }
-    _           -> { ret -1; }
-  }
+  ret receiver_index_before_dot(tokens, dot_idx);
 }
 
 // When `close_paren` is `?!`'s own error-argument closing paren
@@ -4920,23 +4974,96 @@ pub fun chain_receiver(
   num         line,
   num         depth
 ) ChainReceiver {
+  num dot_idx = _prev_real_index(tokens, index_of_token(tokens, t));
+  if dot_idx >= 0 && token_is_dot_like(tokens.get(dot_idx)) {
+    ret chain_receiver_before_dot(tokens, dot_idx, program, file, line, depth);
+  }
+  ChainReceiver empty;
+  empty.type_name = "";
+  empty.generic_args.init(0);
+  ret empty;
+}
+
+// True when the name at `idx` is a member reached through `..`: a second
+// dot typed by accident, or one typed in front of another. What's before
+// it has members then, where a range's bounds are numbers, which have
+// none.
+pub fun after_doubled_dot(
+  Vec<Token>* tokens,
+  num         idx,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth
+) flag {
+  num dot_idx = _prev_real_index(tokens, idx);
+  if dot_idx < 0 || !token_is_operator(tokens.get(dot_idx), "..") {
+    ret false;
+  }
+  let before = chain_receiver_before_dot(tokens, dot_idx, program, file, line, depth);
+  ret !equals(before.type_name, "");
+}
+
+// `name`, when it is itself a declared compound/enum/shape. "" for
+// anything else (an ordinary value, an unrelated word).
+pub fun _bare_type_name(Vec<Node>* program, str name) str {
+  num i = 0;
+  for i < program.len {
+    Node n = program.get(i);
+    i = i + 1;
+    fit n.kind {
+      .Compound(c) -> {
+        if equals(c.name, name) {
+          ret name;
+        }
+      }
+      .Enum(e) -> {
+        if equals(e.name, name) {
+          ret name;
+        }
+      }
+      .Shape(q) -> {
+        if equals(q.name, name) {
+          ret name;
+        }
+      }
+      .TypeAlias(a) -> {
+        if equals(a.name, name) {
+          ret name;
+        }
+      }
+      _ -> {}
+    }
+  }
+  ret "";
+}
+
+// `chain_receiver`, for the dot at `from_dot` itself, whether or not a
+// member is named after it yet. Nothing for a `..` after a number, which
+// is a range.
+pub fun chain_receiver_before_dot(
+  Vec<Token>* tokens,
+  num         from_dot,
+  Vec<Node>*  program,
+  str         file,
+  num         line,
+  num         depth
+) ChainReceiver {
   ChainReceiver empty;
   empty.type_name = "";
   empty.generic_args.init(0);
   Vec<ChainSeg> segments;
   segments.init(4);
-  num cursor = index_of_token(tokens, t);
-  for cursor > 0 {
-    let dot = token_before(tokens, cursor);
-    if dot.is_none() || !token_is_operator(dot.unwrap(), ".") {
+  num dot_idx = from_dot;
+  for dot_idx >= 0 {
+    num before_dot = _prev_real_index(tokens, dot_idx);
+    for before_dot >= 0 && token_is_dot_like(tokens.get(before_dot)) {
+      before_dot = _prev_real_index(tokens, before_dot);
+    }
+    if before_dot < 0 {
       break;
     }
-    num dot_idx = index_of_token(tokens, dot.unwrap());
-    let before_dot = token_before(tokens, dot_idx);
-    if before_dot.is_none() {
-      break;
-    }
-    Token seg_tok = before_dot.unwrap();
+    Token seg_tok = tokens.get(before_dot);
     num seg_index_count = 0;
     if token_is_symbol(seg_tok, ']') {
       let unindexed = _strip_index_ops(tokens, seg_tok, &seg_index_count);
@@ -5117,7 +5244,12 @@ pub fun chain_receiver(
     seg.is_literal = false;
     seg.index_count = seg_index_count;
     segments.push(seg);
-    cursor = index_of_token(tokens, seg_tok);
+    num seg_idx = index_of_token(tokens, seg_tok);
+    dot_idx = _prev_real_index(tokens, seg_idx);
+    if dot_idx >= 0 && !token_is_operator(tokens.get(dot_idx), ".") &&
+      !after_doubled_dot(tokens, seg_idx, program, file, line, depth) {
+      break;
+    }
   }
   if segments.len == 0 {
     ret empty;
@@ -5311,6 +5443,10 @@ pub fun chain_receiver(
       }
     }
     i = i + 1;
+  }
+  if token_is_operator(tokens.get(from_dot), "..") &&
+    equals(_bare_type_name(program, current_type), "") {
+    ret empty;
   }
   ChainReceiver result;
   result.type_name = current_type;

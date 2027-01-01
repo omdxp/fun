@@ -33,6 +33,17 @@ pub fun signature_help(AnalysisCache* cache, Document doc, num line, num charact
   }
   CallSite c = call.unwrap();
   num source_line = line + 1;
+  num callee_idx = index_of_token(&tokens, c.callee_token);
+  // A call that is a range's far bound (`0..size()`) has no receiver.
+  let dot = token_before(&tokens, callee_idx);
+  if c.has_receiver && token_is_operator(dot.unwrap(), "..") {
+    if read.parsed {
+      Vec<Node>* nodes = &read.program.nodes;
+      c.has_receiver = after_doubled_dot(&tokens, callee_idx, nodes, doc.path, source_line, 0);
+    } else {
+      c.has_receiver = after_doubled_dot_from_tokens(&tokens, callee_idx, doc.path, cache);
+    }
+  }
 
   // A reader asks for this exactly while still typing an argument,
   // which is exactly when the enclosing call's own parens aren't
@@ -342,7 +353,7 @@ fun _enclosing_call(Vec<Token>* tokens, num line, num character) Option<CallSite
   }
   num callee_index = index_of_token(tokens, ct);
   let dot = token_before(tokens, callee_index);
-  flag has_receiver = dot.is_some() && token_is_operator(dot.unwrap(), ".");
+  flag has_receiver = dot.is_some() && token_is_dot_like(dot.unwrap());
   str receiver_name = "";
   if has_receiver {
     let recv_tok = token_before(tokens, index_of_token(tokens, dot.unwrap()));

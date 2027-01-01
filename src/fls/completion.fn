@@ -111,13 +111,19 @@ pub fun completion(
   }
 
   num source_line = line + 1;
-  str receiver = _receiver_before(&tokens, line, character);
+  // The dot a member is being typed after, and the name its receiver ends
+  // in, or "" for anything a name doesn't end (`get()?.`).
+  num dot = member_dot_before(&tokens, line, character);
+  num receiver_idx = dot >= 0 ? receiver_index_before_dot(&tokens, dot) : -1;
+  str receiver = receiver_idx >= 0 ? token_word(tokens.get(receiver_idx)) : "";
+  // A bare `.Variant` shorthand, which no receiver comes before.
+  num shorthand_dot = _bare_dot_shorthand_index(&tokens, line, character);
 
   // A reader asks for completion while the text is half-written, which
   // is exactly when it does not parse. What the tree would have told us
   // is offered when there is a tree, and the words already in the file
   // are offered when there is not, rather than answering with nothing.
-  if !read.parsed && !equals(receiver, "") {
+  if !read.parsed && dot >= 0 && shorthand_dot < 0 {
     str repaired = _repaired_member_completion(cache, doc, line, character, snippets);
     if !equals(repaired, "") {
       ret repaired;
@@ -131,7 +137,6 @@ pub fun completion(
     // their own. Checked token-only, the same way an alias's own type
     // already is, before falling through to ordinary bare-identifier
     // completion.
-    num shorthand_dot = _bare_dot_shorthand_index(&tokens, line, character);
     if shorthand_dot >= 0 {
       str enum_name = _dot_shorthand_enum_type_from_tokens(
         &tokens,
@@ -149,34 +154,7 @@ pub fun completion(
         }
       }
     }
-    if equals(receiver, "") {
-      Vec<Node> no_program;
-      no_program.init(0);
-      if _in_type_param_bound_position(&tokens, line, character) ||
-        _in_generic_type_arg_position(&tokens, line, character) {
-        _type_and_shape_bound_completions(&no_program, &items);
-        ret _reply(&items);
-      }
-      _reserved(&items, snippets);
-      _c_builtin_completions(&items);
-      _abbreviations(&items, snippets);
-      _written_names(&tokens, _current_word(&tokens, line, character), &items);
-      // The file does not parse, so we have no merged program to walk.
-      // Parse each directly-imported module fresh (cached) and offer its
-      // top-level symbols, mirroring what _declared does via program.nodes
-      // in the parsed branch so that symbols like print (from std.io) are
-      // still reachable mid-edit.
-      Vec<str> import_paths = resolved_import_paths(&tokens, doc.path);
-      defer import_paths.free();
-      num ki = 0;
-      for ki < import_paths.len {
-        str ipath = import_paths.get(ki);
-        ki = ki + 1;
-        if !is_dir(ipath) {
-          _alias_module_completions_fresh(ipath, cache, &items, snippets);
-        }
-      }
-    } else {
+    if !equals(receiver, "") {
       // An import alias needs no tree of its own to resolve: it is
       // read straight off this document's tokens, and the module it
       // names is parsed fresh, independent of whatever is currently
@@ -238,16 +216,13 @@ pub fun completion(
           // (`l.debug_r("msg").`), not a bound local at all - the one
           // shape none of the lookups above try, each built around a
           // name with its own declaration to find.
-          num receiver_idx = _receiver_identifier_index_before(&tokens, line, character);
-          if receiver_idx >= 0 {
-            local_type = chain_tail_type_from_tokens(
-              &tokens,
-              doc.path,
-              cache,
-              receiver_idx
-            );
-            local_type_owned = !equals(local_type, "");
-          }
+          local_type = chain_tail_type_from_tokens(
+            &tokens,
+            doc.path,
+            cache,
+            receiver_idx
+          );
+          local_type_owned = !equals(local_type, "");
         }
         if equals(local_type, "") {
           local_type = receiver;
@@ -315,17 +290,45 @@ pub fun completion(
       // visible in this document's own diagnostics instead). An empty
       // reply here is the honest "don't know", not a regression.
     }
+    // A range's far bound (`a.len()..`) is any value.
+    flag is_range = dot >= 0 && token_is_operator(tokens.get(dot), "..");
+    if equals(receiver, "") || (is_range && items.len == 0) {
+      Vec<Node> no_program;
+      no_program.init(0);
+      if _in_type_param_bound_position(&tokens, line, character) ||
+        _in_generic_type_arg_position(&tokens, line, character) {
+        _type_and_shape_bound_completions(&no_program, &items);
+        ret _reply(&items);
+      }
+      _reserved(&items, snippets);
+      _c_builtin_completions(&items);
+      _abbreviations(&items, snippets);
+      _written_names(&tokens, _current_word(&tokens, line, character), &items);
+      // The file does not parse, so we have no merged program to walk.
+      // Parse each directly-imported module fresh (cached) and offer its
+      // top-level symbols, mirroring what _declared does via program.nodes
+      // in the parsed branch so that symbols like print (from std.io) are
+      // still reachable mid-edit.
+      Vec<str> import_paths = resolved_import_paths(&tokens, doc.path);
+      defer import_paths.free();
+      num ki = 0;
+      for ki < import_paths.len {
+        str ipath = import_paths.get(ki);
+        ki = ki + 1;
+        if !is_dir(ipath) {
+          _alias_module_completions_fresh(ipath, cache, &items, snippets);
+        }
+      }
+    }
     ret _reply(&items);
   }
   ProgramMergeResult program = read.program;
 
   // A bare `.Variant` shorthand (`fit c { . }`, `c == .`, `takes(.)`,
-  // `ret .`) has no receiver at all for `_receiver_before` to find,
-  // so it always reads as `receiver == ""` and falls through to
-  // ordinary top-level completion otherwise - every keyword and every
-  // declared name, not just the handful of variants that could
-  // actually be written there. Checked first, before that fallback.
-  num shorthand_dot = _bare_dot_shorthand_index(&tokens, line, character);
+  // `ret .`) has no receiver at all, so it falls through to ordinary
+  // top-level completion otherwise - every keyword and every declared
+  // name, not just the handful of variants that could actually be
+  // written there. Checked first, before that fallback.
   if shorthand_dot >= 0 {
     str enum_name = _dot_shorthand_enum_type(
       &tokens,
@@ -342,60 +345,24 @@ pub fun completion(
     }
   }
 
-  if equals(receiver, "") {
-    if _in_type_param_bound_position(&tokens, line, character) ||
-      _in_generic_type_arg_position(&tokens, line, character) {
-      _type_and_shape_bound_completions(&program.nodes, &items);
-      ret _reply(&items);
-    }
-    str init_type = _compound_init_type_at(&tokens, &program.nodes, line, character);
-    if !equals(init_type, "") {
-      _init_fields_of(&program.nodes, init_type, &items);
-      ret _reply(&items);
-    }
-  }
-
-  Vec<str> propagation_args;
-  propagation_args.init(0);
-  str propagation_type = _propagation_receiver_type_before(
-    &tokens,
-    line,
-    character,
-    &program.nodes,
-    doc.path,
-    source_line,
-    &propagation_args
-  );
-  if !equals(propagation_type, "") {
-    _members_of(
-      &program.nodes,
-      propagation_type,
-      &items,
-      snippets,
-      doc.path,
-      propagation_args
-    );
-    ret _reply(&items);
-  }
-
-  if !equals(receiver, "") {
+  if dot >= 0 && shorthand_dot < 0 {
     // After a dot, only what the receiver actually has is worth
     // offering; the reserved words are not. Walks the whole dotted
-    // chain, not just the immediate receiver segment, the same way
-    // hover/definition do.
-    str type_name = "";
-    Vec<str> receiver_args;
-    receiver_args.init(0);
-    let receiver_tok = _receiver_token_before(&tokens, line, character);
-    if receiver_tok.is_some() {
-      type_name = _receiver_own_type_with_args(
-        &tokens,
-        receiver_tok.unwrap(),
-        &program.nodes,
-        doc.path,
-        source_line,
-        &receiver_args
-      );
+    // chain, the same way hover/definition do.
+    ChainReceiver reached = chain_receiver_before_dot(
+      &tokens,
+      dot,
+      &program.nodes,
+      doc.path,
+      source_line,
+      0
+    );
+    str type_name = reached.type_name;
+    flag is_range = equals(type_name, "") && token_is_operator(tokens.get(dot), "..");
+    if equals(type_name, "") && !is_range {
+      // Not a value at all: `Color.` names the enum itself as its own
+      // receiver, the same way an alias names a module.
+      type_name = _bare_type_name(&program.nodes, receiver);
     }
     if starts_with(type_name, "(") {
       // A tuple-typed receiver (`render_type`'s own `"(num, str)"`
@@ -411,9 +378,9 @@ pub fun completion(
         &items,
         snippets,
         doc.path,
-        receiver_args
+        reached.generic_args
       );
-    } else {
+    } elif !is_range {
       // `receiver` may be an import alias (`use std.c.math as cmath;`)
       // rather than a value at all. `cmath.` names a module, not a
       // type, so nothing above resolves it. What the alias's own
@@ -429,10 +396,27 @@ pub fun completion(
         _alias_module_completions(&program.nodes, alias_target, &items, snippets);
       }
     }
-    if items.len == 0 {
+    if items.len == 0 && !is_range && !equals(receiver, "") {
       _written_names(&tokens, receiver, &items);
     }
-    ret _reply(&items);
+    // What's after a range's `..` is any value, and so is what follows a
+    // dot nothing is known about.
+    if items.len > 0 || (!is_range && !equals(receiver, "")) {
+      ret _reply(&items);
+    }
+  }
+
+  if equals(receiver, "") {
+    if _in_type_param_bound_position(&tokens, line, character) ||
+      _in_generic_type_arg_position(&tokens, line, character) {
+      _type_and_shape_bound_completions(&program.nodes, &items);
+      ret _reply(&items);
+    }
+    str init_type = _compound_init_type_at(&tokens, &program.nodes, line, character);
+    if !equals(init_type, "") {
+      _init_fields_of(&program.nodes, init_type, &items);
+      ret _reply(&items);
+    }
   }
 
   _declared(&tokens, &program.nodes, doc.path, source_line, &items, snippets);
@@ -1716,15 +1700,7 @@ fun _bare_dot_shorthand_index(Vec<Token>* tokens, num line, num character) num {
     }
     dot_idx = index_of_token(tokens, maybe_dot.unwrap());
   }
-  let before = _prev_real_token(tokens, dot_idx);
-  if before.is_none() {
-    ret dot_idx;
-  }
-  Token b = before.unwrap();
-  if b.type == .Identifier || token_is_symbol(b, ')') || token_is_symbol(b, ']') {
-    ret -1;
-  }
-  ret dot_idx;
+  ret dot_has_receiver(tokens, dot_idx) ? -1 : dot_idx;
 }
 
 // The enum type a bare `.Variant` shorthand at `dot_idx` reads
@@ -1872,7 +1848,9 @@ fun _call_arg_type_from_tokens(
     k = k + 1;
   }
 
-  if before_callee >= 0 && token_is_operator(tokens.get(before_callee), ".") {
+  if before_callee >= 0 &&
+    (token_is_operator(tokens.get(before_callee), ".") ||
+    after_doubled_dot_from_tokens(tokens, callee_idx, current_file, cache)) {
     // A nested bare `.Variant(...)` constructor call (`?!(.Wrapped(.`):
     // its own enum is whatever the outer shorthand reads against, and
     // the argument's type is that variant's own payload at this
@@ -2557,344 +2535,6 @@ fun _operand_type_from_tokens(
   ret _field_type_from_imports(tokens, current_file, cache, base_type, field_name);
 }
 
-// The propagated operand's own unwrapped type, when the token right
-// before the completion-triggering dot is `?`/`!` (`get()?.`, `x?.`).
-// `_receiver_before`/`_receiver_token_before` both reset to empty the
-// moment they see a non-identifier token, so neither ever reaches this
-// shape - and even if they did, `_receiver_own_type`'s own field-lookup
-// approach needs a real name to look up, which a propagation operator
-// isn't. Resolved the same way `chain_receiver`'s own propagation case
-// is (the operand's own chain-ending type, unwrapped one level), just
-// entered from the dot position directly rather than from an already-
-// typed token after it, since nothing is typed yet here. "" when the
-// dot isn't preceded by a propagation at all. Also fills `out_args`
-// with the unwrapped type's own concrete generic args (`num` out of
-// `Option<Box<num>>`), the same way `_receiver_own_type_with_args`
-// does for a plain receiver - without this, a doubly-generic inner
-// type's members come back with the bare, unsubstituted template
-// param instead of the real instantiation.
-fun _propagation_receiver_type_before(
-  Vec<Token>* tokens,
-  num         line,
-  num         character,
-  Vec<Node>*  program,
-  str         file,
-  num         src_line,
-  Vec<str>*   out_args
-) str {
-  num source_line = line + 1;
-  num source_col = character + 1;
-  Option<Token> last_dot = .None;
-  num i = 0;
-  for i < tokens.len {
-    Token t = tokens.get(i);
-    i = i + 1;
-    if t.type == .NewLine || t.type == .Comment {
-      continue;
-    }
-    if t.pos.line != source_line || t.pos.end_col > source_col {
-      continue;
-    }
-    if token_is_operator(t, ".") {
-      last_dot = .Some(t);
-    } else {
-      last_dot = .None;
-    }
-  }
-  if last_dot.is_none() {
-    ret "";
-  }
-  let prop_opt = token_before(tokens, index_of_token(tokens, last_dot.unwrap()));
-  if prop_opt.is_none() {
-    ret "";
-  }
-  Token pt = prop_opt.unwrap();
-  // `x?!(err).field`: `pt` is `?!`'s own closing paren here, not `?!`
-  // itself - reassigned to the real operator token first, the same way
-  // `symbols.fn`'s own chain walker handles this shape.
-  let qb_op = qmark_bang_arg_close_paren(tokens, pt);
-  if qb_op.is_some() {
-    pt = qb_op.unwrap();
-  }
-  if !token_is_operator(pt, "?") && !token_is_operator(pt, "!") &&
-    !token_is_operator(pt, "?!") && !token_is_operator(pt, "!?") {
-    ret "";
-  }
-  let operand_opt = token_before(tokens, index_of_token(tokens, pt));
-  if operand_opt.is_none() {
-    ret "";
-  }
-  Token op_tail = operand_opt.unwrap();
-  flag op_is_call = false;
-  if token_is_symbol(op_tail, ')') {
-    // Matches the closing paren backward to find the callee - inline
-    // rather than reusing `symbols.fn`'s own private `_matching_lparen`,
-    // which isn't visible outside that file.
-    num depth = 1;
-    num j = index_of_token(tokens, op_tail) - 1;
-    for j >= 0 && depth > 0 {
-      if token_is_symbol(tokens.get(j), ')') {
-        depth = depth + 1;
-      } elif token_is_operator(tokens.get(j), "(") {
-        depth = depth - 1;
-      }
-      if depth == 0 {
-        break;
-      }
-      j = j - 1;
-    }
-    if depth == 0 && j > 0 {
-      let callee_opt = token_before(tokens, j);
-      if callee_opt.is_some() {
-        fit callee_opt.unwrap().type {
-          .Identifier -> {
-            op_is_call = true;
-            op_tail = callee_opt.unwrap();
-          }
-          _ -> {}
-        }
-      }
-    }
-  }
-  let inner = chain_ending_receiver(
-    tokens,
-    op_tail,
-    op_is_call,
-    program,
-    file,
-    src_line,
-    0
-  );
-  if inner.generic_args.len == 0 {
-    ret "";
-  }
-  // The raw generic-arg text carries a pointer star as written
-  // (`Node*` for `Option<Node*>`), which `_members_of`'s own lookup by
-  // bare type name doesn't expect; and may itself carry a further
-  // generic instantiation (`Box<num>` out of `Option<Box<num>>`),
-  // which `out_args` preserves for the caller to substitute with.
-  str inner_text = inner.generic_args.get(0);
-  for arg : generic_args_of_detail(inner_text) {
-    out_args.push(arg);
-  }
-  ret bare_type_expr(inner_text);
-}
-
-// The name a dot immediately before the cursor is reached through, or
-// empty when the cursor does not follow a dot. For a chain
-// (`a.b.c|`), this is `c`'s own dot, reached through `b`, not `a`:
-// every identifier seen updates `receiver`, so the last one standing
-// is always whichever segment sits right before the cursor's own
-// dot, not the chain's first segment.
-fun _receiver_before(Vec<Token>* tokens, num line, num character) str {
-  ret _receiver_before_from(tokens, line, character, 0);
-}
-
-// `_receiver_before`'s own scan, startable anywhere in `tokens` rather
-// than always from the beginning - what lets it recover when the
-// scan below reaches the cursor with an open call never closed (the
-// cursor sits inside that call's own argument list, typing `self.`
-// as one of its arguments, say - `format("...", self.)`), which the
-// plain forward scan alone reads as "inside an opaque call's
-// arguments, receiver stays whatever it was before the call" (the
-// right answer for the different, already-closed shape this skip
-// logic exists for - `l.debug_r("msg").`, receiver `debug_r`) - here
-// it is instead the wrong answer, since nothing about the call's own
-// name is what a reader typing one of its still-open arguments wants
-// completed.
-fun _receiver_before_from(Vec<Token>* tokens, num line, num character, num start_idx) str {
-  num source_line = line + 1;
-  num source_col = character + 1;
-  str receiver = "";
-  flag last_was_dot = false;
-  // Depth of an open `(` this scan is presently inside: a call's own
-  // argument list (`debug_r("msg")`) is skipped wholesale, without
-  // touching `receiver`/`last_was_dot` at all, so a chain ending in a
-  // call (`l.debug_r("msg").`) still reads back as "the receiver is
-  // `debug_r`", the same as a plain field would, instead of resetting
-  // to "no receiver at all" the instant the call's own `(` is seen.
-  num paren_depth = 0;
-  // The token index right after the most recent argument boundary (an
-  // opening `(` or a comma at this scan's own outermost open depth) -
-  // consulted only when the scan ends with `paren_depth > 0` below.
-  num arg_start_idx = -1;
-  num i = start_idx;
-  for i < tokens.len {
-    Token t = tokens.get(i);
-    num this_idx = i;
-    i = i + 1;
-    // A `NewLine` token's own `end_col` restarts near the left margin
-    // rather than continuing the line's own column count, which would
-    // otherwise slip it past the position filter below and reset
-    // `receiver` right as the scan reaches the cursor.
-    if t.type == .NewLine || t.type == .Comment {
-      continue;
-    }
-    if t.pos.line != source_line || t.pos.end_col > source_col {
-      continue;
-    }
-    if paren_depth > 0 {
-      if token_is_operator(t, "(") {
-        paren_depth = paren_depth + 1;
-      } elif token_is_symbol(t, ')') {
-        paren_depth = paren_depth - 1;
-      } elif paren_depth == 1 && token_is_operator(t, ",") {
-        arg_start_idx = this_idx + 1;
-      }
-      continue;
-    }
-    if token_is_operator(t, "(") {
-      paren_depth = 1;
-      arg_start_idx = this_idx + 1;
-      continue;
-    }
-    // An index (`pts[0].field`) sits directly on the receiver the
-    // same way a call's own `()` already does - skipped wholesale
-    // over its own matching `]` (nesting included, `arr[i][j]`), so
-    // `receiver` still reads as `pts` right after it, instead of
-    // being wiped the instant `[` is seen (the same "anything else
-    // resets" fallback every other unrecognized token already hits
-    // below).
-    if token_is_operator(t, "[") {
-      let close = _matching_rbracket_forward(tokens, this_idx);
-      if close.is_some() {
-        i = close.unwrap() + 1;
-        continue;
-      }
-    }
-    if token_is_dot_like(t) {
-      last_was_dot = true;
-      continue;
-    }
-    // The partial word still being typed right after the dot
-    // (`l.debug_r("msg").un|`, mid-keystroke) is its own identifier
-    // token, touching the cursor the same way a real, separate
-    // receiver would - without this, it overwrites `receiver` with
-    // itself and clears `last_was_dot`, so a second character typed
-    // after any dot reads back as "no receiver at all" and completion
-    // falls through to dumping every top-level name in scope instead
-    // of narrowing the member list it was already offering.
-    if last_was_dot && t.type == .Identifier && t.pos.end_col == source_col {
-      continue;
-    }
-    fit t.type {
-      .Identifier -> {
-        receiver = token_word(t);
-        last_was_dot = false;
-      }
-      _ -> {
-        receiver = "";
-        last_was_dot = false;
-      }
-    }
-  }
-  if paren_depth > 0 {
-    if arg_start_idx >= 0 && arg_start_idx > start_idx {
-      ret _receiver_before_from(tokens, line, character, arg_start_idx);
-    }
-    ret "";
-  }
-  if !last_was_dot {
-    ret "";
-  }
-  ret receiver;
-}
-
-// `_receiver_before`'s own token index, not just its word - what
-// `chain_tail_type_from_tokens` needs to look at the tokens
-// surrounding the receiver itself (whether it has its own dotted
-// prefix, whether it's immediately followed by a call's own `(`),
-// not just the name. -1 for the same cases `_receiver_before` itself
-// returns "" for.
-fun _receiver_identifier_index_before(Vec<Token>* tokens, num line, num character) num {
-  ret _receiver_identifier_index_before_from(tokens, line, character, 0);
-}
-
-// `_receiver_identifier_index_before`'s own scan, startable anywhere
-// in `tokens` - the same recovery `_receiver_before_from` needs when
-// the cursor sits inside a call that never closes before it (typing
-// one of its own arguments, a chained-call receiver included).
-fun _receiver_identifier_index_before_from(
-  Vec<Token>* tokens,
-  num         line,
-  num         character,
-  num         start_idx
-) num {
-  num source_line = line + 1;
-  num source_col = character + 1;
-  num receiver_idx = -1;
-  flag last_was_dot = false;
-  num paren_depth = 0;
-  num arg_start_idx = -1;
-  num i = start_idx;
-  for i < tokens.len {
-    Token t = tokens.get(i);
-    num this_idx = i;
-    i = i + 1;
-    if t.type == .NewLine || t.type == .Comment {
-      continue;
-    }
-    if t.pos.line != source_line || t.pos.end_col > source_col {
-      continue;
-    }
-    if paren_depth > 0 {
-      if token_is_operator(t, "(") {
-        paren_depth = paren_depth + 1;
-      } elif token_is_symbol(t, ')') {
-        paren_depth = paren_depth - 1;
-      } elif paren_depth == 1 && token_is_operator(t, ",") {
-        arg_start_idx = this_idx + 1;
-      }
-      continue;
-    }
-    if token_is_operator(t, "(") {
-      paren_depth = 1;
-      arg_start_idx = this_idx + 1;
-      continue;
-    }
-    // Same index-skip as `_receiver_before_from`'s own identical scan
-    // (see its comment): an index on the receiver must not wipe
-    // `receiver_idx` either.
-    if token_is_operator(t, "[") {
-      let close = _matching_rbracket_forward(tokens, this_idx);
-      if close.is_some() {
-        i = close.unwrap() + 1;
-        continue;
-      }
-    }
-    if token_is_dot_like(t) {
-      last_was_dot = true;
-      continue;
-    }
-    // Same partial-word gap as `_receiver_before`'s own identical scan
-    // (see its comment): the word still being typed right after the
-    // dot must not overwrite `receiver_idx` or clear `last_was_dot`.
-    if last_was_dot && t.type == .Identifier && t.pos.end_col == source_col {
-      continue;
-    }
-    fit t.type {
-      .Identifier -> {
-        receiver_idx = this_idx;
-        last_was_dot = false;
-      }
-      _ -> {
-        receiver_idx = -1;
-        last_was_dot = false;
-      }
-    }
-  }
-  if paren_depth > 0 {
-    if arg_start_idx >= 0 && arg_start_idx > start_idx {
-      ret _receiver_identifier_index_before_from(tokens, line, character, arg_start_idx);
-    }
-    ret -1;
-  }
-  if !last_was_dot {
-    ret -1;
-  }
-  ret receiver_idx;
-}
-
 // The identifier touching `line`/`character`, dot or no dot before it
 // - the word a reader is presently typing, if any. Used to keep that
 // word from suggesting itself back: the moment even one character of
@@ -2921,197 +2561,6 @@ fun _current_word(Vec<Token>* tokens, num line, num character) str {
     }
   }
   ret word;
-}
-
-// The token the receiver before `line`/`character` was written as,
-// mirroring `_receiver_before`'s own scan (including its own paren
-// skip, for a receiver ending in a chained call), but keeping the
-// token itself rather than just its word: what `chain_receiver_type`
-// needs to walk a whole dotted chain (`a.b.` offering `b`'s own
-// fields, not failing because `b` was never declared as a local).
-fun _receiver_token_before(Vec<Token>* tokens, num line, num character) Option<Token> {
-  num source_line = line + 1;
-  num source_col = character + 1;
-  Option<Token> receiver = .None;
-  flag last_was_dot = false;
-  num paren_depth = 0;
-  num i = 0;
-  for i < tokens.len {
-    Token t = tokens.get(i);
-    i = i + 1;
-    if t.type == .NewLine || t.type == .Comment {
-      continue;
-    }
-    if t.pos.line != source_line || t.pos.end_col > source_col {
-      continue;
-    }
-    if paren_depth > 0 {
-      if token_is_operator(t, "(") {
-        paren_depth = paren_depth + 1;
-      } elif token_is_symbol(t, ')') {
-        paren_depth = paren_depth - 1;
-      }
-      continue;
-    }
-    if token_is_operator(t, "(") {
-      paren_depth = 1;
-      continue;
-    }
-    if token_is_dot_like(t) {
-      last_was_dot = true;
-      continue;
-    }
-    // Same partial-word gap as `_receiver_before`'s own identical scan
-    // (see its comment): the word still being typed right after the
-    // dot must not overwrite `receiver` or clear `last_was_dot`.
-    if last_was_dot && t.type == .Identifier && t.pos.end_col == source_col {
-      continue;
-    }
-    fit t.type {
-      .Identifier -> {
-        receiver = .Some(t);
-        last_was_dot = false;
-      }
-      _ -> {
-        receiver = .None;
-        last_was_dot = false;
-      }
-    }
-  }
-  if !last_was_dot {
-    ret .None;
-  }
-  ret receiver;
-}
-
-// The receiver token's own declared type: for `a.b.c|`, `c`'s
-// receiver is `b`, and this is `b`'s own type (not `a`'s, which is
-// what `chain_receiver_type` alone would give, since it resolves
-// everything *before* the token it's handed). When there's no dotted
-// chain ahead of `receiver_tok` at all, it's a bare local/global
-// itself.
-// Resolves the receiver's own type for a dot-completion request,
-// additionally filling `out_args` with the receiver's own concrete
-// generic args when it's a bare local or
-// parameter (`Box<num> c` -> `["num"]`) - needed for `_members_of`'s
-// own field/method substitution, the same way `lookup_field`/
-// `lookup_method` already substitute given a real `concrete_args`
-// list. Every other receiver shape (a chained call/field result)
-// leaves `out_args` empty for now; nothing yet threads a concrete
-// instantiation through more than one hop of a chain for completion
-// specifically, matching this function's own prior behavior there -
-// not a regression, a bounded scope decision.
-fun _receiver_own_type_with_args(
-  Vec<Token>* tokens,
-  Token       receiver_tok,
-  Vec<Node>*  program,
-  str         file,
-  num         line,
-  Vec<str>*   out_args
-) str {
-  str prefix_type = chain_receiver_type(tokens, receiver_tok, program, file, line);
-  if equals(prefix_type, "") {
-    // A bare top-level call with no receiver of its own
-    // (`compute(10, 2).`) needs the FUNCTION's own declared return
-    // type, not whatever `type_name_of_local`/`_bare_type_name` would
-    // say about `receiver_tok` read as a plain value - mirrors
-    // `chain_tail_type_from_tokens`'s own identical `is_call` check
-    // for this exact shape, token-only. Checked first: a call is
-    // unambiguous (nothing here is both a local and parenthesized),
-    // but a local sharing this name would otherwise be read as plain
-    // data, never as whatever calling it returns.
-    let after_name = token_after(tokens, index_of_token(tokens, receiver_tok) + 1);
-    if after_name.is_some() && token_is_operator(after_name.unwrap(), "(") {
-      let top_level_fn = lookup_top_level(program, token_word(receiver_tok));
-      if top_level_fn.is_some() {
-        str rtype = return_type_from_detail(top_level_fn.unwrap().detail);
-        if !equals(rtype, "") {
-          ret rtype;
-        }
-      }
-    }
-    str local_type = type_name_of_local(
-      tokens,
-      program,
-      token_word(receiver_tok),
-      file,
-      line
-    );
-    if !equals(local_type, "") {
-      *out_args = local_generic_args(
-        tokens,
-        program,
-        token_word(receiver_tok),
-        file,
-        line
-      );
-      ret local_type;
-    }
-    // Not a value at all: `Color.Green` names the enum itself as its
-    // own receiver, the same way an alias names a module.
-    ret _bare_type_name(program, token_word(receiver_tok));
-  }
-  // `receiver_tok` may itself be a method call, not a field read
-  // (`l.debug_r("msg").` - `debug_r` is `receiver_tok` here, `(` right
-  // after it) - the one shape `chain_receiver_type` alone can't tell
-  // apart, since it only ever resolves the chain *before*
-  // `receiver_tok`, never what `receiver_tok` itself is doing.
-  let receiver_after = token_after(tokens, index_of_token(tokens, receiver_tok) + 1);
-  if receiver_after.is_some() && token_is_operator(receiver_after.unwrap(), "(") {
-    Vec<str> no_method_args;
-    no_method_args.init(0);
-    let method = lookup_method(
-      program,
-      prefix_type,
-      token_word(receiver_tok),
-      no_method_args
-    );
-    if method.is_none() {
-      ret "";
-    }
-    ret return_type_from_detail(method.unwrap().detail);
-  }
-  Vec<str> no_field_args;
-  no_field_args.init(0);
-  let field = lookup_field(program, prefix_type, token_word(receiver_tok), no_field_args);
-  if field.is_none() {
-    ret "";
-  }
-  ret bare_type_from_detail(field.unwrap().detail);
-}
-
-// `name`, when it is itself a declared compound/enum/shape. "" for
-// anything else (an ordinary value, an unrelated word).
-fun _bare_type_name(Vec<Node>* program, str name) str {
-  num i = 0;
-  for i < program.len {
-    Node n = program.get(i);
-    i = i + 1;
-    fit n.kind {
-      .Compound(c) -> {
-        if equals(c.name, name) {
-          ret name;
-        }
-      }
-      .Enum(e) -> {
-        if equals(e.name, name) {
-          ret name;
-        }
-      }
-      .Shape(q) -> {
-        if equals(q.name, name) {
-          ret name;
-        }
-      }
-      .TypeAlias(a) -> {
-        if equals(a.name, name) {
-          ret name;
-        }
-      }
-      _ -> {}
-    }
-  }
-  ret "";
 }
 
 // The fields of `type_name`, and the methods declared on it.

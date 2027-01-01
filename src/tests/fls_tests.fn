@@ -12669,6 +12669,220 @@ fun _around(str statement) str {
   );
 }
 
+// What's offered at the `|` of `statement`, written inside `_around`.
+fun _offered(AnalysisCache* reads, str statement) str {
+  Marked m = _marked(_around(statement));
+  ret completion(reads, _marked_doc(m), m.line, m.character, false);
+}
+
+// Whether `reply` offers what `std.term`'s `Style` has, and nothing else.
+fun _offers_style(str reply) flag {
+  for member : ["on", "bold", "dim", "italic", "underline", "paint", "wrap", "wrap_into"] {
+    if !contains(reply, format(`"label":"{str}"`, member)) {
+      ret false;
+    }
+  }
+  for other : ["style", "println", "main", "ret", "s", "__fls_member"] {
+    if contains(reply, format(`"label":"{str}"`, other)) {
+      ret false;
+    }
+  }
+  ret true;
+}
+
+test "a dot added anywhere in a method chain offers what comes before it" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  str[] statements = [
+    "str s = style(.White).|",
+    "str s = style(.White).|;",
+    `str s = style(.White).it|.bold().paint("x");`,
+    `str s = style(.White).| .bold().paint("x");`,
+    `str s = style(.White).|.bold().paint("x");`,
+    `str s = style(.White).on(.Red).|.paint("x");`,
+    `println(style(.White).on(.Red).|.paint("x"));`,
+    `println(style(.White).on(.Red).| .paint("x"));`,
+    `println(style(.White).| .paint("x"));`,
+    "println(style(.White).on(.Red).|);",
+    `println(style(.White).on(.Red)..|paint("x"));`
+  ];
+  for statement : statements {
+    assert _offers_style(_offered(&reads, statement)), format(
+      "expected Style's members at: {str}",
+      statement
+    );
+  }
+}
+
+test "a dot added to a chain split over several lines offers what comes before it" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  str[] statements = [
+    "str s = style(.White)\n    .|\n    .bold()\n    .paint(\"x\");",
+    "str s = style(.White)\n    .on(.Red)\n    .|\n    .paint(\"x\");",
+    "str s = style(.White)\n    .on(.Red)\n    .b|\n    .paint(\"x\");",
+    "println(style(.White)\n    .on(.Red).|\n    .paint(\"x\"));",
+    "str s = style(.White).\n    |"
+  ];
+  for statement : statements {
+    assert _offers_style(_offered(&reads, statement)), format(
+      "expected Style's members at: {str}",
+      statement
+    );
+  }
+}
+
+test "a range's dots offer values, and a member of its far bound still completes" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  for statement : [
+    "for i : 0..| {}",
+    "for i : 0..|n {}",
+    "for i : n..|n {}",
+    "for i : a.len..| {}",
+    "for i : a.len..|n {}"
+  ] {
+    str reply = _offered(&reads, statement);
+    assert contains(reply, `"label":"n"`) && contains(reply, `"label":"println"`), format(
+      "expected any value at: {str}",
+      statement
+    );
+  }
+  for statement : [
+    "for i : 0..a.| {}",
+    "for i : 0..a.|len {}",
+    "for i : n..a.| {}",
+    "for i : a.len..a.|len {}"
+  ] {
+    str reply = _offered(&reads, statement);
+    assert contains(reply, `"label":"push"`) && !contains(reply, `"label":"println"`), format(
+      "expected the vector's members at: {str}",
+      statement
+    );
+  }
+}
+
+test "a dot added after an index or a propagation offers what it gives" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  for expression : ["rows[0].|", "rows[0].|.x", "find()?.|", "find()?.|.x", "find()?.x|"] {
+    Marked m = _marked(
+      format(
+        `use std.option;
+        `
+        `compound Point {
+        `  num x;
+        `  num y;
+        `}
+        `
+        `fun find() Option<Point> {
+        `  ret .None;
+        `}
+        `
+        `fun main() Option<num> {
+        `  Point[3] rows;
+        `  ret .Some({str});
+        `}`,
+        expression
+      )
+    );
+    str reply = completion(
+      &reads,
+      _marked_doc(m),
+      m.line,
+      m.character,
+      false
+    );
+    assert contains(reply, `"label":"x"`) && contains(reply, `"label":"y"`) &&
+      !contains(reply, `"label":"rows"`), format(
+      "expected the point's fields at: {str}",
+      expression
+    );
+  }
+}
+
+test "hover and go-to-definition read past a dot added to a method chain" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  str[] bold = [
+    `str s = style(.White)..bo|ld().paint("x");`,
+    `str s = style(.White). .bo|ld().paint("x");`,
+    `println(style(.White).on(.Red)..bo|ld().paint("x"));`,
+    `println(style(.White).on(.Red). .bo|ld().paint("x"));`,
+    "str s = style(.White)\n    .\n    .bo|ld()\n    .paint(\"x\");"
+  ];
+  for statement : bold {
+    Marked m = _marked(_around(statement));
+    Document doc = _marked_doc(m);
+    assert contains(hover(&reads, doc, m.line, m.character), "bold(Style* self) Style"), format(
+      "expected the method at: {str}",
+      statement
+    );
+    assert contains(definition(&reads, doc, m.line, m.character), "term.fn"), format(
+      "expected its declaration at: {str}",
+      statement
+    );
+  }
+  // `std.term` has a `paint` of its own too, which isn't the one meant.
+  str[] paint = [
+    `str s = style(.White)..pa|int("x");`,
+    `str s = style(.White)..bold().pa|int("x");`,
+    `println(style(.White). .pa|int("x"));`
+  ];
+  for statement : paint {
+    Marked m = _marked(_around(statement));
+    assert contains(
+      hover(&reads, _marked_doc(m), m.line, m.character),
+      "paint(Style* self, str text"
+    ), format("expected the style's own method at: {str}", statement);
+  }
+  Marked bound = _marked(_around("for i : a.len..|n {}"));
+  assert contains(
+    hover(&reads, _marked_doc(bound), bound.line, bound.character),
+    "num n"
+  ), "expected a range's far bound to stay a value of its own";
+}
+
+test "signature help reads past a dot added to a method chain" {
+  AnalysisCache reads = analysis_cache_new();
+  defer reads.free();
+  str[] statements = [
+    `str s = style(.White)..paint(|"x");`,
+    `str s = style(.White). .paint(|"x");`,
+    `println(style(.White).on(.Red)..paint(|"x"));`,
+    `println(style(.White).on(.Red). .paint(|"x"));`,
+    "str s = style(.White)..on(.Red).paint(|",
+    "str s = style(.White)\n    .\n    .paint(|\"x\");",
+    "str s = style(.White)\n    .on(.Red)\n    .paint(|"
+  ];
+  for statement : statements {
+    Marked m = _marked(_around(statement));
+    str help = signature_help(
+      &reads,
+      _marked_doc(m),
+      m.line,
+      m.character
+    );
+    assert contains(help, "paint(Style* self, str text") && contains(help, `"activeParameter":1`), format(
+      "expected the method's text at: {str}",
+      statement
+    );
+  }
+  for statement : ["for i : 0..a.get(| {}", "for i : a.len..a.get(|0) {}"] {
+    Marked m = _marked(_around(statement));
+    str help = signature_help(
+      &reads,
+      _marked_doc(m),
+      m.line,
+      m.character
+    );
+    assert contains(help, "* self, num i)"), format(
+      "expected the vector's get at: {str}",
+      statement
+    );
+  }
+}
+
 test "signature help answers right before the call's closing paren" {
   AnalysisCache reads = analysis_cache_new();
   defer reads.free();
