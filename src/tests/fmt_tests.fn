@@ -1000,6 +1000,21 @@ test "a cast to a pointer type keeps its star in a call's arguments" {
   assert contains(got, "g(p as Foo*, 2);"), "expected a named pointer cast written as one type";
 }
 
+test "a cast to a pointer type keeps its star before an operator" {
+  str src = `fun pick(i32* x, i32* y) raw* {
+  `  flag same = x as raw* == y as raw* && x as raw* != nil;
+  `  if x as raw** == nil || x as raw* as u8* == nil {
+  `    ret same ? x as raw* : same ? y as raw** : nil;
+  `  }
+  `  num n = 3;
+  `  num area = n as num * -n + n as num * (n);
+  `  ret nil;
+  `}
+  ``;
+  str got = format_source(src, "t.fn").unwrap();
+  assert equals(got, src), got;
+}
+
 test "a chain inside parentheses wraps at its own operators, in one pass" {
   str src = `fun f(str t, flag v) flag {
   `  if v {
