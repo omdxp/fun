@@ -1593,6 +1593,132 @@ fun _free_node_contents(Node* n) {
   }
 }
 
+fun _push_child(Node* child, Vec<Node*>* out) {
+  if child != nil {
+    out.push(child);
+  }
+}
+
+// Adds every node directly inside `n` to `out`, in source order, for a
+// walk that has to reach everything whatever it's written in. Types aren't
+// nodes, so what they hold isn't among them.
+pub fun node_children(Node* n, Vec<Node*>* out) {
+  fit n.kind {
+    .ExpressionParenthesis(inner) -> { _push_child(inner, out); }
+    .Panic(inner)                 -> { _push_child(inner, out); }
+    .StatementReturn(inner)       -> { _push_child(inner, out); }
+    .StatementDefer(inner)        -> { _push_child(inner, out); }
+    .StatementElse(inner)         -> { _push_child(inner, out); }
+    .StatementFork(inner)         -> { _push_child(inner, out); }
+    .Bracket(inner)               -> { _push_child(inner, out); }
+    .Expression(e) -> {
+      if e.has_left {
+        _push_child(e.left, out);
+      }
+      if e.has_right {
+        _push_child(e.right, out);
+      }
+    }
+    .Variable(v) -> {
+      if v.has_val {
+        _push_child(v.val, out);
+      }
+    }
+    .Function(f) -> {
+      if f.has_body {
+        _push_child(f.body, out);
+      }
+    }
+    .ClosureLiteral(f) -> {
+      if f.has_body {
+        _push_child(f.body, out);
+      }
+    }
+    .Body(b) -> {
+      for s : b.statements {
+        _push_child(s, out);
+      }
+    }
+    .StatementIf(s) -> {
+      _push_child(s.condition, out);
+      _push_child(s.body, out);
+    }
+    .StatementElseIf(s) -> {
+      _push_child(s.condition, out);
+      _push_child(s.body, out);
+    }
+    .StatementFor(fk) -> {
+      fit fk {
+        .Cond(c) -> {
+          if c.has_condition {
+            _push_child(c.condition, out);
+          }
+          _push_child(c.body, out);
+        }
+        .Iter(it) -> {
+          _push_child(it.iterable, out);
+          _push_child(it.body, out);
+        }
+      }
+    }
+    .StatementAssert(a) -> {
+      _push_child(a.condition, out);
+      if a.has_message {
+        _push_child(a.message, out);
+      }
+    }
+    .StatementFit(f) -> {
+      _push_child(f.exp, out);
+      for b : f.branches {
+        if b.has_condition {
+          _push_child(b.condition, out);
+        }
+        for oc : b.or_conditions {
+          _push_child(oc, out);
+        }
+        _push_child(b.body, out);
+      }
+    }
+    .StatementAsm(a) -> {
+      for o : a.outputs {
+        _push_child(o.expr, out);
+      }
+      for o : a.inputs {
+        _push_child(o.expr, out);
+      }
+    }
+    .Unary(u) -> {
+      _push_child(u.operand, out);
+      if u.has_error_arg {
+        _push_child(u.error_arg, out);
+      }
+    }
+    .Ternary(t) -> {
+      _push_child(t.cond, out);
+      _push_child(t.then_val, out);
+      _push_child(t.else_val, out);
+    }
+    .CompoundInit(ci) -> {
+      for f : ci.fields {
+        _push_child(f.value, out);
+      }
+    }
+    .TupleLiteral(tl) -> {
+      for el : tl.elements {
+        _push_child(el, out);
+      }
+    }
+    .Impl(im) -> {
+      for m : im.methods {
+        _push_child(m, out);
+      }
+    }
+    .Test(t)  -> { _push_child(t.body, out); }
+    .Fuzz(fz) -> { _push_child(fz.body, out); }
+    _         -> {}
+  }
+}
+
 // Frees an individually `malloc`'d child node - every `Node*` field
 // throughout this file - contents included.
 pub fun node_free(Node* n) {

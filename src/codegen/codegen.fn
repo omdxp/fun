@@ -1014,54 +1014,24 @@ fun _starts_with_template(str type_str, str tmpl) flag {
     type_str[n + 1] == '_';
 }
 
-// True if `node`'s subtree contains a `fork <call>;` statement anywhere.
-// A `fork` is always a statement, never nested inside an expression, so
-// only statement and body shapes need walking.
+// True if a `fork <call>;` statement is anywhere under `node`, in a
+// closure's body too. A `test` or `fuzz` block inside isn't looked in: its
+// caller says whether those are compiled.
 fun node_contains_fork(Node* node) flag {
-  fit node.kind {
-    .StatementFork(_) -> { ret true; }
-    .Body(bn) -> {
-      for s : bn.statements {
-        if node_contains_fork(s) {
-          ret true;
-        }
-      }
-      ret false;
+  Vec<Node*> left;
+  left.init(16);
+  defer left.free();
+  left.push(node);
+  for left.len > 0 {
+    Node* n = left.pop();
+    fit n.kind {
+      .StatementFork(_) -> { ret true; }
+      .Test(_)          -> {}
+      .Fuzz(_)          -> {}
+      _                 -> { node_children(n, &left); }
     }
-    .StatementIf(ifn)     -> { ret node_contains_fork(ifn.body); }
-    .StatementElseIf(ein) -> { ret node_contains_fork(ein.body); }
-    .StatementElse(ebody) -> { ret node_contains_fork(ebody); }
-    .StatementDefer(body) -> { ret node_contains_fork(body); }
-    .StatementFor(fk) -> {
-      fit fk {
-        .Cond(fc) -> { ret node_contains_fork(fc.body); }
-        .Iter(fi) -> { ret node_contains_fork(fi.body); }
-      }
-    }
-    .StatementFit(f) -> {
-      for br : f.branches {
-        if node_contains_fork(br.body) {
-          ret true;
-        }
-      }
-      ret false;
-    }
-    .Function(fnv) -> {
-      if fnv.has_body {
-        ret node_contains_fork(fnv.body);
-      }
-      ret false;
-    }
-    .Impl(i) -> {
-      for m : i.methods {
-        if node_contains_fork(m) {
-          ret true;
-        }
-      }
-      ret false;
-    }
-    _ -> { ret false; }
   }
+  ret false;
 }
 
 // True if any `fork` statement appears across `nodes`, the program's
@@ -25160,11 +25130,12 @@ impl Codegen {
       `// exits rather than waiting forever, so the pool grows to absorb a
       `// burst of blocking work and shrinks back once it passes; the base
       `// pool itself never retires, so there is always at least CPU-count
-      `// capacity ready with zero spin-up latency.
+      `// capacity ready with zero spin-up latency. Whoever starts a worker
+      `// has counted it as idle already.
       `static void* __fun_sched_worker(void* unused){ (void)unused;
-      `  for(;;){
+      `  for(int counted=1;;counted=0){
       `    __fun_sched_mtx_lock(&__fun_g_sched.mu);
-      `    __fun_g_sched.idle_workers++;
+      `    if(!counted) __fun_g_sched.idle_workers++;
       `    while(__fun_g_sched.count==0 && !__fun_g_sched.shutting_down){
       `      int __timed_out = __fun_sched_cv_timedwait(&__fun_g_sched.not_empty, &__fun_g_sched.mu, __FUN_SCHED_IDLE_RETIRE_MS);
       `      if(__timed_out && __fun_g_sched.count==0 && !__fun_g_sched.shutting_down && __fun_g_sched.nworkers > __fun_g_sched.base_workers){
@@ -25189,8 +25160,7 @@ impl Codegen {
       `    __fun_sched_mtx_unlock(&__fun_g_sched.mu);
       `  }
       `}
-      `static void __fun_sched_init_once(void){
-      `  static int once=0; if(once) return; once=1;
+      `static void __fun_sched_init(void){
       `  __fun_sched_mtx_init(&__fun_g_sched.mu);
       `  __fun_sched_cv_init(&__fun_g_sched.not_empty);
       `  __fun_sched_cv_init(&__fun_g_sched.not_full);
@@ -25203,6 +25173,16 @@ impl Codegen {
       `    __fun_g_sched.wd_abort = (a && a[0]=='1') ? 1 : 0;
       `    __fun_g_sched.blocked = 0; __fun_g_sched.progress_seq = 0; }
       `}
+      `// Threads can fork for the first time together, and one setting the
+      `// lock up while another holds it would leave whoever waits on it
+      `// waiting for good, so the system sees to it that one does and the
+      `// rest wait for it.
+      `#ifdef _WIN32
+      `static BOOL CALLBACK __fun_sched_init_win(PINIT_ONCE once, PVOID arg, PVOID* ctx){ (void)once; (void)arg; (void)ctx; __fun_sched_init(); return TRUE; }
+      `static void __fun_sched_init_once(void){ static INIT_ONCE once=INIT_ONCE_STATIC_INIT; InitOnceExecuteOnce(&once, __fun_sched_init_win, NULL, NULL); }
+      `#else
+      `static void __fun_sched_init_once(void){ static pthread_once_t once=PTHREAD_ONCE_INIT; pthread_once(&once, __fun_sched_init); }
+      `#endif
       `static void __fun_sched_ensure_started(void){
       `  __fun_sched_mtx_lock(&__fun_g_sched.mu);
       `  if(!__fun_g_sched.started){
@@ -25213,7 +25193,8 @@ impl Codegen {
       `      long long mwv = (mw && mw[0]) ? atoll(mw) : 4096;
       `      if(mwv < n) mwv = n;
       `      __fun_g_sched.max_workers = (int)mwv; }
-      `    for(int i=0;i<n;i++){ __fun_thread_t th; if(__fun_thread_start(&th, __fun_sched_worker, NULL)==0){ pthread_detach(th); } }
+      `    __fun_g_sched.idle_workers=n;
+      `    for(int i=0;i<n;i++){ __fun_thread_t th; if(__fun_thread_start(&th, __fun_sched_worker, NULL)==0){ pthread_detach(th); } else { __fun_g_sched.idle_workers--; __fun_g_sched.nworkers--; } }
       `    if(__fun_g_sched.wd_armed){ __fun_thread_t wt; if(__fun_thread_start(&wt, __fun_sched_watchdog, NULL)==0){ pthread_detach(wt); } }
       `  }
       `  __fun_sched_mtx_unlock(&__fun_g_sched.mu);
@@ -25221,8 +25202,10 @@ impl Codegen {
       `// Enqueues fn(arg) for a worker to run. Beyond simply queuing, this
       `// is what keeps a burst of blocking work (e.g. many forked tasks all
       `// contending on the same Mutex) from starving the fixed base pool: if
-      `// no worker is currently idle to pick this task up and the pool has
-      `// room to grow, one more worker is spun up right away. Without this,
+      `// more tasks are queued than there are idle workers to pick them up
+      `// (one woken for an earlier task still counts as idle until it has
+      `// it) and the pool has room to grow, one more worker is spun up right
+      `// away. Without this,
       `// once every base worker is blocked on something other than the
       `// scheduler's own queue, nothing is left to drain it and the whole
       `// program deadlocks -- the base pool alone is sized for CPU-bound
@@ -25237,11 +25220,11 @@ impl Codegen {
       `  __fun_g_sched.q[__fun_g_sched.tail].fn=fn; __fun_g_sched.q[__fun_g_sched.tail].arg=arg;
       `  __fun_g_sched.tail=(__fun_g_sched.tail+1)%__FUN_SCHED_QCAP; __fun_g_sched.count++; __fun_g_sched.pending++;
       `  if(__fun_g_sched.wd_armed) __fun_g_sched.progress_seq++;
-      `  int __need_worker = (__fun_g_sched.idle_workers==0) && (__fun_g_sched.nworkers < __fun_g_sched.max_workers);
-      `  if(__need_worker){ __fun_g_sched.nworkers++; }
+      `  int __need_worker = (__fun_g_sched.idle_workers < __fun_g_sched.count) && (__fun_g_sched.nworkers < __fun_g_sched.max_workers);
+      `  if(__need_worker){ __fun_g_sched.nworkers++; __fun_g_sched.idle_workers++; }
       `  __fun_sched_cv_signal(&__fun_g_sched.not_empty);
       `  __fun_sched_mtx_unlock(&__fun_g_sched.mu);
-      `  if(__need_worker){ __fun_thread_t __th; if(__fun_thread_start(&__th, __fun_sched_worker, NULL)==0){ pthread_detach(__th); } }
+      `  if(__need_worker){ __fun_thread_t __th; if(__fun_thread_start(&__th, __fun_sched_worker, NULL)==0){ pthread_detach(__th); } else { __fun_sched_mtx_lock(&__fun_g_sched.mu); __fun_g_sched.nworkers--; __fun_g_sched.idle_workers--; __fun_sched_mtx_unlock(&__fun_g_sched.mu); } }
       `}
       `static void __fun_sched_wait_idle(void){
       `  if(!__fun_g_sched.started) return;
