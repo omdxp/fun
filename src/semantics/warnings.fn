@@ -2906,6 +2906,9 @@ pub fun collect_reads(Node* node, Set<str>* out) {
       if e.has_right {
         collect_reads(e.right, out);
       }
+      for g : e.generic_args {
+        collect_dtype_reads(g, out);
+      }
     }
     .ExpressionParenthesis(inner) -> { collect_reads(inner, out); }
     .Unary(u) -> {
@@ -2920,6 +2923,11 @@ pub fun collect_reads(Node* node, Set<str>* out) {
       collect_reads(t.else_val, out);
     }
     .Bracket(items) -> { collect_reads(items, out); }
+    .TupleLiteral(t) -> {
+      for item : t.elements {
+        collect_reads(item, out);
+      }
+    }
     .Panic(message) -> { collect_reads(message, out); }
     .CompoundInit(init) -> {
       if init.has_dtype {
@@ -2964,6 +2972,9 @@ pub fun collect_reads(Node* node, Set<str>* out) {
       for branch : f.branches {
         if branch.has_condition {
           collect_reads(branch.condition, out);
+        }
+        for other : branch.or_conditions {
+          collect_reads(other, out);
         }
         collect_reads(branch.body, out);
       }
