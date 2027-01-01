@@ -2405,6 +2405,44 @@ test "a wait group lets every forked task finish" {
   assert contains(out, "task 2"), "expected every task to run";
 }
 
+test "tasks forked in a burst all get to run, though the first wait for the last" {
+  // More than any machine's workers to begin with. Each gives up waiting
+  // after a while, so too few workers fails here rather than hangs.
+  str src = `use std.atomic;
+  `use std.io;
+  `use std.range;
+  `use std.task;
+  `use std.time;
+  `const num TASKS = 150;
+  `async fun meet(Atomic<num>* arrived, Atomic<num>* met, WaitGroup* wg) {
+  `  arrived.fetch_add(1);
+  `  for _ : 0..5000 {
+  `    if arrived.load() == TASKS {
+  `      met.fetch_add(1);
+  `      break;
+  `    }
+  `    sleep_ms(1);
+  `  }
+  `  wg.done();
+  `}
+  `async fun nothing(WaitGroup* wg) { wg.done(); }
+  `fun main() {
+  `  WaitGroup first = wait_group_new(1);
+  `  fork nothing(&first);
+  `  first.wait();
+  `  // The workers are all idle by now.
+  `  sleep_ms(50);
+  `  Atomic<num> arrived = atomic_new(0);
+  `  Atomic<num> met = atomic_new(0);
+  `  WaitGroup wg = wait_group_new(TASKS);
+  `  for _ : 0..TASKS { fork meet(&arrived, &met, &wg); }
+  `  wg.wait();
+  `  println_fmt("met {num}", met.load());
+  `}`;
+  str out = run_source(src, "fork_burst_probe", "tasks forked in a burst all run");
+  assert contains(out, "met 150"), out;
+}
+
 test "a fork written only inside a closure runs" {
   str src = `use std.io;
   `use std.task;
@@ -2419,6 +2457,14 @@ test "a fork written only inside a closure runs" {
   `}`;
   str out = run_source(src, "fork_in_closure_probe", "a fork inside a closure");
   assert contains(out, "done"), out;
+}
+
+test "the scheduler is set up once, however many threads fork first" {
+  str src = `async fun worker() {}
+  `fun main() { fork worker(); }`;
+  str out = emit_c(src, "scheduler setup");
+  assert contains(out, "pthread_once(&once, __fun_sched_init)") &&
+    contains(out, "InitOnceExecuteOnce(&once"), "expected the system's own once";
 }
 
 test "a generic function calling a DIFFERENT generic function from its own body gets that callee emitted (indirect instantiation)" {
